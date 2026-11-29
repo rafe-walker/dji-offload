@@ -244,7 +244,17 @@ pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) ->
             "no FlightRecord folder on the controller. Open DJI Fly on it and fly or open a flight once, then try again."
         )));
     }
-    let logs = select_logs(parse_files(&run(&files_bin, &[], LIST_LIMIT)?), &fr);
+    // Same flakiness for the file listing.
+    let mut logs = Vec::new();
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(RETRY_PAUSE * 2);
+        }
+        logs = select_logs(parse_files(&run(&files_bin, &[], LIST_LIMIT)?), &fr);
+        if !logs.is_empty() {
+            break;
+        }
+    }
     let mut rep = PullReport { device, listed: logs.len(), downloaded: 0, skipped_known: 0, errors: vec![] };
     std::fs::create_dir_all(staging).map_err(|e| PullError::Other(e.into()))?;
     for f in logs {
@@ -258,13 +268,21 @@ pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) ->
         let partial = staging.join(format!(".{}.partial", safe.to_string_lossy()));
         let _ = std::fs::remove_file(&partial);
         let id = f.id.to_string();
-        let res = run(&get_bin, &[&id, &partial.display().to_string()], GET_LIMIT).and_then(|_| {
-            let got = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
-            if got != f.size {
-                bail!("incomplete download ({got} of {} bytes)", f.size);
-            }
-            std::fs::rename(&partial, &dest)?;
-            Ok(())
+        let get = || {
+            run(&get_bin, &[&id, &partial.display().to_string()], GET_LIMIT).and_then(|_| {
+                let got = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+                if got != f.size {
+                    bail!("incomplete download ({got} of {} bytes)", f.size);
+                }
+                std::fs::rename(&partial, &dest)?;
+                Ok(())
+            })
+        };
+        // One more try after a pause: the controller drops a session now and then.
+        let res = get().or_else(|_| {
+            let _ = std::fs::remove_file(&partial);
+            std::thread::sleep(RETRY_PAUSE * 2);
+            get()
         });
         match res {
             Ok(()) => rep.downloaded += 1,
