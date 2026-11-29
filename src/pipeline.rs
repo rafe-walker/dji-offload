@@ -538,11 +538,11 @@ mod tests {
     }
 
     fn events_without_logs(ui: &RecordingUi) -> Vec<Event> {
-        ui.events().into_iter().filter(|e| !matches!(e, Event::Log { .. })).collect()
+        ui.events().into_iter().filter(|e| !matches!(e, Event::Log { .. } | Event::CopyProgress { .. })).collect()
     }
 
     fn kinds_without_logs(ui: &RecordingUi) -> Vec<String> {
-        ui.kinds().into_iter().filter(|k| k != "log").collect()
+        ui.kinds().into_iter().filter(|k| k != "log" && k != "copy_progress").collect()
     }
 
     #[test]

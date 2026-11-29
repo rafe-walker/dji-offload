@@ -116,10 +116,10 @@ const dj = (() => {
   // What the run saved: each file once, however many drives it went to.
   // Prefers the engine's own count; older senders get it worked out here.
   const saved = () => {
-    const S = api.S, cd = S.copyDone, nd = ndest();
-    if (cd && cd.unique_files > 0) return { files: cd.unique_files, bytes: cd.unique_bytes, drives: cd.drives || nd };
-    if (S.filesChecked > 0) return { files: S.filesChecked, bytes: S.savedBytes, drives: nd };
-    return { files: cd ? Math.round(cd.copied / nd) : 0, bytes: cd ? cd.bytes / nd : 0, drives: nd };
+    const S = api.S, cd = S.copyDone, drv = ndest();
+    if (cd && cd.unique_files > 0) return { files: cd.unique_files, bytes: cd.unique_bytes, drives: cd.drives || drv };
+    if (S.filesChecked > 0) return { files: S.filesChecked, bytes: S.savedBytes, drives: drv };
+    return { files: cd ? Math.round(cd.copied / drv) : 0, bytes: cd ? cd.bytes / nd : 0, drives: nd };
   };
 
   // ---- folding messages into the state ----
