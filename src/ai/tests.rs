@@ -532,6 +532,14 @@ fn settings_and_status() {
     assert_eq!(super::resolve_model(&c, "fast"), "claude-haiku-5-5");
     assert_eq!(super::resolve_model(&c, "opus"), "claude-opus-5-5");
     assert_eq!(super::resolve_model(&c, "claude-x-1"), "claude-x-1");
+    // the checked form refuses anything that is not an alias or a Claude id
+    assert_eq!(super::resolve_model_checked(&c, "fast").unwrap(), "claude-haiku-5-5");
+    assert_eq!(super::resolve_model_checked(&c, "").unwrap(), c.ai_model_smart);
+    assert_eq!(super::resolve_model_checked(&c, "Opus").unwrap(), "claude-opus-5-5");
+    assert_eq!(super::resolve_model_checked(&c, "claude-x-1").unwrap(), "claude-x-1");
+    for bad in ["gpt-4", "claude x", "sonnet-ish"] {
+        assert!(super::resolve_model_checked(&c, bad).unwrap_err().to_string().contains("unknown model"), "{bad}");
+    }
     let home = tempfile::tempdir().unwrap();
     budget::log(home.path(), "claude-sonnet-5-5", "pick", &Usage { input: 250_000, ..Default::default() }, false).unwrap();
     let s = cmd::status_text(&c, home.path());

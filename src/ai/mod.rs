@@ -31,6 +31,15 @@ pub fn resolve_model(cfg: &Config, name: &str) -> String {
     }
 }
 
+/// Like [`resolve_model`], but a name that is neither an alias nor a
+/// `claude-…` id is refused, before anything is sent or spent.
+pub fn resolve_model_checked(cfg: &Config, name: &str) -> anyhow::Result<String> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "" | "smart" | "fast" => Ok(resolve_model(cfg, name)),
+        _ => normalise_model_setting(name).map_err(|_| anyhow::anyhow!("unknown model `{}`: use fast, smart, haiku, sonnet, opus or a Claude model id like claude-sonnet-5-5", name.trim())),
+    }
+}
+
 /// `ai` setting: "on", "off", or "auto" (on only when a key exists).
 pub fn enabled(cfg: &Config, has_key: bool) -> bool {
     match cfg.ai.as_str() {

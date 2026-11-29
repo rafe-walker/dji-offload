@@ -276,7 +276,7 @@ pub fn run_pick(a: &PickArgs) -> Result<()> {
         Err(why) if a.dry_run => bail!("{why}"),
         Err(why) => return fallback(&why),
     };
-    let model = super::resolve_model(&cfg, a.model.as_deref().unwrap_or("smart"));
+    let model = super::resolve_model_checked(&cfg, a.model.as_deref().unwrap_or("smart"))?;
     let aim = env.aim();
     let written = crate::see::run(&crate::see::Opts { target: env.dir.clone(), out: None, index: env.opts(aim.as_ref(), false) }, &|l| eprintln!("{l}"))?;
     let job = PickJob {
@@ -332,7 +332,7 @@ pub fn run_ask(written: &[PathBuf], question: &str, model: Option<&str>) -> Resu
     let cfg = Config::load()?;
     let home = state_dir()?;
     let client = client_if_enabled(&cfg).map_err(|e| anyhow::anyhow!(e))?;
-    let model = super::resolve_model(&cfg, model.unwrap_or("fast"));
+    let model = super::resolve_model_checked(&cfg, model.unwrap_or("fast"))?;
     let sheets = sheet_labels(written);
     let answer = ask(&cfg, &home, &client, &model, &sheets, question, &|l| eprintln!("{l}"))?;
     println!("{answer}");

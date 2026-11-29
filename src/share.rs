@@ -709,6 +709,8 @@ pub fn resolve_inputs(targets: &[PathBuf]) -> Result<Inputs> {
             inp.stills.push(t.clone());
         } else if t.is_file() && is_video(t) {
             inp.videos.push(t.clone());
+        } else if !t.exists() {
+            bail!("{} does not exist", t.display());
         } else {
             bail!("{} is not a flight folder, a JPEG or a video clip", t.display());
         }
