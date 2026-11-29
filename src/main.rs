@@ -15,6 +15,7 @@ mod gui;
 mod imaging;
 mod jobs;
 mod kml;
+mod land;
 mod ledger;
 mod macos;
 mod media;
@@ -176,6 +177,9 @@ fn main() -> Result<()> {
                 }
             })?;
             println!("Done: {p} parcels, {c} incorporated cities/towns -> {}", db.display());
+            if let Ok(l) = geo::Lookup::open(&db) {
+                println!("Public land: {}", l.land_summary());
+            }
             Ok(())
         }
         Cmd::Parcels { cmd: ParcelCmd::Lookup { lat, lon } } => {
@@ -188,7 +192,13 @@ fn main() -> Result<()> {
                         println!("Acres:   {a:.2}");
                     }
                 }
-                None => println!("No parcel at that point."),
+                None => println!("No county parcel at that point."),
+            }
+            if let Some(land) = l.land_at(lat, lon)? {
+                println!("Land:    {}", land.line());
+            }
+            if let Some(plss) = l.plss_at(lat, lon)? {
+                println!("PLSS:    {plss}");
             }
             println!("City:    {}", l.city(lat, lon)?.unwrap_or_else(|| "Unincorporated Cochise County".into()));
             Ok(())

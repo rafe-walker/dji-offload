@@ -125,8 +125,8 @@ back, `uninstall` removes both.
 | `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
 | `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `low-space`, `eject`, `parcels`, `destination` |
 | `dji-offload status` | Settings, destinations, parcel data age, connected drones |
-| `dji-offload parcels update` | Refresh the offline parcel and city-limits data |
-| `dji-offload parcels lookup LAT LON` | Look up the parcel at a point |
+| `dji-offload parcels update` | Refresh the offline parcel, city-limits and public-land (State Trust, BLM, PLSS) data |
+| `dji-offload parcels lookup LAT LON` | Look up the parcel, land manager and legal location at a point |
 | `dji-offload mark-drive PATH` / `unmark-drive PATH` | Mirror every offload onto an external drive |
 | `dji-offload mark-backup PATH` / `unmark-backup PATH` | Backup mode: sweep the Mac onto this drive whenever it is plugged in |
 | `dji-offload backup [--to PATH] [--dry-run]` | Run a backup sweep now |
@@ -145,6 +145,11 @@ How it works, operations and troubleshooting: [docs/RUNBOOK.md](docs/RUNBOOK.md)
   service. Fields used: APN, situs address, acres.
 - City limits: Arizona incorporated city boundaries, published by the Arizona
   Department of Revenue (via ADEQ).
+
+- Land manager: Arizona State Land Department State Trust surface parcels;
+  BLM Surface Management Agency and BLM field-office boundaries (for flights
+  over State Trust or federal land that have no county parcel).
+- Legal location: BLM Arizona PLSS sections (township / range / section).
 
 Parcel data is for reference only and is not a survey.
 
