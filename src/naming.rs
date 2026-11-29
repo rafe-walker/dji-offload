@@ -179,6 +179,36 @@ pub struct Described {
     pub facing_parcel: bool,
     pub light: Option<&'static str>,
     pub sun_elev: Option<f64>,
+    /// How well it shows the flight's target, 0..1 (see `target::Aim`);
+    /// `None` with nothing to aim at.
+    pub score: Option<f64>,
+    /// The camera's look-at point falls on the main parcel.
+    pub on_parcel: Option<bool>,
+}
+
+/// The flight's chosen target, for photos that show it: their captions
+/// and names are then given relative to it ("Aerial of the house from the
+/// southeast").
+pub struct Subject<'a> {
+    pub label: &'a str,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// "Main building" -> "main-building", for file names.
+fn label_slug(label: &str) -> String {
+    let s: String = label
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let s: String = s.chars().take(24).collect();
+    let s = s.trim_end_matches('-').to_string();
+    if s.is_empty() { "main-building".into() } else { s }
 }
 
 /// "2931 N GOLDEN RULE RD" -> "2931-N-Golden-Rule-Rd"; falls back to the APN.
@@ -203,8 +233,18 @@ fn clock(t: NaiveDateTime) -> String {
     t.format("%-I:%M %p").to_string()
 }
 
-/// Describe one photo. `taken` is the drone's local clock time.
-pub fn describe(path: PathBuf, shot: Shot, taken: NaiveDateTime, site: Option<&Site>, number: usize, prefix: &str) -> Described {
+/// Describe one photo. `taken` is the drone's local clock time. With a
+/// `subject` (a chosen target this photo shows), the caption and name say
+/// where the photo was taken from relative to it.
+pub fn describe(
+    path: PathBuf,
+    shot: Shot,
+    taken: NaiveDateTime,
+    site: Option<&Site>,
+    subject: Option<&Subject>,
+    number: usize,
+    prefix: &str,
+) -> Described {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "jpg".into());
     let pitch = shot.gimbal_pitch;
     let nadir = pitch.is_some_and(|p| p <= -75.0);
@@ -221,9 +261,32 @@ pub fn describe(path: PathBuf, shot: Shot, taken: NaiveDateTime, site: Option<&S
     let mut slug_parts: Vec<String>;
     let position;
     let mut facing = false;
+    // Set for target-relative captions, so a label such as "north barn"
+    // is not abbreviated like a compass word.
+    let mut short = None;
     let look = shot.gimbal_yaw.map(dir8);
-    match site {
-        Some(site) => {
+    match (subject, site) {
+        (Some(sub), _) => {
+            let (x, y) = Proj::new(sub.lat, sub.lon).xy(shot.lon, shot.lat);
+            let (d, from) = (x.hypot(y), dir8(bearing(x, y)));
+            let (label, lslug) = (sub.label.trim(), label_slug(sub.label));
+            facing = true;
+            if nadir {
+                title = format!("Top-down over the {label}");
+                slug_parts = vec![format!("top-down-over-{lslug}")];
+                short = Some(format!("Top-down · {label}"));
+            } else if d < 15.0 {
+                title = format!("Aerial of the {label} from above");
+                slug_parts = vec![format!("aerial-of-{lslug}-from-above")];
+                short = Some(format!("Aerial of {label} · from above"));
+            } else {
+                title = format!("Aerial of the {label} from the {}", DIR8[from]);
+                slug_parts = vec![format!("aerial-of-{lslug}-from-{}", DIR8[from])];
+                short = Some(format!("Aerial of {label} · from {}", DIR8_SHORT[from]));
+            }
+            position = if d < 15.0 { format!("Taken over the {label}") } else { format!("Taken {:.0} m {} of the {label}", d, DIR8[from]) };
+        }
+        (None, Some(site)) => {
             let (x, y) = site.proj.xy(shot.lon, shot.lat);
             let inside = site.inside(x, y);
             let (cx, cy) = site.centre();
@@ -267,7 +330,7 @@ pub fn describe(path: PathBuf, shot: Shot, taken: NaiveDateTime, site: Option<&S
                 }
             }
         }
-        None => {
+        (None, None) => {
             title = if nadir { "Top-down aerial".into() } else { "Aerial view".into() };
             slug_parts = vec![if nadir { "top-down".into() } else { "aerial".into() }];
             if let (false, Some(l)) = (nadir, look) {
@@ -282,7 +345,7 @@ pub fn describe(path: PathBuf, shot: Shot, taken: NaiveDateTime, site: Option<&S
     if let (false, Some(l)) = (nadir, light) {
         slug_parts.push(l.replace(' ', "-"));
     }
-    let short = shorten(&title);
+    let short = short.unwrap_or_else(|| shorten(&title));
 
     let mut meta = Vec::new();
     if let (false, Some(l)) = (nadir, look) {
@@ -315,6 +378,8 @@ pub fn describe(path: PathBuf, shot: Shot, taken: NaiveDateTime, site: Option<&S
         facing_parcel: facing,
         light,
         sun_elev,
+        score: None,
+        on_parcel: None,
     }
 }
 
@@ -422,12 +487,12 @@ mod tests {
     fn names_nadir_and_oblique_shots() {
         let site = Site::new(&parcel()).unwrap();
         // Straight down over the NW part of the parcel.
-        let d = describe("a.JPG".into(), shot(31.9108, -110.0108, 60.0, -90.0, 0.0), at("2026-04-28 12:00:00"), Some(&site), 7, "100-Example-Rd");
+        let d = describe("a.JPG".into(), shot(31.9108, -110.0108, 60.0, -90.0, 0.0), at("2026-04-28 12:00:00"), Some(&site), None, 7, "100-Example-Rd");
         assert_eq!(d.title, "Top-down over the northwest corner");
         assert!(d.file_name.starts_with("100-Example-Rd_007_top-down-northwest-corner."), "{}", d.file_name);
         assert!(d.facing_parcel);
         // From ~150 m south-west, looking north-east at the parcel.
-        let d = describe("b.JPG".into(), shot(31.9077, -110.0125, 60.0, -25.0, 45.0), at("2026-04-28 12:00:00"), Some(&site), 8, "P");
+        let d = describe("b.JPG".into(), shot(31.9077, -110.0125, 60.0, -25.0, 45.0), at("2026-04-28 12:00:00"), Some(&site), None, 8, "P");
         assert_eq!(d.title, "Aerial from the southwest, looking northeast");
         assert!(d.file_name.contains("aerial-from-sw_looking-ne"), "{}", d.file_name);
         assert!(d.facing_parcel);
@@ -435,8 +500,28 @@ mod tests {
         assert!(d.position.contains("southwest of the parcel"), "{}", d.position);
         assert!(!d.file_name.to_uppercase().contains("DJI"));
         // Looking away from the parcel.
-        let d = describe("c.JPG".into(), shot(31.9077, -110.0125, 60.0, -25.0, 225.0), at("2026-04-28 12:00:00"), Some(&site), 9, "P");
+        let d = describe("c.JPG".into(), shot(31.9077, -110.0125, 60.0, -25.0, 225.0), at("2026-04-28 12:00:00"), Some(&site), None, 9, "P");
         assert!(!d.facing_parcel);
+    }
+
+    #[test]
+    fn names_relative_to_a_chosen_target() {
+        let site = Site::new(&parcel()).unwrap();
+        let house = Subject { label: "house", lat: 31.91, lon: -110.01 };
+        // ~150 m southeast of the house, looking northwest at it, at golden hour.
+        let d = describe("a.JPG".into(), shot(31.9090, -110.0089, 60.0, -20.0, 315.0), at("2026-04-28 18:30:00"), Some(&site), Some(&house), 3, "100-Example-Rd");
+        assert_eq!(d.title, "Aerial of the house from the southeast");
+        assert!(d.file_name.starts_with("100-Example-Rd_003_aerial-of-house-from-southeast"), "{}", d.file_name);
+        assert_eq!(d.short, "Aerial of house · from SE");
+        assert!(d.position.starts_with("Taken 1") && d.position.ends_with(" m southeast of the house"), "{}", d.position);
+        assert!(d.facing_parcel && !d.file_name.to_uppercase().contains("DJI"));
+        // Straight down over it; a label with a compass word is left alone.
+        let barn = Subject { label: "North Barn", lat: 31.91, lon: -110.01 };
+        let d = describe("b.JPG".into(), shot(31.91, -110.01, 60.0, -90.0, 0.0), at("2026-04-28 12:00:00"), Some(&site), Some(&barn), 4, "P");
+        assert_eq!(d.title, "Top-down over the North Barn");
+        assert!(d.file_name.starts_with("P_004_top-down-over-north-barn."), "{}", d.file_name);
+        assert_eq!(d.short, "Top-down · North Barn");
+        assert_eq!(label_slug("  "), "main-building");
     }
 
     #[test]

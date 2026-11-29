@@ -79,6 +79,22 @@ for any DJI drone anywhere.
     date, counts).
   - *Promo* → a row in `Promo/promo.csv`.
   Choose *Later* and tag any time with `dji-offload tag`.
+- **Features the photos that show the property.** Pick the flight's main
+  target (the house, say) with `dji-offload target FLIGHT --at LAT,LON`
+  (or `--photo FILE` to use where a photo was aimed, `--label house`). Every
+  photo is scored on whether the target is in its frame, how close to the
+  middle, how near the camera's aim point falls and whether it was looking at
+  the main parcel, so the cover and featured pages stop showing neighbouring
+  plots. Photos that show it are named after it, e.g.
+  `100-Example-Rd_007_aerial-of-house-from-southeast.jpg`. Without a target
+  the centre of the parcel is used.
+- **Lets you pick the report's photos.** `dji-offload report FLIGHT --cover
+  0042 --feature 0042,0047,0051 --exclude 0050` rebuilds the delivery and
+  PDF from the copied files (the drone is not needed), and writes
+  `choose.html` in the flight folder: thumbnails with Cover / Feature /
+  Leave out ticks that spell out the exact command to run. Picks are saved
+  in the flight folder (`.dji-offload/choices.json`), so every later rebuild
+  keeps them.
 - **Keeps a flight log.** `flight-log.csv` lists every flight: date, times,
   minutes, parcel, address, counts, GB, client and uses. It's handy for Part
   107 records and invoicing.
@@ -148,6 +164,8 @@ back, `uninstall` removes both.
 | --- | --- |
 | `dji-offload run` | Offload any connected drone now (`--dry-run` to preview) |
 | `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
+| `dji-offload target FLIGHT [--at LAT,LON \| --photo FILE \| --centre] [--label NAME]` | Pick the flight's main target; shows how many photos show it (no option: show the current one) |
+| `dji-offload report FLIGHT [--cover FILE] [--feature F,...] [--exclude F,...] [--client NAME] [--reset] [--no-chooser]` | Rebuild the client delivery and report from the copied files with your picks, and write `choose.html` |
 | `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `destination` |
 | `dji-offload status` | Settings, destinations, parcel data age, connected drones |
 | `dji-offload parcels update` | Refresh the offline parcel, city-limits and public-land (State Trust, BLM, PLSS) data |

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Choose report photos</title>
+<style>
+  :root { --ink: #1b1f24; --muted: #6b7178; --line: #dcdcd6; --accent: #b08d57; --bg: #f6f5f1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; color: var(--ink); background: var(--bg); }
+  header { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--line); padding: 14px 20px; }
+  h1 { font-size: 17px; margin: 0 0 2px; }
+  .sub { color: var(--muted); font-size: 12.5px; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+  textarea { flex: 1; font: 12px/1.35 ui-monospace, Menlo, monospace; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; min-height: 38px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--ink); background: var(--ink); color: #fff; cursor: pointer; }
+  .tools { display: flex; gap: 14px; margin-top: 8px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
+  .tools label { cursor: pointer; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; padding: 18px 20px 40px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+  .card.out { opacity: .45; }
+  .card.cover { outline: 3px solid var(--accent); }
+  .pic { aspect-ratio: 3 / 2; background: #e7e6e0; display: block; width: 100%; object-fit: cover; }
+  .nopic { aspect-ratio: 3 / 2; display: flex; align-items: center; justify-content: center; color: var(--muted); background: #e7e6e0; font-size: 12px; }
+  .body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .name { font-weight: 600; font-size: 13px; }
+  .meta { color: var(--muted); font-size: 11.5px; }
+  .file { color: var(--muted); font: 11px ui-monospace, Menlo, monospace; word-break: break-all; }
+  .score { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 9px; background: #efe7da; color: #6a5330; }
+  .score.low { background: #eee; color: var(--muted); }
+  .flag { color: #a2462d; font-size: 11.5px; }
+  .ctl { display: flex; gap: 10px; margin-top: auto; padding-top: 6px; font-size: 12.5px; flex-wrap: wrap; }
+  .ctl label { cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="sub" id="sub"></div>
+  <div class="bar">
+    <textarea id="cmd" readonly rows="2" aria-label="Command to run"></textarea>
+    <button id="copy" type="button">Copy</button>
+  </div>
+  <div class="tools">
+    <label><input type="radio" name="cover" value="" id="autocover"> Pick the cover automatically</label>
+    <label><input type="checkbox" id="onlyshown"> Only photos that show the target</label>
+    <span id="counts"></span>
+  </div>
+</header>
+<main id="grid"></main>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>
+(function () {
+  "use strict";
+  var data = JSON.parse(document.getElementById("data").textContent);
+  var photos = data.photos;
+  var initialFeature = photos.filter(function (p) { return p.featured; }).map(function (p) { return p.file; }).join(",");
+  var initialCover = (photos.filter(function (p) { return p.cover; })[0] || {}).file || "";
+  var grid = document.getElementById("grid");
+  var cmd = document.getElementById("cmd");
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function quote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+
+  document.getElementById("title").textContent = data.title;
+  document.getElementById("sub").textContent =
+    (data.target ? "Target: " + data.target : "Target: centre of the parcel") +
+    " · tick photos, then copy the command and run it in Terminal.";
+
+  var rows = [];
+  photos.forEach(function (p) {
+    var card = el("div", "card");
+    if (p.thumb) {
+      var img = el("img", "pic");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = ".dji-offload/thumbs/" + encodeURIComponent(p.thumb);
+      card.appendChild(img);
+    } else {
+      card.appendChild(el("div", "nopic", "no preview"));
+    }
+    var body = el("div", "body");
+    body.appendChild(el("div", "name", p.number ? ("#" + p.number + "  " + (p.title || "")) : "Not delivered"));
+    if (p.meta) body.appendChild(el("div", "meta", p.meta));
+    if (p.score !== null && p.score !== undefined) {
+      body.appendChild(el("span", "score" + (p.score < 25 ? " low" : ""), "shows target " + p.score + "%"));
+    }
+    if (p.flag) body.appendChild(el("div", "flag", "Flagged: " + p.flag + " (delivered only if cover or featured)"));
+    body.appendChild(el("div", "file", p.file));
+
+    var ctl = el("div", "ctl");
+    function control(type, label, name) {
+      var l = el("label");
+      var i = document.createElement("input");
+      i.type = type;
+      if (name) i.name = name;
+      i.value = p.file;
+      l.appendChild(i);
+      l.appendChild(document.createTextNode(label));
+      ctl.appendChild(l);
+      return i;
+    }
+    var cover = control("radio", "Cover", "cover");
+    var feat = control("checkbox", "Feature");
+    var out = control("checkbox", "Leave out");
+    cover.checked = !!p.cover;
+    feat.checked = !!p.featured;
+    out.checked = !!p.excluded;
+    body.appendChild(ctl);
+    card.appendChild(body);
+    grid.appendChild(card);
+    var row = { p: p, card: card, cover: cover, feat: feat, out: out };
+    rows.push(row);
+    [cover, feat, out].forEach(function (i) { i.addEventListener("change", function () { tidy(row, i); update(); }); });
+  });
+  document.getElementById("autocover").addEventListener("change", update);
+  if (!initialCover) document.getElementById("autocover").checked = true;
+  document.getElementById("onlyshown").addEventListener("change", function (e) {
+    rows.forEach(function (r) {
+      var hide = e.target.checked && !(r.p.score >= 25);
+      r.card.style.display = hide ? "none" : "";
+    });
+  });
+
+  // Leaving a photo out clears its cover and feature ticks, and the reverse.
+  function tidy(r, changed) {
+    if (changed === r.out && r.out.checked) {
+      r.feat.checked = false;
+      if (r.cover.checked) { r.cover.checked = false; document.getElementById("autocover").checked = true; }
+    } else if ((changed === r.feat && r.feat.checked) || (changed === r.cover && r.cover.checked)) {
+      r.out.checked = false;
+    }
+  }
+
+  function update() {
+    var feature = [], exclude = [], cover = "";
+    rows.forEach(function (r) {
+      if (r.feat.checked) feature.push(r.p.file);
+      if (r.out.checked) exclude.push(r.p.file);
+      if (r.cover.checked) cover = r.p.file;
+      r.card.classList.toggle("out", r.out.checked);
+      r.card.classList.toggle("cover", r.cover.checked);
+    });
+    var c = "dji-offload report " + quote(data.folder) + " --reset";
+    if (cover && (data.coverPinned || cover !== initialCover)) c += " --cover " + quote(cover);
+    if (feature.length && (data.featurePinned || feature.join(",") !== initialFeature)) c += " --feature " + quote(feature.join(","));
+    if (exclude.length) c += " --exclude " + quote(exclude.join(","));
+    cmd.value = c;
+    document.getElementById("counts").textContent =
+      feature.length + " featured · " + exclude.length + " left out · " + photos.length + " photos";
+  }
+
+  document.getElementById("copy").addEventListener("click", function () {
+    var b = this;
+    function done() { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(cmd.value).then(done, function () { cmd.select(); document.execCommand("copy"); done(); });
+    } else {
+      cmd.select();
+      document.execCommand("copy");
+      done();
+    }
+  });
+  update();
+})();
+</script>
+</body>
+</html>

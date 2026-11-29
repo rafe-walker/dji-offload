@@ -30,6 +30,7 @@ mod records;
 mod report;
 mod report_pdf;
 mod space;
+mod target;
 mod term_ui;
 #[cfg(test)]
 mod testutil;
@@ -139,6 +140,53 @@ enum Cmd {
         #[arg(long)]
         ask: bool,
     },
+    /// Pick a flight's main target (the house, say) so the report features
+    /// photos that show it, not the neighbouring plots:
+    /// `target ~/Drone/2026-04-28/Flight-1_1827 --at 31.91,-110.01 --label house`.
+    /// With no option, shows the current target.
+    Target {
+        /// The flight folder (or just its name, e.g. Flight-1_1827).
+        folder: PathBuf,
+        /// The target's position, LAT,LON.
+        #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["photo", "centre"])]
+        at: Option<String>,
+        /// Aim at where the middle of this photo meets the ground (file name,
+        /// delivered name or camera number such as 0042).
+        #[arg(long, conflicts_with = "centre")]
+        photo: Option<String>,
+        /// Back to the centre of the main parcel (the default).
+        #[arg(long, alias = "center")]
+        centre: bool,
+        /// What the target is, for captions and file names (default "main building").
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// Rebuild a flight's client delivery and report from the copied files
+    /// (never touches the drone), with your picks. Each option replaces
+    /// what was saved; options left out keep it. Also writes choose.html in
+    /// the flight folder to pick photos by eye:
+    /// `report ~/Drone/2026-04-28/Flight-1_1827 --cover 0042 --exclude 0050,0051`.
+    Report {
+        /// The flight folder (or just its name, e.g. Flight-1_1827).
+        folder: PathBuf,
+        /// The cover photo (file name, delivered name or camera number); `auto` to let it pick.
+        #[arg(long)]
+        cover: Option<String>,
+        /// Exactly the photos given full pages, comma-separated.
+        #[arg(long, value_delimiter = ',')]
+        feature: Option<Vec<String>>,
+        /// Photos to leave out of the delivery, report and samples, comma-separated.
+        #[arg(long, value_delimiter = ',')]
+        exclude: Option<Vec<String>>,
+        #[arg(long)]
+        client: Option<String>,
+        /// Forget the saved cover, featured and left-out photos first (the target stays).
+        #[arg(long)]
+        reset: bool,
+        /// Don't write choose.html.
+        #[arg(long)]
+        no_chooser: bool,
+    },
     /// Controller flight logs: pull, import, decode, match, running flights.csv.
     Logs {
         #[command(subcommand)]
@@ -161,12 +209,64 @@ enum ParcelCmd {
     Lookup { lat: f64, lon: f64 },
 }
 
+/// `'path'` for a shell, so a printed command can be pasted as is.
+fn shell_quote(p: &std::path::Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', "'\\''"))
+}
+
 fn parcel_db() -> Result<PathBuf> {
     Ok(pipeline::parcel_db(&state_dir()?))
 }
 
 fn open_lookup(cfg: &Config) -> Option<geo::Lookup> {
     pipeline::open_lookup(cfg, &state_dir().ok()?)
+}
+
+/// The ledger's flight for a folder path or name, its place, and the folder.
+fn find_flight(cfg: &Config, ledger: &ledger::Ledger, folder: &std::path::Path) -> Result<(flights::Flight, geo::Place, PathBuf)> {
+    let want = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let date_hint = folder
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_string_lossy().parse::<chrono::NaiveDate>().ok());
+    let matches: Vec<_> = ledger
+        .all_flights()?
+        .into_iter()
+        .filter(|(f, _)| f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date))
+        .collect();
+    let (flight, place) = match matches.len() {
+        0 => bail!("no flight folder named {want} in the ledger"),
+        1 => matches.into_iter().next().unwrap(),
+        _ => bail!("{want} exists on several dates; pass the full path"),
+    };
+    let dir = cfg.destination.join(flight.date.to_string()).join(flight.folder.clone().unwrap_or_default());
+    // A full path to a copy elsewhere (a mirror drive) is used as given.
+    let dir = if !dir.is_dir() && folder.is_dir() { folder.to_path_buf() } else { dir };
+    Ok((flight, place, dir))
+}
+
+/// Resolve comma-separated photo names to original file names (no blanks, no repeats).
+fn photo_names(dir: &std::path::Path, photos: &[PathBuf], wanted: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for w in wanted.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+        let n = target::resolve(dir, photos, w)?;
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&n)) {
+            out.push(n);
+        }
+    }
+    Ok(out)
+}
+
+fn build_ctx<'a>(
+    cfg: &'a Config,
+    flight: &'a flights::Flight,
+    place: &'a geo::Place,
+    dir: &'a std::path::Path,
+    job: &'a jobs::Job,
+    lookup: Option<&'a geo::Lookup>,
+    checks: Option<&'a outputs::FieldReport>,
+) -> outputs::BuildCtx<'a> {
+    outputs::BuildCtx { dir, flight, place, job, cfg, lookup, checks, fingerprint: None, parcel_date: None, videos: 0 }
 }
 
 fn main() -> Result<()> {
@@ -301,21 +401,7 @@ fn main() -> Result<()> {
         Cmd::Tag { folder, client, library, promo, package, clear, ask } => {
             let cfg = Config::load()?;
             let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
-            let want = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let date_hint = folder
-                .parent()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_string_lossy().parse::<chrono::NaiveDate>().ok());
-            let matches: Vec<_> = ledger
-                .all_flights()?
-                .into_iter()
-                .filter(|(f, _)| f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date))
-                .collect();
-            let (flight, place) = match matches.len() {
-                0 => bail!("no flight folder named {want} in the ledger"),
-                1 => matches.into_iter().next().unwrap(),
-                _ => bail!("{want} exists on several dates; pass the full path"),
-            };
+            let (flight, place, dir) = find_flight(&cfg, &ledger, &folder)?;
             let mut job = if clear { jobs::Job::default() } else { ledger.job(flight.date, flight.num)?.unwrap_or_default() };
             if ask {
                 let label = format!("Flight {} on {}", flight.num, flight.date);
@@ -331,12 +417,121 @@ fn main() -> Result<()> {
             }
             ledger.set_job(flight.date, flight.num, &job)?;
             println!("Flight {} on {}: {}", flight.num, flight.date, job.label());
-            let dir = cfg.destination.join(flight.date.to_string()).join(flight.folder.clone().unwrap_or_default());
             let lookup = open_lookup(&cfg);
             let label = format!("Flight {} on {}", flight.num, flight.date);
             process_flight(&cfg, &ledger, lookup.as_ref(), &flight, &place, &dir, &job, &label, &term_ui::TermUi::new(false, false), false)?;
             rebuild_records(&cfg, &ledger)?;
             println!("Spreadsheets updated in {}", cfg.destination.display());
+            Ok(())
+        }
+        Cmd::Target { folder, at, photo, centre, label } => {
+            let cfg = Config::load()?;
+            let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
+            let found = find_flight(&cfg, &ledger, &folder);
+            let dir = match &found {
+                Ok((_, _, d)) => d.clone(),
+                Err(_) if folder.is_dir() => folder.clone(),
+                Err(e) => bail!("{e:#}"),
+            };
+            let before = target::Choices::load(&dir)?;
+            let mut ch = before.clone();
+            if let Some(a) = at {
+                let (lat, lon) = target::parse_at(&a)?;
+                ch.target = Some(target::Target { lat, lon, photo: None });
+            } else if let Some(p) = photo {
+                let name = target::resolve(&dir, &outputs::photos_in(&dir), &p)?;
+                let shot = coverage::read_shot(&dir.join(&name)).with_context(|| format!("{name} has no GPS position"))?;
+                let (lon, lat) = target::look_at(&shot)
+                    .with_context(|| format!("{name} has no camera heading, so where it looked is unknown; use --at LAT,LON"))?;
+                if shot.gimbal_pitch.is_none_or(|p| p > -5.0) || shot.rel_alt_m.is_none() {
+                    println!("Note: {name} looks at the horizon or has no height, so its centre point is a rough guess; --at is more exact.");
+                }
+                ch.target = Some(target::Target { lat, lon, photo: Some(name) });
+            } else if centre {
+                ch.target = None;
+            }
+            if let Some(l) = label {
+                let l = l.trim().to_string();
+                ch.label = (!l.is_empty()).then_some(l);
+            }
+            if ch != before {
+                ch.save(&dir)?;
+            }
+            match &ch.target {
+                Some(t) => println!(
+                    "Target ({}): {:.6}, {:.6}{}",
+                    ch.label(),
+                    t.lat,
+                    t.lon,
+                    t.photo.as_deref().map(|p| format!(", where {p} looks")).unwrap_or_default()
+                ),
+                None => println!("Target: the centre of the main parcel (pick one with --at, --photo)"),
+            }
+            if let Ok((flight, place, _)) = &found {
+                let lookup = open_lookup(&cfg);
+                let job = jobs::Job::default();
+                println!("{}", outputs::target_summary(&build_ctx(&cfg, flight, place, &dir, &job, lookup.as_ref(), None))?);
+            }
+            if ch != before {
+                println!("Saved in {}. Rebuild with: dji-offload report {}", target::Choices::path(&dir).display(), shell_quote(&dir));
+            }
+            Ok(())
+        }
+        Cmd::Report { folder, cover, feature, exclude, client, reset, no_chooser } => {
+            let cfg = Config::load()?;
+            let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
+            let (flight, place, dir) = find_flight(&cfg, &ledger, &folder)?;
+            let photos = outputs::photos_in(&dir);
+            if photos.is_empty() {
+                bail!("no photos in {}", dir.display());
+            }
+            let before = target::Choices::load(&dir)?;
+            let mut ch = before.clone();
+            if reset {
+                ch.cover = None;
+                ch.feature.clear();
+                ch.exclude.clear();
+            }
+            if let Some(c) = cover {
+                let c = c.trim();
+                ch.cover = if c.is_empty() || c.eq_ignore_ascii_case("auto") { None } else { Some(target::resolve(&dir, &photos, c)?) };
+            }
+            if let Some(f) = feature {
+                ch.feature = photo_names(&dir, &photos, &f)?;
+            }
+            if let Some(x) = exclude {
+                ch.exclude = photo_names(&dir, &photos, &x)?;
+            }
+            if let Some(n) = ch.exclude.iter().find(|n| ch.is_cover(n) || ch.is_featured(n)) {
+                bail!("{n} is both left out and chosen as the cover or a feature; drop it from one");
+            }
+            let mut job = ledger.job(flight.date, flight.num)?.unwrap_or_default();
+            if let Some(c) = client.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
+                job.client = Some(c);
+                ledger.set_job(flight.date, flight.num, &job)?;
+            }
+            if job.client.is_none() {
+                bail!("say who the report is for: add --client \"Name\"");
+            }
+            if ch != before {
+                ch.save(&dir)?;
+            }
+            let lookup = open_lookup(&cfg);
+            let label = format!("Flight {} on {}", flight.num, flight.date);
+            let ui = term_ui::TermUi::new(false, false);
+            let checks = process_flight(&cfg, &ledger, lookup.as_ref(), &flight, &place, &dir, &job, &label, &ui, false)?;
+            rebuild_records(&cfg, &ledger)?;
+            let picked = |v: &[String]| if v.is_empty() { "automatic".to_string() } else { v.len().to_string() };
+            println!(
+                "Cover: {} · featured: {} · left out: {}",
+                ch.cover.as_deref().unwrap_or("automatic"),
+                picked(&ch.feature),
+                ch.exclude.len()
+            );
+            if !no_chooser {
+                let page = outputs::write_chooser(&build_ctx(&cfg, &flight, &place, &dir, &job, lookup.as_ref(), checks.as_ref()))?;
+                println!("To pick photos by eye, open {}", page.display());
+            }
             Ok(())
         }
         Cmd::Logs { cmd } => logs::run_cmd(cmd),

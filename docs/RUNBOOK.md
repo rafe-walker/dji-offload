@@ -262,6 +262,12 @@ mean something to the client and never reveal the camera or aircraft:
   and between −6° and −0.8° *twilight*. Light goes in the names of angled
   shots only; on straight-down mapping frames it adds nothing.
 
+With a target picked (`dji-offload target`, below), photos that show it
+are described from it instead: "Aerial of the house from the southeast"
+(`aerial-of-house-from-southeast`), "Top-down over the house"
+(`top-down-over-house`), "Taken 150 m southeast of the house". The label
+comes from `--label` (default "main building").
+
 Examples: `100-Example-Rd_014_aerial-from-sw_looking-ne_golden-hour.jpg`
 ("Aerial from the southwest, looking northeast") and
 `100-Example-Rd_120_top-down-north-edge.jpg`. Underscores separate the
@@ -273,13 +279,14 @@ prefix.
 
 ### The client report
 `<address> - Aerial Report.pdf`, branded from the `[brand]` settings:
-1. **Cover:** the hero photo (the sharpest angled shot aimed at the
-   property, golden hour preferred), title, APN · acres · jurisdiction,
+1. **Cover:** the hero photo (your `--cover`, else the sharpest of the
+   angled shots that best show the target, golden hour preferred), title, APN · acres · jurisdiction,
    "Prepared for", date, logo, contact links and a QR code to your website.
 2. **Site overview:** a vector map of the parcel and its neighbours with the
    flight path, every photo position (featured photos numbered),
    straight-down footprints, a north arrow and scale bar, plus key facts.
-3. **Photo pages:** up to `report_photos` featured photos. Distinct angled
+3. **Photo pages:** your `--feature` picks, else up to `report_photos`
+   photos that show the target. Distinct angled
    views (20 m up or higher; near-repeats from the same spot and heading
    dropped) each get a full-width page; straight-down frames, spread across
    the flight, share pages three at a time. Each has its number, caption,
@@ -292,6 +299,74 @@ prefix.
    ties the delivery to the archived files.
 
 Nothing in the report or its metadata names the aircraft or camera.
+
+### The target and your picks (`target`, `report`)
+A high orbit sees a long way, so many angled photos are mostly the
+neighbours' land. Picking the flight's **target** (the house, a barn, a
+well site) makes the report about it:
+
+```sh
+dji-offload target ~/Drone/2026-04-28/Flight-1_1827 --at 31.91,-110.01 --label house
+dji-offload target ~/Drone/2026-04-28/Flight-1_1827 --photo 0042   # where 0042 was aimed
+dji-offload target ~/Drone/2026-04-28/Flight-1_1827 --centre       # back to the parcel centre
+dji-offload target ~/Drone/2026-04-28/Flight-1_1827                # show it, and how many photos show it
+```
+
+`--photo` uses the photo's **look-at point**: where the middle of the frame
+meets the ground, from its height above take-off, gimbal pitch and heading
+(flat ground at take-off height assumed; a level shot is capped at 500 m, so
+use `--at` for those).
+
+**Scoring.** Each photo gets 0–100% for how well it shows the target:
+- *In frame:* the direction to the target is compared with the camera's
+  field of view (from the lens and frame size). In frame earns full credit,
+  dead centre most; just outside the edge earns a little (GPS and heading
+  are a few metres / degrees off); behind or well outside earns nothing.
+- *Aim point:* the closer the look-at point is to the target, the better
+  (half credit at about 60 m).
+- *Distance:* the further the camera, the smaller the target (half credit
+  at about 600 m).
+- *Main parcel:* a look-at point outside the main parcel costs up to 60%.
+
+A photo at 25% or more **shows the target**. Featured photos are picked
+from those (best first; of two near-repeats the better view wins; then
+spread over the flight for variety), the cover is the sharpest of the
+dozen best-scoring angled views (golden hour preferred), and library
+samples follow the same rule. If no photo shows it, the old choice is used
+rather than an empty report. With no target picked, the parcel centre is
+the target and any view of the main parcel counts. The report's site map
+marks a picked target with a ringed crosshair.
+
+**Your picks.** `report` rebuilds a flight's client delivery (web photos,
+index, map, PDF, library samples) from the files already copied; the drone
+is never touched:
+
+```sh
+dji-offload report ~/Drone/2026-04-28/Flight-1_1827 --cover 0042
+dji-offload report ~/Drone/2026-04-28/Flight-1_1827 --feature 0042,0047,0051 --exclude 0050,0053
+dji-offload report ~/Drone/2026-04-28/Flight-1_1827 --reset          # back to automatic picks
+```
+
+- `--cover`: the cover photo (`auto` to let it pick).
+- `--feature`: exactly the photos given full pages, in capture order.
+- `--exclude`: left out of the delivery, report and samples altogether.
+- `--client "Name"`: who it is for (needed once if the flight has no client yet).
+- Photos can be named by original file name, delivered name or camera
+  number (`0042` or `42`).
+- Each option replaces what was saved; options left out keep it; `--reset`
+  forgets the cover, featured and left-out photos (the target stays).
+- Choosing a photo the field checks flagged as the cover or a feature
+  delivers it anyway; a photo cannot be both left out and chosen.
+
+Everything is saved in `.dji-offload/choices.json` in the flight folder, so
+later rebuilds (after an offload, `tag`, `report`) keep it. A saved photo
+that has since gone falls back to the automatic pick, with a note.
+
+**choose.html.** Each `report` also writes `choose.html` in the flight
+folder (never in the Delivery folder) with thumbnails in
+`.dji-offload/thumbs/`. Open it in a browser, tick Cover / Feature / Leave
+out (or show only photos that show the target), then copy the command at the
+top and run it. The page is static: no network, no external files.
 
 ### Flight logs (`dji-offload logs`)
 The RC 2 records every flight in a `FlightRecord_YYYY-MM-DD_[HH-MM-SS].txt`
@@ -412,6 +487,8 @@ Rebuilt from the ledger after every offload and tag, so they always match:
 | `…/dji-offload/bin/dji-offload` | Binary used by the agent |
 | `~/Library/LaunchAgents/io.github.rafe-walker.dji-offload.plist` | Auto-run agent |
 | `~/Library/Logs/dji-offload.log` | Output of every automatic run |
+| `<flight folder>/.dji-offload/choices.json` | The flight's target, label, cover, featured and left-out photos |
+| `<flight folder>/choose.html`, `.dji-offload/thumbs/` | Photo chooser written by `report` (internal, never delivered) |
 
 `config.toml` keys and defaults:
 

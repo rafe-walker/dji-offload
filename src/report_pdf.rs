@@ -90,6 +90,16 @@ pub struct MapData {
     pub shots: Vec<MapShot>,
     /// Ground footprints of mapping frames, (lon, lat) rings.
     pub footprints: Vec<Vec<(f64, f64)>>,
+    /// The flight's chosen target (the house, say), when one was picked.
+    pub target: Option<MapTarget>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MapTarget {
+    pub lon: f64,
+    pub lat: f64,
+    /// Legend text, e.g. "House".
+    pub label: String,
 }
 
 #[derive(Clone, Debug)]
@@ -993,6 +1003,7 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
     let mut fit_pts = main_pts.clone();
     fit_pts.extend(map.path.iter().copied());
     fit_pts.extend(map.shots.iter().map(|s| (s.lon, s.lat)));
+    fit_pts.extend(map.target.iter().map(|t| (t.lon, t.lat)));
     if fit_pts.is_empty() {
         fit_pts.extend(map.parcels.iter().flat_map(|m| m.rings.iter().flatten().copied()));
     }
@@ -1125,6 +1136,12 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
     p.stroke();
     p.restore();
 
+    // The chosen target: a ringed crosshair under the badges.
+    if let Some(t) = &map.target {
+        let (tx, ty) = proj.page(t.lon, t.lat);
+        target_mark(p, tx, ty, 6.0, pal);
+    }
+
     // Featured photos: numbered gold badges, drawn last.
     let mut featured: Vec<&MapShot> = map.shots.iter().filter(|s| s.number.is_some()).collect();
     featured.sort_by_key(|s| std::cmp::Reverse(s.number));
@@ -1199,6 +1216,25 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
     p.restore();
 }
 
+/// The target marker: a white disc, dark ring and crosshair, gold centre.
+fn target_mark(p: &mut Page, cx: f32, cy: f32, r: f32, pal: &Pal) {
+    p.save();
+    p.fill_color(Color::WHITE);
+    p.stroke_color(pal.dark);
+    p.line_width(r * 0.2);
+    p.circle(cx, cy, r);
+    p.fill_stroke();
+    p.line_width(r * 0.14);
+    p.line(cx - r * 1.5, cy, cx - r * 0.45, cy);
+    p.line(cx + r * 0.45, cy, cx + r * 1.5, cy);
+    p.line(cx, cy - r * 1.5, cx, cy - r * 0.45);
+    p.line(cx, cy + r * 0.45, cx, cy + r * 1.5);
+    p.fill_color(pal.accent);
+    p.circle(cx, cy, r * 0.34);
+    p.fill();
+    p.restore();
+}
+
 /// A gold disc with a dark number; `ring` adds a white outline (on maps).
 fn badge(p: &mut Page, cx: f32, cy: f32, r: f32, n: usize, pal: &Pal, ring: bool) {
     p.save();
@@ -1231,8 +1267,12 @@ fn legend(mut page: Option<&mut Page>, y: f32, map: &MapData, pal: &Pal) -> f32 
         Dot,
         Ring,
         Badge,
+        Target,
     }
     let mut items: Vec<(Sw, &str)> = Vec::new();
+    if let Some(t) = &map.target {
+        items.push((Sw::Target, t.label.as_str()));
+    }
     if map.parcels.iter().any(|m| m.main) {
         items.push((Sw::Main, "Subject parcel"));
     }
@@ -1320,6 +1360,7 @@ fn legend(mut page: Option<&mut Page>, y: f32, map: &MapData, pal: &Pal) -> f32 
                 p.restore();
             }
             Sw::Badge => badge(p, sx + 5.5, sy + 3.5, 4.6, 1, pal, false),
+            Sw::Target => target_mark(p, sx + 5.5, sy + 3.5, 3.0, pal),
         }
         p.text(lx + 15.0, ly, label, &t);
         lx += 15.0 + lw + gap;
@@ -1781,6 +1822,7 @@ mod tests {
                 path: (0..20).map(|i| (LON - 0.001 + 0.0001 * i as f64, LAT + 0.0004 * ((i % 4) as f64 - 1.5))).collect(),
                 shots,
                 footprints: vec![square(LON, LAT - 0.0006, 0.0003)],
+                target: Some(MapTarget { lon: LON, lat: LAT, label: "House".into() }),
             },
             photos: pages,
             index: idx,
@@ -1843,7 +1885,7 @@ mod tests {
             let a = std::f64::consts::TAU * (k as f64 + 0.5) / 12.0;
             shots.push(MapShot { lon: LON + dx * 0.62 * a.cos(), lat: LAT + dy * 0.62 * a.sin(), number: None, nadir: false });
         }
-        MapData { parcels, path, shots, footprints }
+        MapData { parcels, path, shots, footprints, target: None }
     }
 
     fn pages(pdf: &[u8]) -> usize {

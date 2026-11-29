@@ -323,7 +323,7 @@ pub(crate) fn process_flight(
     label: &str,
     ui: &dyn Ui,
     notify: bool,
-) -> Result<()> {
+) -> Result<Option<outputs::FieldReport>> {
     let report = if cfg.field_checks { Some(outputs::field_checks(dir, label, place, lookup)?) } else { None };
     if let Some(r) = &report {
         log(ui, format!("{label}: {}", r.headline()));
@@ -347,7 +347,7 @@ pub(crate) fn process_flight(
     if !notes.is_empty() {
         log(ui, format!("{label}: {}", notes.join("; ")));
     }
-    Ok(())
+    Ok(report)
 }
 
 fn count_ext(dir: &Path, exts: &[&str]) -> usize {

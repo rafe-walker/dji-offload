@@ -152,3 +152,25 @@ pub fn mp4(secs: f64, width: u32, height: u32, fps: u32) -> Vec<u8> {
     let moov = mp4_box(b"moov", &[mp4_box(b"mvhd", &mvhd), trak].concat());
     [mp4_box(b"ftyp", b"isom\0\0\0\0isom"), mp4_box(b"mdat", &[7u8; 64]), moov].concat()
 }
+
+/// A small real JPEG (decodable, textured) carrying DJI-style XMP: position,
+/// height above take-off, gimbal pitch and yaw. `seed` varies the picture.
+pub fn geo_photo(lat: f64, lon: f64, alt: f64, pitch: f64, yaw: f64, seed: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(96, 64, |x, y| {
+        let n = ((x * 7 + y * 13 + seed * 31) % 23) as u8;
+        let check = if (x / 6 + y / 6 + seed).is_multiple_of(2) { 40 } else { 0 };
+        image::Rgb([(70 + (x * 120 / 96) as u8).saturating_add(n + check), 90 + (y * 100 / 64) as u8, ((60 + seed * 9) % 255) as u8])
+    });
+    let jpeg = crate::imaging::encode_jpeg(&img, 90).unwrap();
+    let xmp = format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:drone-dji="http://www.dji.com/drone-dji/1.0/" drone-dji:GpsLatitude="{lat:.7}" drone-dji:GpsLongtitude="{lon:.7}" drone-dji:RelativeAltitude="+{alt:.1}" drone-dji:GimbalPitchDegree="{pitch:.1}" drone-dji:GimbalYawDegree="{yaw:.1}"/></rdf:RDF></x:xmpmeta>"#
+    );
+    let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    payload.extend_from_slice(xmp.as_bytes());
+    let mut out = jpeg[..2].to_vec();
+    out.extend([0xFF, 0xE1]);
+    out.extend(((payload.len() + 2) as u16).to_be_bytes());
+    out.extend(payload);
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
