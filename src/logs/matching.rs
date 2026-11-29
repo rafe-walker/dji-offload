@@ -4,6 +4,11 @@
 //! A log matches a flight if their time ranges overlap, allowing a couple of
 //! minutes of slack on either side. If several flights qualify, the one whose
 //! centre is nearest the log's home point wins; failing that, the largest overlap.
+//!
+//! One physical flight can be split into several flights in the ledger (a
+//! battery swap, a time gap). Every flight whose whole time range sits inside
+//! the log's window (same slack) shares the log: each gets its own row, tagged
+//! `part i of n` (ordered by date and number) so the sheet can say so.
 
 use chrono::{Duration, NaiveDateTime};
 
@@ -42,9 +47,14 @@ pub fn match_logs(logs: &[LogSummary], flights: &[(Flight, Place)], offset_min: 
             })
             .collect();
         if cands.is_empty() {
-            out.push(MatchRow { hash: log.hash.clone(), flight: None, method: "place".into(), score: 0.0, dist_m: None, place: None });
+            out.push(MatchRow { hash: log.hash.clone(), flight: None, method: "place".into(), score: 0.0, dist_m: None, place: None, part: None });
             continue;
         }
+        let contained: Vec<(chrono::NaiveDate, u32)> = flights
+            .iter()
+            .filter(|(f, _)| span.0 - slack <= f.start && f.end <= span.1 + slack)
+            .map(|(f, _)| (f.date, f.num))
+            .collect();
         let (method, pick) = if cands.len() == 1 {
             ("time", cands.remove(0))
         } else if cands.iter().all(|c| c.dist.is_some()) {
@@ -56,7 +66,32 @@ pub fn match_logs(logs: &[LogSummary], flights: &[(Flight, Place)], offset_min: 
             cands.sort_by(|a, b| b.overlap.cmp(&a.overlap).then(a.key.cmp(&b.key)));
             ("time+overlap", cands.remove(0))
         };
-        out.push(MatchRow { hash: log.hash.clone(), flight: Some(pick.key), method: method.into(), score: pick.overlap as f64, dist_m: pick.dist, place: None });
+        // the pick plus every other flight inside the log's window are parts of one flight
+        let mut group = contained;
+        if !group.contains(&pick.key) {
+            group.push(pick.key);
+        }
+        group.sort();
+        group.dedup();
+        let n = group.len() as u32;
+        let part_of = |k: (chrono::NaiveDate, u32)| (n > 1).then(|| (group.iter().position(|g| *g == k).unwrap_or(0) as u32 + 1, n));
+        out.push(MatchRow { hash: log.hash.clone(), flight: Some(pick.key), method: method.into(), score: pick.overlap as f64, dist_m: pick.dist, place: None, part: part_of(pick.key) });
+        for k in group.iter().filter(|k| **k != pick.key) {
+            let Some((f, p)) = flights.iter().find(|(f, _)| (f.date, f.num) == *k) else { continue };
+            let dist_m = match (log.home, p.centre) {
+                (Some(h), Some(c)) => Some(haversine_m(h, c)),
+                _ => None,
+            };
+            out.push(MatchRow {
+                hash: log.hash.clone(),
+                flight: Some(*k),
+                method: format!("{method}+part"),
+                score: overlap_s(span, (f.start, f.end)) as f64,
+                dist_m,
+                place: None,
+                part: part_of(*k),
+            });
+        }
     }
     out
 }
@@ -164,5 +199,29 @@ mod tests {
         let flights = vec![flight(1, "2026-04-28 20:00:00", "2026-04-28 20:10:00", None)];
         let r = match_logs(&[log("a", "2026-04-28 20:01:00", 240, None)], &flights, -420);
         assert!(r[0].flight.is_some());
+    }
+
+    #[test]
+    fn split_flight_parts_all_get_the_log() {
+        // a battery swap split one flight into parts 1 and 2; flight 3 is a later, separate flight
+        let flights = vec![
+            flight(1, "2026-04-28 18:00:00", "2026-04-28 18:10:00", None),
+            flight(2, "2026-04-28 18:11:00", "2026-04-28 18:25:00", None),
+            flight(3, "2026-04-28 19:30:00", "2026-04-28 19:40:00", None),
+        ];
+        let r = match_logs(&[log("a", "2026-04-28 17:59:30", 1600, None)], &flights, -420);
+        assert_eq!(r.len(), 2);
+        let mut got: Vec<_> = r.iter().map(|m| (m.flight.unwrap().1, m.part)).collect();
+        got.sort();
+        assert_eq!(got, vec![(1, Some((1, 2))), (2, Some((2, 2)))]);
+        assert!(r.iter().all(|m| m.hash == "a"));
+    }
+
+    #[test]
+    fn single_flight_has_no_part_marker() {
+        let flights = vec![flight(1, "2026-04-28 18:00:00", "2026-04-28 18:10:00", None)];
+        let r = match_logs(&[log("a", "2026-04-28 18:00:00", 600, None)], &flights, -420);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].part, None);
     }
 }

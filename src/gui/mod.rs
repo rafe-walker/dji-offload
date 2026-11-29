@@ -85,6 +85,8 @@ enum UserEvent {
     /// One line of a flight-log pull: (is_warning, text).
     LogsLine(bool, String),
     LogsDone,
+    /// One poll of the USB bus: (controller plugged in, auto-pull setting on).
+    Controller(bool, bool),
     Menu(MenuEvent),
     Ipc(View, String),
     Grab(grab::GrabEvent),
@@ -255,6 +257,8 @@ struct App {
     busy: Option<Busy>,
     /// A flight-log pull is running (it runs beside an offload, so not in `busy`).
     logs_busy: bool,
+    /// Plug-in tracking for the controller's auto-pull (at most one pull per connect).
+    plug: logs::usb::Plug,
     /// Drone mounts already offloaded; not again until they go away.
     handled: BTreeSet<PathBuf>,
     /// Backup drives seen mounted (a sweep runs when a new one appears).
@@ -292,6 +296,10 @@ pub fn run(demo: bool) -> Result<()> {
     let p = proxy.clone();
     let root = cfg.volumes_root.clone();
     std::thread::Builder::new().name("drive-watcher".into()).spawn(move || watch(root, p))?;
+    if !demo {
+        let p = proxy.clone();
+        std::thread::Builder::new().name("controller-watcher".into()).spawn(move || watch_controller(p))?;
+    }
 
     let mut app = App {
         proxy,
@@ -310,6 +318,7 @@ pub fn run(demo: bool) -> Result<()> {
         morning: None,
         busy: None,
         logs_busy: false,
+        plug: logs::usb::Plug::default(),
         handled: BTreeSet::new(),
         seen_backups: None,
         volumes: Vec::new(),
@@ -369,6 +378,20 @@ fn watch(root: PathBuf, proxy: EventLoopProxy<UserEvent>) {
             return;
         }
         std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Every 5 s: is the controller plugged in? Reads the USB device list with
+/// `ioreg` (cheap, and it never opens the controller, so it cannot disturb a
+/// transfer). While the setting is off nothing is read at all.
+fn watch_controller(proxy: EventLoopProxy<UserEvent>) {
+    loop {
+        let enabled = Config::load().map(|c| c.controller_auto_pull).unwrap_or(false);
+        let present = enabled && logs::usb::controller_present();
+        if proxy.send_event(UserEvent::Controller(present, enabled)).is_err() {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(5));
     }
 }
 
@@ -574,6 +597,12 @@ impl App {
             UserEvent::LogsDone => {
                 self.logs_busy = false;
                 self.refresh_menu();
+            }
+            UserEvent::Controller(present, enabled) => {
+                let idle = !self.logs_busy && self.busy.is_none();
+                if self.plug.poll(present, idle, enabled) {
+                    self.pull_logs(true);
+                }
             }
             UserEvent::Menu(e) => self.on_menu(e.id.0.as_str(), target),
             UserEvent::Ipc(View::Grab, body) => grab::ipc(&mut self.grab, &body),
@@ -988,7 +1017,7 @@ impl App {
                 }
             }
             mid::BACKUP_NOW => self.backup_now(),
-            mid::LOGS_PULL => self.pull_logs(),
+            mid::LOGS_PULL => self.pull_logs(false),
             mid::LOGS_CSV => open_if_there(&logs_paths(|c| c.destination.join("flights.csv")), "flights.csv", "It is made once flight logs are decoded (Pull from controller)."),
             mid::LOGS_DIR => open_if_there(&logs_paths(|c| logs::Paths::from_config(c).root), "The log folder", "It is made at the first pull."),
             mid::EJECT => notify_err(
@@ -1095,16 +1124,24 @@ impl App {
 
     /// `dji-offload logs run` on a background thread: pull from the controller,
     /// decode (the login Keychain is reachable from this GUI process), match,
-    /// rebuild flights.csv. Lines go to the panel if an offload is showing.
-    fn pull_logs(&mut self) {
+    /// rebuild flights.csv. Always says how it went in a one-line notification
+    /// ("Controller: ..."); the full lines go to the panel if an offload is
+    /// showing. `auto` is a pull started by plugging the controller in.
+    fn pull_logs(&mut self, auto: bool) {
         if self.logs_busy {
-            macos::notify("Flight logs", "A pull is already running.");
+            if !auto {
+                macos::notify("Flight logs", "A pull is already running.");
+            }
             return;
         }
         self.logs_busy = true;
         self.refresh_menu();
         let proxy = self.proxy.clone();
         let spawned = std::thread::Builder::new().name("flight-logs".into()).spawn(move || {
+            // Nobody at the screen (DJI_OFFLOAD_NONINTERACTIVE): no start banner or sound, the result still shows.
+            if !crate::jobs::noninteractive() {
+                macos::notify("Controller", if auto { "Controller found. Reading it…" } else { "Reading controller…" });
+            }
             let p = proxy.clone();
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 logs::run_with(move |warn, line| {
@@ -1114,14 +1151,13 @@ impl App {
             .unwrap_or_else(|_| Err(anyhow::anyhow!("stopped unexpectedly")));
             match r {
                 Ok(out) => {
-                    let msg = logs::summarize(&out.lines);
-                    macos::notify("Flight logs", if msg.is_empty() { "Done." } else { &msg });
+                    macos::notify("Controller", &logs::controller_summary(&out.lines));
                     let warn_gb = Config::load().map(|c| c.rc_cache_warn_gb).unwrap_or(0.0);
                     if let Some(tip) = out.usage.as_ref().and_then(|u| logs::mtp::cache_tip(u, warn_gb)) {
                         macos::notify("Controller cache", &tip);
                     }
                 }
-                Err(e) => macos::notify("Flight logs", &format!("{e:#}")),
+                Err(e) => macos::notify("Controller", &logs::problem_summary(&e)),
             }
             let _ = proxy.send_event(UserEvent::LogsDone);
         });
@@ -1226,6 +1262,7 @@ impl App {
                 Some(Busy::Offload) => "Reading the drone".into(),
                 Some(Busy::Backup) => "Backing up".into(),
                 Some(Busy::Parcels) => "Updating parcel data".into(),
+                None if self.logs_busy => "Reading the controller".into(),
                 None if pr.safe == Some(true) => "Safe to unplug".into(),
                 None if !self.auto_runs() && !self.demo => "Offloads run in the background (notifications)".into(),
                 None => "Watching for the drone".into(),

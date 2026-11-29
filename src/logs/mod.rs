@@ -13,6 +13,7 @@ pub mod matching;
 pub mod mtp;
 pub mod parser;
 pub mod store;
+pub mod usb;
 
 use std::path::{Path, PathBuf};
 
@@ -197,8 +198,11 @@ fn do_match(cfg: &Config, ledger: &Ledger, store: &Store) -> Result<()> {
         }
     }
     store.replace_matches(&rows)?;
-    let matched = rows.iter().filter(|m| m.flight.is_some()).count();
-    say!("Match: {matched} of {} logs matched to a flight, {} unmatched (flight without footage).", rows.len(), rows.len() - matched);
+    // a log of a split flight has one row per part: count logs, not rows
+    let hashes: std::collections::BTreeSet<&str> = rows.iter().map(|m| m.hash.as_str()).collect();
+    let matched_hashes: std::collections::BTreeSet<&str> = rows.iter().filter(|m| m.flight.is_some()).map(|m| m.hash.as_str()).collect();
+    let (total, matched) = (hashes.len(), matched_hashes.len());
+    say!("Match: {matched} of {total} logs matched to a flight, {} unmatched (flight without footage).", total - matched);
     Ok(())
 }
 
@@ -364,7 +368,7 @@ pub fn run_with(on_line: impl FnMut(bool, &str) + 'static) -> Result<RunOutcome>
 
 /// The notification text for a finished run: the report lines without the
 /// per-file error detail and the storage/tip lines (those get their own note).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+#[cfg(test)]
 pub fn summarize(lines: &[(bool, String)]) -> String {
     let keep: Vec<&str> = lines
         .iter()
@@ -377,6 +381,53 @@ pub fn summarize(lines: &[(bool, String)]) -> String {
         s.push_str(&format!(" ({warns} problem{}; see the log)", if warns == 1 { "" } else { "s" }));
     }
     s
+}
+
+/// One line for the notification after a menu-bar pull, always starting
+/// "Controller:": what arrived, what it did, or what went wrong.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+pub fn controller_summary(lines: &[(bool, String)]) -> String {
+    let text = |p: &str| lines.iter().find(|(_, l)| l.starts_with(p)).map(|(_, l)| l.as_str());
+    if text("No controller found").is_some() {
+        return "Controller: problem: not found over USB (unlock it and choose file transfer)".into();
+    }
+    if text("missing ").is_some() {
+        return "Controller: problem: USB helper not installed (brew install libmtp)".into();
+    }
+    if let Some((_, w)) = lines.iter().find(|(w, _)| *w) {
+        return format!("Controller: problem: {}", short_reason(w));
+    }
+    let downloaded = text("Controller: ")
+        .and_then(|l| l.split(", ").find_map(|p| p.trim().strip_suffix(" downloaded.")?.rsplit(' ').next()?.parse::<u32>().ok()))
+        .unwrap_or(0);
+    if downloaded == 0 {
+        return "Controller: nothing new".into();
+    }
+    let decoded = text("Decode: ").and_then(|l| l.strip_prefix("Decode: ")?.split(' ').next()?.parse::<u32>().ok()).unwrap_or(0);
+    let mut s = format!("Controller: {downloaded} new flight log{}", if downloaded == 1 { "" } else { "s" });
+    if decoded > 0 {
+        s.push_str(", decoded");
+    }
+    if text("Updated").is_some() {
+        s.push_str(", flight log updated");
+    }
+    s
+}
+
+/// A failed pull as the same one-line notification.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+pub fn problem_summary(e: &anyhow::Error) -> String {
+    format!("Controller: problem: {}", short_reason(&format!("{e:#}")))
+}
+
+/// First line, trimmed and capped, for a one-line notification.
+fn short_reason(s: &str) -> String {
+    let first = s.lines().next().unwrap_or("").trim();
+    let mut r: String = first.chars().take(110).collect();
+    if first.chars().count() > 110 {
+        r.push('…');
+    }
+    r
 }
 
 pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
@@ -542,5 +593,29 @@ mod tests {
         SINK.with(|s| *s.borrow_mut() = None);
         say!("after");
         assert_eq!(*got.borrow(), vec![(false, "hello 1".to_string()), (true, "oops".to_string())]);
+    }
+
+    #[test]
+    fn controller_summaries() {
+        let l = |w: bool, t: &str| (w, t.to_string());
+        let new = vec![
+            l(false, "Controller: DJI RC 2. 9 logs on it, 7 already archived, 2 downloaded."),
+            l(false, "Import from /x: 2 new, 0 already known."),
+            l(false, "Decode: 2 decoded, 1 keychain request(s) to DJI, 0 failed."),
+            l(false, "Match: 2 of 9 logs matched to a flight, 7 unmatched (flight without footage)."),
+            l(false, "Updated /x/flights.csv"),
+        ];
+        assert_eq!(controller_summary(&new), "Controller: 2 new flight logs, decoded, flight log updated");
+        let none = vec![l(false, "Controller: DJI RC 2. 9 logs on it, 9 already archived, 0 downloaded."), l(false, "Decode: nothing to do.")];
+        assert_eq!(controller_summary(&none), "Controller: nothing new");
+        let nodev = vec![l(false, "No controller found over USB. Plug in the RC 2, unlock it.")];
+        assert!(controller_summary(&nodev).starts_with("Controller: problem: not found over USB"));
+        let miss = vec![l(false, "missing mtp-detect. Run brew install libmtp")];
+        assert!(controller_summary(&miss).contains("brew install libmtp"));
+        let warn = vec![l(false, "Controller: DJI RC 2. 9 logs on it, 7 already archived, 2 downloaded."), l(true, "  error: FakeLog.txt: short read")];
+        assert_eq!(controller_summary(&warn), "Controller: problem: error: FakeLog.txt: short read");
+        assert_eq!(controller_summary(&[]), "Controller: nothing new");
+        let e = anyhow::anyhow!("disk full\nmore detail");
+        assert_eq!(problem_summary(&e), "Controller: problem: disk full");
     }
 }

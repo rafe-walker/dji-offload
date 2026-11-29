@@ -480,6 +480,23 @@ from `set log-utc-offset MINUTES` (default -420, Arizona has no daylight
 saving), because DJI logs carry no time zone. A log matches a flight when their
 time ranges overlap, with 2 minutes of slack. If several flights qualify, the one
 whose centre is nearest the log's home point wins, else the larger overlap.
+One real flight can be split into several ledger flights (battery swap, time
+gap). Every flight whose whole time range lies inside the log's window (same
+slack) shares the log: `log_matches` holds one row per part (`method` gets a
+`+part` suffix on the non-primary rows) and `flights.csv` gives each part the
+whole-flight numbers (not apportioned, so do not sum parts) with the `log_part`
+column set to `part i of n` (empty for an unsplit flight).
+
+**Auto-pull (menu-bar app).** Every 5 s the app reads `ioreg -p IOUSB -l -w0`
+(no USB access, nothing opened) and looks for DJI's vendor id `2ca3` with a
+product name starting `RC`. A new plug-in starts the same pull as **Pull from
+controller** once, when the app is idle; the plug-in ends only after the
+controller has been missing for 3 polls (15 s), so a brief re-enumeration does
+not repeat the pull. A notification marks the start ("Reading controller…")
+and the result ("Controller: 2 new flight logs, decoded, flight log updated" /
+"Controller: nothing new" / "Controller: problem: <reason>"). Nothing is ever
+deleted on the controller. `dji-offload set controller-auto-pull off` stops the
+polling entirely (default on).
 `logs status` shows counts and whether the key and tools are present.
 
 **Photo and video counts** come from camera state changes in the log (a photo
@@ -670,7 +687,7 @@ Rebuilt from the ledger after every offload and tag, so they always match:
 | Path | What |
 | --- | --- |
 | `~/Library/Application Support/dji-offload/config.toml` | Settings (below) |
-| `…/dji-offload/ledger.db` | Copied files, flights, file → flight map, flight logs (`flight_logs`, `log_summary`, `log_match`) |
+| `…/dji-offload/ledger.db` | Copied files, flights, file → flight map, flight logs (`flight_logs`, `log_summary`, `log_matches`) |
 | `…/dji-offload/parcels.db` | Offline parcels, city limits and public-land layers (≈ 50–100 MB) |
 | `…/dji-offload/bin/dji-offload` | Binary used by the agent |
 | `~/Library/LaunchAgents/io.github.rafe-walker.dji-offload.plist` | Auto-run agent |

@@ -2,8 +2,9 @@
 //!
 //! - `flight_logs`: one row per distinct log file (BLAKE3 of its bytes).
 //! - `log_summary`: the decoded summary of a log (JSON), written by `decode`.
-//! - `log_match`: which ledger flight a log belongs to (or a place for
-//!   unmatched logs), rebuilt from scratch by `match`.
+//! - `log_matches`: which ledger flight(s) a log belongs to (or a place for
+//!   unmatched logs), rebuilt from scratch by `match`. A log of a split
+//!   flight has one row per part.
 
 use anyhow::Result;
 use chrono::NaiveDate;
@@ -43,6 +44,8 @@ pub struct MatchRow {
     /// Distance from the log's home point to the flight centre, when used.
     pub dist_m: Option<f64>,
     pub place: Option<Place>,
+    /// `(i, n)` when the flight was split: this flight is part `i` of `n` sharing one log.
+    pub part: Option<(u32, u32)>,
 }
 
 impl<'a> Store<'a> {
@@ -51,7 +54,8 @@ impl<'a> Store<'a> {
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS flight_logs(hash TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, source TEXT, archived TEXT NOT NULL, added TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS log_summary(hash TEXT PRIMARY KEY, json TEXT NOT NULL, decoded_at TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS log_match(hash TEXT PRIMARY KEY, date TEXT, num INTEGER, method TEXT NOT NULL, score REAL, dist_m REAL, place TEXT, at TEXT NOT NULL);",
+             DROP TABLE IF EXISTS log_match;
+             CREATE TABLE IF NOT EXISTS log_matches(hash TEXT NOT NULL, date TEXT, num INTEGER, method TEXT NOT NULL, score REAL, dist_m REAL, place TEXT, part_i INTEGER, part_n INTEGER, at TEXT NOT NULL);",
         )?;
         Ok(Self { db })
     }
@@ -122,10 +126,10 @@ impl<'a> Store<'a> {
     pub fn replace_matches(&self, rows: &[MatchRow]) -> Result<()> {
         self.db.execute_batch("BEGIN")?;
         let res = (|| -> Result<()> {
-            self.db.execute("DELETE FROM log_match", [])?;
+            self.db.execute("DELETE FROM log_matches", [])?;
             for m in rows {
                 self.db.execute(
-                    "INSERT INTO log_match VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    "INSERT INTO log_matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
                         m.hash,
                         m.flight.map(|f| f.0.to_string()),
@@ -134,6 +138,8 @@ impl<'a> Store<'a> {
                         m.score,
                         m.dist_m,
                         m.place.as_ref().map(serde_json::to_string).transpose()?,
+                        m.part.map(|p| p.0),
+                        m.part.map(|p| p.1),
                         chrono::Local::now().to_rfc3339()
                     ],
                 )?;
@@ -153,7 +159,7 @@ impl<'a> Store<'a> {
     }
 
     pub fn matches(&self) -> Result<Vec<MatchRow>> {
-        let mut st = self.db.prepare("SELECT hash, date, num, method, score, dist_m, place FROM log_match ORDER BY hash")?;
+        let mut st = self.db.prepare("SELECT hash, date, num, method, score, dist_m, place, part_i, part_n FROM log_matches ORDER BY hash, date, num")?;
         let rows = st.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -163,11 +169,13 @@ impl<'a> Store<'a> {
                 r.get::<_, Option<f64>>(4)?,
                 r.get::<_, Option<f64>>(5)?,
                 r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<u32>>(7)?,
+                r.get::<_, Option<u32>>(8)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (hash, date, num, method, score, dist_m, place) = row?;
+            let (hash, date, num, method, score, dist_m, place, part_i, part_n) = row?;
             let flight = match (date.and_then(|d| d.parse::<NaiveDate>().ok()), num) {
                 (Some(d), Some(n)) => Some((d, n)),
                 _ => None,
@@ -179,6 +187,7 @@ impl<'a> Store<'a> {
                 score: score.unwrap_or(0.0),
                 dist_m,
                 place: place.and_then(|p| serde_json::from_str(&p).ok()),
+                part: part_i.zip(part_n),
             });
         }
         Ok(out)

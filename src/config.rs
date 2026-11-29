@@ -128,6 +128,9 @@ pub struct Config {
     /// Where `nightly` writes the morning review and its drafts. Empty = a
     /// `Drafts` folder inside `destination` (`~/Drone/Drafts` by default).
     pub drafts_dir: String,
+    /// Pull flight logs automatically when the controller is plugged in
+    /// (menu-bar app only).
+    pub controller_auto_pull: bool,
     /// Cloudflare account id (32 hex characters; not a secret). Empty = cloud sync off.
     pub cloudflare_account: String,
     /// Cloudflare D1 database id (a UUID; not a secret).
@@ -172,6 +175,7 @@ impl Default for Config {
             drafts_dir: String::new(),
             cloudflare_account: String::new(),
             cloudflare_d1: String::new(),
+            controller_auto_pull: true,
         }
     }
 }
@@ -246,6 +250,10 @@ impl Config {
                 }
                 self.low_space_warn_gb = gb;
                 format!("Low-space warning under {} GB", self.low_space_warn_gb)
+            }
+            "controller-auto-pull" => {
+                self.controller_auto_pull = yes(value)?;
+                format!("Pull flight logs when the controller is plugged in: {}", if self.controller_auto_pull { "on" } else { "off" })
             }
             "eject" => {
                 self.eject_when_done = yes(value)?;
@@ -429,7 +437,7 @@ impl Config {
                     "Cloudflare D1 database saved (see `dji-offload cloud status`)".to_string()
                 }
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1 or cloudflare-token"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1, cloudflare-token or controller-auto-pull"),
         };
         self.save()?;
         Ok(msg)
@@ -479,11 +487,14 @@ mod tests {
         c.set("eject", "off").unwrap();
         c.set("split-distance", "750").unwrap();
         assert!(c.set("split-distance", "-1").is_err());
-        let c = Config::load().unwrap();
+        let mut c = Config::load().unwrap();
         assert_eq!((c.wipe_after_offload.as_str(), c.eject_when_done), ("ask", false));
         assert_eq!(c.flight_split_meters, 750);
         assert_eq!(c.rc_cache_warn_gb, 1.5);
-        let mut c = c;
+        assert!(c.controller_auto_pull);
+        c.set("controller-auto-pull", "off").unwrap();
+        assert!(!c.controller_auto_pull);
+        assert!(c.set("controller-auto-pull", "maybe").is_err());
         assert!(!c.overlay, "parcel lines are off by default");
         c.set("overlay", "on").unwrap();
         assert!(c.set("overlay", "maybe").is_err());

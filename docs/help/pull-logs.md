@@ -24,7 +24,23 @@ Then plug in the controller, unlock it, and choose "file transfer" on its USB sc
 dji-offload logs pull
 ```
 
+## Automatic: plug it in
+
+With the menu-bar app running, you do not have to press anything. **Plugging in the controller starts the pull by itself**, like plugging in the drone starts an offload. It checks the USB cable every few seconds, and pulls once per plug-in. Unplug it and plug it in again to pull again. It is still read-only: nothing on the controller is ever deleted.
+
+Turn it off or on:
+
+```
+dji-offload set controller-auto-pull off
+dji-offload set controller-auto-pull on
+```
+
+It is on by default. If the controller is not on the file transfer screen when you plug it in, the app says so; pick file transfer and use **Pull from controller**.
+
 ## What you'll see
+
+A notification says **Reading controller…** when it starts, and one line when it finishes: "Controller: 2 new flight logs, decoded, flight log updated", "Controller: nothing new", or "Controller: problem:" with the reason. You get it whether or not the panel is open.
+
 
 New logs are listed, downloaded, checked by size, and imported. A line reports the controller's storage and, if the preview cache is big, a tip to clear it (see "Controller cache"). A notification summarises what was added.
 
