@@ -107,6 +107,11 @@ impl Move {
         })
     }
 
+    /// Like [`Move::parse`], but an unknown word is an error that lists the moves.
+    pub fn parse_or_list(s: &str) -> Result<Move> {
+        Move::parse(s).with_context(|| format!("unknown move `{s}`; use one of {}", ALL_MOVES.iter().map(|m| m.label()).collect::<Vec<_>>().join(", ")))
+    }
+
     /// Always cut from an edit.
     pub fn is_ground(self) -> bool {
         matches!(self, Move::Takeoff | Move::Landing)
@@ -939,19 +944,42 @@ pub fn mph(ms: f64) -> f64 {
     ms * 2.236_94
 }
 
+/// `slow` (under 3 m/s), `steady` (under 9 m/s) or `fast`: the word the
+/// morning review's pick labels use and `find` understands.
+pub fn speed_word(ms: f64) -> &'static str {
+    if ms < 3.0 {
+        "slow"
+    } else if ms < 9.0 {
+        "steady"
+    } else {
+        "fast"
+    }
+}
+
 fn pct(v: Option<f64>) -> String {
     v.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "-".into())
 }
 
 /// The compact table `shots` prints.
 pub fn table(shots: &[&Shot]) -> String {
+    table_inner(shots, false)
+}
+
+/// The same table with the clip's file stem as the last column, so a row can
+/// be passed straight to `see` or `grab_still`.
+pub fn table_with_clip(shots: &[&Shot]) -> String {
+    table_inner(shots, true)
+}
+
+fn table_inner(shots: &[&Shot], clip_col: bool) -> String {
     let mut t = format!(
-        "{:<8} {:>7} {:>6}  {:<10} {:>4} {:>7} {:>6} {:>6}  {:<12} {:<9} {:>6} {:>6} {:>5}\n",
+        "{:<8} {:>7} {:>6}  {:<10} {:>4} {:>7} {:>6} {:>6}  {:<12} {:<9} {:>6} {:>6} {:>5}",
         "shot", "start", "dur", "move", "conf", "height", "speed", "smooth", "light", "sun", "target", "parcel", "sharp"
     );
+    t += if clip_col { "  clip\n" } else { "\n" };
     for s in shots {
         t += &format!(
-            "{:<8} {:>7} {:>5.1}s  {:<10} {:>4.2} {:>7} {:>6} {:>6}  {:<12} {:<9} {:>6} {:>6} {:>5}\n",
+            "{:<8} {:>7} {:>5.1}s  {:<10} {:>4.2} {:>7} {:>6} {:>6}  {:<12} {:<9} {:>6} {:>6} {:>5}",
             s.id,
             clock(s.start_s),
             s.dur_s,
@@ -966,6 +994,11 @@ pub fn table(shots: &[&Shot]) -> String {
             pct(s.on_parcel),
             s.sharpness.map(|x| format!("{x:.0}")).unwrap_or_else(|| "-".into()),
         );
+        if clip_col {
+            t += "  ";
+            t += Path::new(&s.clip).file_stem().map(|x| x.to_string_lossy()).unwrap_or_default().as_ref();
+        }
+        t.push('\n');
     }
     t
 }
