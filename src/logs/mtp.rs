@@ -202,6 +202,11 @@ impl From<anyhow::Error> for PullError {
 }
 
 const LIST_LIMIT: Duration = Duration::from_secs(180);
+/// Pause before (re)listing the controller; zero in tests.
+#[cfg(not(test))]
+const RETRY_PAUSE: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const RETRY_PAUSE: Duration = Duration::ZERO;
 const GET_LIMIT: Duration = Duration::from_secs(300);
 
 /// One-line device description if an MTP device is attached.
@@ -224,8 +229,16 @@ pub fn detect(tools: &Tools) -> Result<String, PullError> {
 pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) -> Result<PullReport, PullError> {
     let device = detect(tools)?;
     let [_, folders_bin, files_bin, get_bin] = tools.resolve().map_err(PullError::MissingTools)?;
-    let folders = parse_folders(&run(&folders_bin, &[], LIST_LIMIT)?);
-    let fr = flight_record_folders(&folders);
+    // The RC 2 sometimes answers the folder listing with nothing (more often
+    // right after another tool let go of it): wait a moment and ask again.
+    let mut fr = HashSet::new();
+    for attempt in 0..4 {
+        std::thread::sleep(RETRY_PAUSE * if attempt == 0 { 1 } else { 2 });
+        fr = flight_record_folders(&parse_folders(&run(&folders_bin, &[], LIST_LIMIT)?));
+        if !fr.is_empty() {
+            break;
+        }
+    }
     if fr.is_empty() {
         return Err(PullError::Other(anyhow::anyhow!(
             "no FlightRecord folder on the controller. Open DJI Fly on it and fly or open a flight once, then try again."
