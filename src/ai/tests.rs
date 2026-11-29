@@ -587,6 +587,6 @@ fn stringified_nested_json_is_decoded() {
     let u = super::pick::unstringify(&v);
     assert_eq!(u["captions"]["gbp_post"], "A slow orbit.");
     assert_eq!(u["picks"][0]["shot"], "0001-02");
-    assert_eq!(u["note"], "{not json", "unparseable strings stay as they are");
+    assert_eq!(u["note"], "{not json", "unparsable strings stay as they are");
     assert!(u["stills"].as_array().unwrap().is_empty());
 }
