@@ -132,7 +132,8 @@ fn clip_rect(a: (f64, f64), b: (f64, f64), w: f64, h: f64) -> Option<Seg> {
 /// fewer than 2 distinct finite points yield nothing. Never panics.
 pub fn project_rings(cam: &Camera, rings: &[Vec<(f64, f64)>], w: f64, h: f64) -> Vec<Seg> {
     let mut out = Vec::new();
-    if !cam.valid() || !(w >= 1.0 && h >= 1.0) || !w.is_finite() || !h.is_finite() {
+    // (`w >= 1.0` is false for NaN, so NaN sizes are refused too.)
+    if !(cam.valid() && w >= 1.0 && h >= 1.0 && w.is_finite() && h.is_finite()) {
         return out;
     }
     let (r, u, f) = cam.basis();
