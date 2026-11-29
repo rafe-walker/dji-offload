@@ -69,6 +69,7 @@ pub fn win_score(s: &Shot, w: &Window, max_sharp: f64) -> f64 {
 }
 
 /// A shot's quality by its best window; 0 when it has none.
+#[cfg_attr(not(test), allow(dead_code))] // the tests compare shots by it
 pub fn score(s: &Shot, max_sharp: f64) -> f64 {
     s.wins.iter().map(|w| win_score(s, w, max_sharp)).fold(0.0, f64::max)
 }
