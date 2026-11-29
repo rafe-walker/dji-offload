@@ -749,7 +749,7 @@ fn share_set(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
             env.date
         ))]);
     }
-    let o = share::Opts { targets, out: None, clips, clip_start: None, clip_secs: 12.0, caption_file: None, keep_gps: false };
+    let o = share::Opts { clips, ..share::Opts::new(targets) };
     let notes = RefCell::new(Vec::<String>::new());
     let r = p.working("Making the share set", || share::run(&o, &env, &|l| notes.borrow_mut().push(l.to_string())))?;
     let m = &r.manifest;
