@@ -138,6 +138,11 @@ pub struct Config {
     pub r2_cap_gb: f64,
     /// Refuse R2 Class A requests past this many a month (at most 900,000).
     pub r2_ops_cap: u64,
+    /// A grid over a parcel of several separate pieces is one flight only when
+    /// every piece is at most this many acres (and the gaps are small enough).
+    pub mission_merge_max_acres: f64,
+    /// ... and no gap between neighbouring pieces is over this many metres.
+    pub mission_merge_max_gap_m: f64,
 }
 
 impl Default for Config {
@@ -181,6 +186,8 @@ impl Default for Config {
             r2_bucket: String::new(),
             r2_cap_gb: crate::clips::DEFAULT_CAP_GB,
             r2_ops_cap: crate::clips::DEFAULT_OPS_CAP,
+            mission_merge_max_acres: 5.0,
+            mission_merge_max_gap_m: 100.0,
         }
     }
 }
@@ -452,7 +459,23 @@ impl Config {
                 self.r2_ops_cap = crate::clips::parse_ops_cap(value)?;
                 format!("R2 Class A requests stop at {} a month", self.r2_ops_cap)
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1, cloudflare-token, r2-bucket, r2-cap-gb, r2-ops-cap, r2-credentials or controller-auto-pull"),
+            "mission-merge-max-acres" => {
+                let v: f64 = value.trim().parse().context("mission-merge-max-acres is a number of acres, e.g. 5")?;
+                if !v.is_finite() || !(0.0..=640.0).contains(&v) {
+                    anyhow::bail!("mission-merge-max-acres must be from 0 to 640 acres (0 = always one flight per piece)");
+                }
+                self.mission_merge_max_acres = v;
+                format!("Grid over separate pieces: one flight when every piece is {v} acres or less (and the gaps are {} m or less)", self.mission_merge_max_gap_m)
+            }
+            "mission-merge-max-gap-m" => {
+                let v: f64 = value.trim().parse().context("mission-merge-max-gap-m is a number of metres, e.g. 100")?;
+                if !v.is_finite() || !(0.0..=1000.0).contains(&v) {
+                    anyhow::bail!("mission-merge-max-gap-m must be from 0 to 1000 metres");
+                }
+                self.mission_merge_max_gap_m = v;
+                format!("Grid over separate pieces: one flight when no gap is over {v} m (and every piece is {} acres or less)", self.mission_merge_max_acres)
+            }
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1, cloudflare-token, r2-bucket, r2-cap-gb, r2-ops-cap, r2-credentials, mission-merge-max-acres, mission-merge-max-gap-m or controller-auto-pull"),
         };
         self.save()?;
         Ok(msg)
@@ -520,5 +543,14 @@ mod tests {
         assert!(c.set("rc-cache-warn", "-2").is_err());
         assert!(c.set("rc-cache-warn", "lots").is_err());
         assert_eq!(Config::load().unwrap().rc_cache_warn_gb, 0.0);
+
+        assert_eq!((c.mission_merge_max_acres, c.mission_merge_max_gap_m), (5.0, 100.0));
+        c.set("mission-merge-max-acres", "2.5").unwrap();
+        c.set("mission-merge-max-gap-m", "60").unwrap();
+        for (k, v) in [("mission-merge-max-acres", "-1"), ("mission-merge-max-acres", "NaN"), ("mission-merge-max-acres", "5000"), ("mission-merge-max-gap-m", "inf"), ("mission-merge-max-gap-m", "far")] {
+            assert!(c.set(k, v).is_err(), "{k} {v}");
+        }
+        let c = Config::load().unwrap();
+        assert_eq!((c.mission_merge_max_acres, c.mission_merge_max_gap_m), (2.5, 60.0));
     }
 }

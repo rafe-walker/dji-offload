@@ -93,6 +93,27 @@ pub fn estimate(m: &Mission, area: &Area) -> Estimate {
     Estimate { distance_m: path_distance(m, area), route_s: route, total_s: (route + transit) * 1.15 }
 }
 
+/// "1 transit leg over neighbouring land, no capture".
+pub fn transit_note(n: usize) -> String {
+    format!("{n} transit leg{} over neighbouring land, no capture", if n == 1 { "" } else { "s" })
+}
+
+/// How many transit legs leave the parcel (by more than the buffer).
+pub fn transit_legs_outside(m: &Mission, area: &Area, buffer_m: f64) -> usize {
+    m.transit
+        .iter()
+        .filter(|&&i| {
+            let (Some(a), Some(b)) = (m.wps.get(i), m.wps.get(i + 1)) else { return false };
+            let (a, b) = (area.xy(a.lat, a.lon), area.xy(b.lat, b.lon));
+            let k = (geom::dist(a, b) / 2.0).ceil().max(1.0) as usize;
+            (1..k).any(|j| {
+                let t = j as f64 / k as f64;
+                area.outside_by((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)) > buffer_m + 1e-6
+            })
+        })
+        .count()
+}
+
 /// Run every check. `understood` only changes wording (overridden vs refused).
 pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> Report {
     let mut r = Report::default();
@@ -136,6 +157,7 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> R
     let mut outside: Vec<(usize, f64)> = Vec::new();
     let mut worst_line: f64 = 0.0;
     let mut lines_out = 0usize;
+    let transit_out = transit_legs_outside(m, area, lim.buffer_m);
     let pts: Vec<(f64, f64)> = m.wps.iter().map(|w| area.xy(w.lat, w.lon)).collect();
     for (i, &p) in pts.iter().enumerate() {
         let d = area.outside_by(p);
@@ -146,6 +168,11 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> R
     for (i, w) in pts.windows(2).enumerate() {
         let len = geom::dist(w[0], w[1]);
         let k = (len / 2.0).ceil().max(1.0) as usize;
+        // A transit leg between two pieces of the parcel (straight, at
+        // mission height, no photo or recording on it) is allowed, but said below.
+        if m.transit.contains(&i) {
+            continue;
+        }
         let mut leg_out = false;
         for j in 1..k {
             let t = j as f64 / k as f64;
@@ -175,6 +202,9 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> R
         } else {
             r.blocks.push(format!("{msg} Use --allow-outside only with the neighbours' permission."));
         }
+    }
+    if transit_out > 0 {
+        r.warns.push(format!("{}. The drone crosses it at mission height on the way to the next piece of the parcel and takes no photos there.", transit_note(transit_out)));
     }
 
     // Speed.

@@ -891,9 +891,20 @@ in `src/mission/mod.rs`) needs the controller plugged in and is not built.
   `rc-waypoint/` in the data folder). The Mavic 4 Pro values are not published,
   so without a template they are left out and the plan warns.
 - **Safety.** Refuses (override: `--i-understand`) above 400 ft, outside the
-  parcel (points and legs), above 25 mph, or when the estimate exceeds 60 % of
+  parcel (points and legs other than transit legs), above 25 mph, or when the estimate exceeds 60 % of
   `--battery-min`. Not overridable: over 200 points, speed outside 0.1 to 15 m/s,
   a non-finite number. Heights are above take-off, not ground.
+- **Parcels in pieces (grid).** `mission/pieces.rs` splits the rings into
+  pieces (a ring inside an odd number of others is a hole of the smallest piece
+  around it). The largest gap is the longest link of the minimum spanning tree
+  between piece outlines. One flight when every piece is <=
+  `mission_merge_max_acres` (default 5) and that gap <= `mission_merge_max_gap_m`
+  (default 100); else one KMZ per piece, `-partN`, largest first, each checked
+  and estimated alone. `--merge` / `--split` override. A merged flight grids
+  each piece and joins them nearest-end-first with straight transit legs
+  (`Mission::transit`): no waypoint or action on them, exempt from the
+  stay-inside check, reported as "N transit leg(s) over neighbouring land, no
+  capture". Orbit, perimeter and reveal still use the largest piece only.
 - **Format notes.** One action per waypoint; camera tilt is a per-waypoint
   parameter; headings are always numeric and a literal 0 is written as 1.
 - **Not yet confirmed on a real controller:** tag set accepted by DJI Fly, the
@@ -958,7 +969,8 @@ in `src/mission/mod.rs`) needs the controller plugged in and is not built.
   lists each clip's in/out and the picks dropped to fit the preset. `share_set`
   lists its files; zero pictures is an error. `plan_mission` is
   dry-run only (summary, safety verdict, preview picture; no KMZ, nothing to the
-  controller; the preview PNG goes to `<state dir>/mcp-previews/`).
+  controller; the preview PNG goes to `<state dir>/mcp-previews/`; optional
+  `pieces: auto|merge|split` for a grid over a multi-piece parcel, one PNG per part).
   An existing
   `picks.json` or output video is never replaced silently (`overwrite: true`
   for picks; renders refuse an existing `out`). Shared sets never keep GPS.

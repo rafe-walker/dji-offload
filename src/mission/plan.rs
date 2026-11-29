@@ -75,6 +75,9 @@ pub struct Mission {
     pub target: (f64, f64),
     /// Fly smoothly through the points (video) instead of stopping at each (stills).
     pub smooth: bool,
+    /// Legs that only get from one piece of the parcel to the next: leg `i`
+    /// runs from point `i` to `i + 1`, takes no photo and may cross other land.
+    pub transit: Vec<usize>,
 }
 
 /// Everything the planners need; units are SI here, the CLI converts.
@@ -184,7 +187,7 @@ pub fn build(kind: Kind, area: &Area, pr: &Params) -> Mission {
             }
         }
     }
-    Mission { kind, wps, target: (tlat, tlon), smooth }
+    Mission { kind, wps, target: (tlat, tlon), smooth, transit: Vec::new() }
 }
 
 #[cfg(test)]

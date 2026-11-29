@@ -38,7 +38,7 @@ pub fn geojson(m: &Mission, area: &Area, summary: &str) -> Value {
     })];
     features.push(json!({
         "type": "Feature",
-        "properties": { "role": "route", "kind": m.kind.name(), "summary": summary },
+        "properties": { "role": "route", "kind": m.kind.name(), "summary": summary, "transit_legs": m.transit },
         "geometry": { "type": "LineString", "coordinates": m.wps.iter().map(|w| json!([w.lon, w.lat])).collect::<Vec<_>>() }
     }));
     for (i, w) in m.wps.iter().enumerate() {
