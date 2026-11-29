@@ -414,6 +414,7 @@ impl App {
             Err(e) => eprintln!("menu-bar: building the menu: {e:#}"),
         }
         self.refresh_menu();
+        self.refresh_settings();
         if self.demo {
             self.start_offload(target);
         }
@@ -449,7 +450,7 @@ impl App {
     fn on_user(&mut self, u: UserEvent, target: &EventLoopWindowTarget<UserEvent>) {
         match u {
             UserEvent::Feed(batch) => self.on_feed(batch),
-            UserEvent::Ask(a) => self.on_ask(a),
+            UserEvent::Ask(a) => self.on_ask(a, target),
             UserEvent::Volumes(v) => self.on_volumes(v, target),
             UserEvent::TaskDone => {
                 self.busy = None;
@@ -479,17 +480,17 @@ impl App {
         self.record(batch);
     }
 
-    fn on_ask(&mut self, a: Ask) {
+    fn on_ask(&mut self, a: Ask, target: &EventLoopWindowTarget<UserEvent>) {
         match a {
             Ask::Wipe(q, tx) => {
                 self.pending_wipe = Some(tx);
                 self.record(vec![Stamped::now(Msg::Wipe { q })]);
-                self.focus_panel();
+                self.focus_panel(target);
             }
             Ask::Jobs(qs, tx) => {
                 self.pending_jobs = Some((qs.len(), tx));
                 self.record(vec![Stamped::now(Msg::Jobs { qs })]);
-                self.focus_panel();
+                self.focus_panel(target);
             }
             Ask::End(error) => {
                 self.busy = None;
@@ -497,6 +498,7 @@ impl App {
                 // nothing to show.
                 let nothing = error.is_none() && !self.prog.found;
                 self.record(vec![Stamped::now(Msg::RunEnd { error })]);
+                self.refresh_settings(); // "always clear" may have been ticked
                 if nothing {
                     if let Some(p) = &self.panel {
                         p.window.set_visible(false);
@@ -599,10 +601,13 @@ impl App {
         self.refresh_menu();
     }
 
-    fn focus_panel(&mut self) {
-        if let Some(p) = &self.panel {
-            p.window.set_visible(true);
-            p.window.set_focus();
+    /// Bring the panel up for a question. Without a panel nobody can
+    /// answer, so the engine gets the safe default instead of waiting.
+    fn focus_panel(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
+        self.show(View::Panel, target, true);
+        if self.panel.is_none() {
+            self.answer_wipe(WipeAnswer::Keep);
+            self.answer_jobs(Vec::new());
         }
     }
 
@@ -766,6 +771,7 @@ impl App {
             }
         }
         self.refresh_menu();
+        self.refresh_settings();
     }
 
     /// Mark or unmark an external drive. Only drives the watcher listed.
@@ -953,16 +959,22 @@ impl App {
             it.set_text(pr.flight_line(i));
             it.set_checked(pr.flight_done(i));
         }
+        let idle = self.busy.is_none();
+        m.backup_now.set_enabled(idle);
+        m.parcels.set_enabled(idle);
+        m.login.set_enabled(idle && !self.demo);
+    }
+
+    /// The items that mirror the settings file and the login agent; read
+    /// at start and after each menu action, not on every progress update.
+    fn refresh_settings(&mut self) {
+        let Some(m) = &self.menus else { return };
         let cfg = Config::load().unwrap_or_default();
         let mode = cfg.wipe_after_offload.to_lowercase();
         for (i, it) in m.wipe.iter().enumerate() {
             it.set_checked(mode == WIPE_MODES[i]);
         }
         m.eject.set_checked(cfg.eject_when_done);
-        let idle = self.busy.is_none();
-        m.backup_now.set_enabled(idle);
-        m.parcels.set_enabled(idle);
-        m.login.set_enabled(idle && !self.demo);
         m.login.set_checked(macos::menubar_installed());
     }
 }
