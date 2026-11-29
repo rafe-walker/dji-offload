@@ -35,6 +35,9 @@ pub const LOOKBACK_DAYS: i64 = 7;
 pub const MAX_ATTEMPTS: u32 = 3;
 /// How many stills per flight.
 const MAX_STILLS: usize = 6;
+/// Every draft preset nightly can make.
+const ALL_PRESETS: [&str; 3] = ["gbp30", "vertical15", "yt60"];
+
 /// A yt60 draft needs this much usable footage.
 pub const YT60_MIN_SECS: f64 = 60.0;
 /// ...and picks adding up to at least this much, or the yt60 would barely
@@ -428,6 +431,12 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
     } else if usable >= YT60_MIN_SECS {
         notes.push(format!("no yt60 draft: the picks add up to only {pick_secs:.0} s, not much more than the 30 s draft"));
     }
+    // A draft from an earlier run whose preset is no longer made (for example
+    // a yt60 that the new picks are too short for) would otherwise sit next to
+    // the fresh drafts and look current.
+    for old in ALL_PRESETS.iter().filter(|p| !presets.contains(p)) {
+        let _ = std::fs::remove_file(out_dir.join(format!("{old}.mp4")));
+    }
     let pick_text: Vec<String> = picks.picks.iter().map(|p| describe_pick(idx.as_ref(), &p.shot, &p.role)).collect();
     let mut drafts = Vec::new();
     for preset in presets {
@@ -452,6 +461,10 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
     }
     // 5. stills
     let stills_dir = out_dir.join("stills");
+    if env.force {
+        // New picks mean new stills; drop the ones from the last run.
+        let _ = std::fs::remove_dir_all(&stills_dir);
+    }
     let mut stills = Vec::new();
     for sp in picks.stills.iter().take(MAX_STILLS) {
         let clip = match crate::cut::picks::resolve_clip(&f.dir, &sp.clip) {

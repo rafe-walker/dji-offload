@@ -283,6 +283,24 @@ fn yt60_is_skipped_when_the_picks_cannot_make_it_longer_than_gbp30() {
 }
 
 #[test]
+fn a_forced_rerun_removes_drafts_it_no_longer_makes() {
+    let x = dirs();
+    let f = flight(&x.dest, "2026-11-28", "Flight-1_1827");
+    // First run: long picks, so a yt60 is drafted.
+    let host = Fake { shots: vec![("0001-01", "orbit", 70.0)], pick_secs: 45.0, ..Fake::new() };
+    run(&host, &env(&x, vec![f.clone()], NOW)).unwrap();
+    let yt = x.drafts.join("2026-11-29/Flight-1_1827/yt60.mp4");
+    assert!(yt.is_file());
+    // Forced rerun with short picks: no yt60, and the old one must go.
+    let host = Fake { shots: vec![("0001-01", "orbit", 70.0)], pick_secs: 12.0, ..Fake::new() };
+    let mut e = env(&x, vec![f], NOW);
+    e.force = true;
+    run(&host, &e).unwrap();
+    assert!(!yt.exists(), "stale yt60 left behind");
+    assert!(x.drafts.join("2026-11-29/Flight-1_1827/gbp30.mp4").is_file());
+}
+
+#[test]
 fn errors_stay_inside_their_flight_and_the_run_resumes() {
     let x = dirs();
     let good = flight(&x.dest, "2026-11-28", "Flight-1_1000");
