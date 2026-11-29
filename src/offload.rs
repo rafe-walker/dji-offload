@@ -98,14 +98,24 @@ impl Offloader<'_> {
                 None => fresh.push(f),
             }
         }
-        let times: Vec<_> = fresh.iter().map(|f| f.taken).collect();
-        let idx = flights::assign(&mut known, &times, Duration::minutes(self.cfg.flight_gap_minutes));
+        // Positions of the new files: they split flights that move between properties.
+        let fresh_gps: Vec<Option<(f64, f64)>> = fresh.iter().map(|f| media::gps(f)).collect();
+        let items: Vec<flights::Item> =
+            fresh.iter().zip(&fresh_gps).map(|(f, &pos)| flights::Item { time: f.taken, pos }).collect();
+        let mut anchors: Vec<Option<(f64, f64)>> = places.iter().map(|p| p.centre).collect();
+        let idx = flights::assign_geo(
+            &mut known,
+            &mut anchors,
+            &items,
+            Duration::minutes(self.cfg.flight_gap_minutes),
+            self.cfg.flight_split_meters as f64,
+        );
         places.resize(known.len(), Place::default());
 
         // 2. Where was each flight? Only the new files add information.
         let mut fixes: BTreeMap<usize, Vec<(f64, f64)>> = BTreeMap::new();
-        for (f, &i) in fresh.iter().zip(&idx) {
-            if let Some(g) = media::gps(f) {
+        for (g, &i) in fresh_gps.iter().zip(&idx) {
+            if let Some(g) = *g {
                 fixes.entry(i).or_default().push(g);
             }
         }
@@ -376,6 +386,64 @@ mod tests {
     use super::*;
     use crate::testutil::{RecordingUi, drone, parcel_db, srt};
     use std::fs;
+
+    #[test]
+    fn moving_between_properties_splits_flights_and_stays_stable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vols = tmp.path().join("Volumes");
+        let home = tmp.path().join("Drone");
+        let cfg = Config { destination: home.clone(), volumes_root: vols.clone(), ..Config::default() };
+        let ledger = Ledger::open(&tmp.path().join("ledger.db")).unwrap();
+        let lookup = parcel_db(tmp.path());
+        let ui = RecordingUi::default();
+        // Clips two minutes apart, 1.5 km apart (the second is off the fictional parcel).
+        let src = drone(
+            &vols,
+            &[
+                ("DJI_20260428182706_0001_D.MP4", b"video-1"),
+                ("DJI_20260428182706_0001_D.SRT", &srt(31.9100, -110.0100)),
+                ("DJI_20260428182906_0002_D.MP4", b"video-2"),
+                ("DJI_20260428182906_0002_D.SRT", &srt(31.9235, -110.0100)),
+            ],
+        );
+        let day = home.join("2026-04-28");
+        let dirs = |p: &std::path::Path| {
+            let mut v: Vec<String> =
+                fs::read_dir(p).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+            v.sort();
+            v
+        };
+        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: Some(&lookup), dests: vec![home.clone()], dry_run: false, ui: &ui };
+        let s = off.run(&src).unwrap();
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
+        let d = dirs(&day);
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert!(d[0].starts_with("Flight-1_1827_APN-999-12-345A"), "{d:?}");
+        assert!(day.join(&d[0]).join("DJI_20260428182706_0001_D.SRT").exists(), "sidecar follows its clip");
+        assert!(day.join(&d[1]).join("DJI_20260428182906_0002_D.SRT").exists());
+
+        // Next plug-in: a clip still at the second spot joins that flight; one
+        // back at the first spot rejoins the first.
+        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428183106_0003_D.MP4"), b"video-3").unwrap();
+        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428183106_0003_D.SRT"), srt(31.9236, -110.0101)).unwrap();
+        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428183306_0004_D.MP4"), b"video-4").unwrap();
+        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428183306_0004_D.SRT"), srt(31.9101, -110.0100)).unwrap();
+        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: Some(&lookup), dests: vec![home.clone()], dry_run: false, ui: &ui };
+        let s = off.run(&src).unwrap();
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
+        assert_eq!(dirs(&day), d, "no new flight folders");
+        assert!(day.join(&d[1]).join("DJI_20260428183106_0003_D.MP4").exists());
+        assert!(day.join(&d[0]).join("DJI_20260428183306_0004_D.MP4").exists());
+
+        // With splitting off, a fresh day stays one flight.
+        let cfg0 = Config { flight_split_meters: 0, ..cfg.clone() };
+        let ledger0 = Ledger::open(&tmp.path().join("ledger0.db")).unwrap();
+        let home0 = tmp.path().join("Drone0");
+        let cfg0 = Config { destination: home0.clone(), ..cfg0 };
+        let mut off = Offloader { cfg: &cfg0, ledger: &ledger0, lookup: Some(&lookup), dests: vec![home0.clone()], dry_run: false, ui: &ui };
+        off.run(&src).unwrap();
+        assert_eq!(dirs(&home0.join("2026-04-28")).len(), 1);
+    }
 
     #[test]
     fn full_offload_twice_then_new_drive() {

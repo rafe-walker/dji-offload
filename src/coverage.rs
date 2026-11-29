@@ -59,7 +59,7 @@ pub fn read_shot(path: &Path) -> Option<Shot> {
     }
 }
 
-fn valid_fix(lat: f64, lon: f64) -> Option<(f64, f64)> {
+pub(crate) fn valid_fix(lat: f64, lon: f64) -> Option<(f64, f64)> {
     let ok = lat.is_finite() && lon.is_finite() && lat.abs() <= 90.0 && lon.abs() <= 180.0;
     (ok && (lat != 0.0 || lon != 0.0)).then_some((lat, lon))
 }
@@ -245,7 +245,7 @@ fn first_fix_block(path: &Path) -> Option<String> {
 }
 
 /// `key: number` with `key` not preceded by a letter, digit or `_`.
-fn srt_field(text: &str, key: &str) -> Option<f64> {
+pub(crate) fn srt_field(text: &str, key: &str) -> Option<f64> {
     let pat = format!("{key}:");
     let mut from = 0;
     while let Some(off) = text[from..].find(&pat) {
@@ -716,6 +716,144 @@ fn side_counts(oblique: &[&Shot], grid: &Grid, proj: &Proj) -> ([usize; 4], Vec<
         gaps.push(format!("Most shots ({away} of {aimed}) point away from the parcel."));
     }
     (sides, gaps)
+}
+
+// ---------- video coverage ----------
+
+/// One telemetry sample along a clip (the `.SRT` track, thinned to about one
+/// per second).
+#[derive(Debug, Clone, Copy)]
+pub struct TrackPoint {
+    pub lat: f64,
+    pub lon: f64,
+    /// Camera heading, degrees clockwise from north, when the `.SRT` has it.
+    pub yaw: Option<f64>,
+    pub pitch: Option<f64>,
+    pub rel_alt_m: Option<f64>,
+}
+
+/// A side needs at least this many samples (seconds of footage) to count as filmed.
+pub const MIN_SIDE_SAMPLES: usize = 3;
+
+/// Where the video footage of a flight was shot, relative to the main parcel.
+/// Counts are samples (about one per second).
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoCoverage {
+    /// Samples taken from the N, E, S, W side of the parcel (aimed at it when
+    /// the heading is known).
+    pub side_samples: [usize; 4],
+    /// Samples taken above the parcel.
+    pub over_samples: usize,
+    /// Samples within 1 km of the parcel.
+    pub near_samples: usize,
+    pub total_samples: usize,
+    /// Camera headings were available for most samples, so sides mean
+    /// "filmed", otherwise only "flew".
+    pub with_heading: bool,
+}
+
+impl VideoCoverage {
+    pub fn sides_filmed(&self) -> [bool; 4] {
+        self.side_samples.map(|n| n >= MIN_SIDE_SAMPLES)
+    }
+
+    /// "N/E/W", or "" when no side qualifies.
+    pub fn side_letters(&self) -> String {
+        let l = ["N", "E", "S", "W"];
+        let v: Vec<&str> = (0..4).filter(|&i| self.sides_filmed()[i]).map(|i| l[i]).collect();
+        v.join("/")
+    }
+
+    pub fn near_parcel(&self) -> bool {
+        self.near_samples > 0
+    }
+
+    fn sides_text(&self) -> String {
+        let l = self.side_letters();
+        format!("{l} {}", if l.len() == 1 { "side" } else { "sides" })
+    }
+
+    /// e.g. "filmed N/E/W sides" or "flew over the parcel and around its N/E sides".
+    pub fn describe(&self) -> String {
+        let sides = self.sides_text();
+        let none = self.side_letters().is_empty();
+        if !self.near_parcel() {
+            return "no footage within 1 km of the parcel".into();
+        }
+        if self.with_heading {
+            return match (none, self.over_samples > 0) {
+                (false, _) => format!("filmed {sides}"),
+                (true, true) => "flew over the parcel".into(),
+                (true, false) => "footage points away from the parcel".into(),
+            };
+        }
+        match (self.over_samples > 0, none) {
+            (true, false) => format!("flew over the parcel and around its {sides}"),
+            (true, true) => "flew over the parcel".into(),
+            (false, false) => format!("flew around its {sides}"),
+            (false, true) => "flew near the parcel".into(),
+        }
+    }
+}
+
+/// Which sides of `parcel` the video `points` cover: the oblique side logic
+/// (side of the parcel the drone stood on, aimed at it when a heading is
+/// known) applied to telemetry samples. `None` when the outline is unusable.
+pub fn video_coverage(points: &[TrackPoint], parcel: &[Ring]) -> Option<VideoCoverage> {
+    let pts: Vec<&(f64, f64)> = parcel.iter().filter(|r| r.len() >= 3).flatten().collect();
+    if pts.is_empty() {
+        return None;
+    }
+    let (lo0, lo1, la0, la1) = pts.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |(a, b, c, d), &&(x, y)| {
+        (a.min(x), b.max(x), c.min(y), d.max(y))
+    });
+    let proj = Proj::new((lo0 + lo1) / 2.0, (la0 + la1) / 2.0);
+    let rings: Vec<Vec<(f64, f64)>> =
+        parcel.iter().map(|r| r.iter().map(|&(lon, lat)| proj.xy(lon, lat)).collect()).collect();
+    let grid = Grid::new(&rings)?;
+    let (ox, oy) = grid.centroid();
+    let with_heading = !points.is_empty() && points.iter().filter(|p| p.yaw.is_some_and(f64::is_finite)).count() * 2 > points.len();
+    let mut out = VideoCoverage {
+        side_samples: [0; 4],
+        over_samples: 0,
+        near_samples: 0,
+        total_samples: points.len(),
+        with_heading,
+    };
+    for p in points {
+        let (x, y) = proj.xy(p.lon, p.lat);
+        let (dx, dy) = (x - ox, y - oy);
+        let dist = dx.hypot(dy);
+        if dist.is_nan() || dist > OBLIQUE_RADIUS_M {
+            continue;
+        }
+        out.near_samples += 1;
+        if grid.cell_at(x, y).is_some_and(|k| grid.inside[k]) {
+            out.over_samples += 1;
+            continue;
+        }
+        if with_heading && let Some(yaw) = p.yaw.filter(|y| y.is_finite()) {
+            let down = -p.pitch.unwrap_or(0.0);
+            let reach = match p.rel_alt_m {
+                Some(alt) if alt > 0.0 && down > 0.5 => (alt / down.to_radians().tan()).min(LOOK_AT_MAX_M),
+                _ => LOOK_AT_MAX_M,
+            };
+            let (hx, hy) = heading(yaw);
+            let (lx, ly) = (x + hx * reach, y + hy * reach);
+            let on_parcel = grid.cell_at(lx, ly).is_some_and(|k| grid.inside[k]);
+            let closer = (lx - ox).hypot(ly - oy) < dist;
+            // Without a usable pitch the look-at point is a guess, so a view
+            // within 60 degrees of the parcel centre also counts as aimed.
+            let to_parcel = (-dx).atan2(-dy).to_degrees();
+            let off = ((yaw - to_parcel + 540.0).rem_euclid(360.0) - 180.0).abs();
+            if !on_parcel && !closer && off > 60.0 {
+                continue; // pointing away
+            }
+        }
+        let bearing = dx.atan2(dy).to_degrees().rem_euclid(360.0);
+        out.side_samples[(((bearing + 45.0) / 90.0) as usize) % 4] += 1;
+    }
+    Some(out)
 }
 
 #[cfg(test)]
