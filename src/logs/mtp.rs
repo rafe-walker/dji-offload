@@ -182,6 +182,7 @@ pub struct PullReport {
     pub downloaded: usize,
     pub skipped_known: usize,
     pub errors: Vec<String>,
+    pub usage: ControllerUsage,
 }
 
 #[derive(Debug)]
@@ -222,11 +223,21 @@ const GET_LIMIT: Duration = Duration::from_secs(300);
 
 /// One-line device description if an MTP device is attached.
 pub fn detect(tools: &Tools) -> Result<String, PullError> {
+    detect_full(tools).map(|(line, _)| line)
+}
+
+/// Device line plus the whole `mtp-detect` output (it carries storage sizes).
+fn detect_full(tools: &Tools) -> Result<(String, String), PullError> {
     let [detect, ..] = tools.resolve().map_err(PullError::MissingTools)?;
     let out = run(&detect, &[], Duration::from_secs(60))?;
     if out.contains("No raw devices found") {
         return Err(PullError::NoDevice);
     }
+    let line = device_line(&out)?;
+    Ok((line, out))
+}
+
+fn device_line(out: &str) -> Result<String, PullError> {
     let line = out.lines().skip_while(|l| !l.contains("Found ") || !l.contains("device(s)")).nth(1);
     match line {
         Some(l) => Ok(l.trim().to_string()),
@@ -235,17 +246,125 @@ pub fn detect(tools: &Tools) -> Result<String, PullError> {
     }
 }
 
+/// Storage sizes and DJI Fly preview-cache size on the controller.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ControllerUsage {
+    /// Total storage in bytes, if `mtp-detect` reported it.
+    pub capacity: Option<u64>,
+    pub free: Option<u64>,
+    /// Bytes under any `MediaCaches` folder; `None` when there is no such folder.
+    pub cache_bytes: Option<u64>,
+}
+
+/// What one listing pass learned about the controller.
+#[derive(Debug)]
+pub struct Listing {
+    pub device: String,
+    pub logs: Vec<RemoteFile>,
+    pub usage: ControllerUsage,
+}
+
+/// First number after `key` (e.g. `MaxCapacity:`) in `mtp-detect` output.
+fn number_after(out: &str, key: &str) -> Option<u64> {
+    let rest = &out[out.find(key)? + key.len()..];
+    let digits: String = rest.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// (capacity, free) of the first storage in `mtp-detect` output. Anything odd gives `None`.
+pub fn parse_storage(detect_out: &str) -> (Option<u64>, Option<u64>) {
+    (number_after(detect_out, "MaxCapacity:"), number_after(detect_out, "FreeSpaceInBytes:"))
+}
+
+/// Ids of every folder named `MediaCaches` and all folders below one, read from
+/// the indentation in `mtp-folders` output (`<id>\t<indent><name>`).
+pub fn cache_folders(folders_out: &str) -> HashSet<u32> {
+    let mut found = HashSet::new();
+    // (indent, in_cache) of the open ancestors
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    for line in folders_out.lines() {
+        let Some((id, rest)) = line.split_once('\t') else { continue };
+        let Ok(id) = id.trim().parse::<u32>() else { continue };
+        let indent = rest.len() - rest.trim_start().len();
+        while stack.last().is_some_and(|&(i, _)| i >= indent) {
+            stack.pop();
+        }
+        let inside = stack.last().is_some_and(|&(_, c)| c) || rest.trim().eq_ignore_ascii_case("MediaCaches");
+        if inside {
+            found.insert(id);
+        }
+        stack.push((indent, inside));
+    }
+    found
+}
+
+/// Total size of files whose parent is one of `folders`.
+pub fn sum_in(files: &[RemoteFile], folders: &HashSet<u32>) -> u64 {
+    files.iter().filter(|f| folders.contains(&f.parent)).map(|f| f.size).sum()
+}
+
+pub fn usage_from(detect_out: &str, folders_out: &str, files: &[RemoteFile]) -> ControllerUsage {
+    let (capacity, free) = parse_storage(detect_out);
+    let cache = cache_folders(folders_out);
+    ControllerUsage { capacity, free, cache_bytes: if cache.is_empty() { None } else { Some(sum_in(files, &cache)) } }
+}
+
+const GB: f64 = 1e9;
+
+/// Console lines about controller storage and the DJI Fly preview cache.
+/// `warn_gb` of 0 turns the reminder off.
+pub fn usage_lines(u: &ControllerUsage, warn_gb: f64) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut parts = Vec::new();
+    match (u.free, u.capacity) {
+        (Some(f), Some(c)) => parts.push(format!("{:.1} of {:.1} GB free", f as f64 / GB, c as f64 / GB)),
+        (Some(f), None) => parts.push(format!("{:.1} GB free", f as f64 / GB)),
+        _ => {}
+    }
+    if let Some(c) = u.cache_bytes {
+        parts.push(format!("DJI Fly preview cache {:.1} GB", c as f64 / GB));
+    }
+    if !parts.is_empty() {
+        out.push(format!("Controller storage: {}.", parts.join("; ")));
+    }
+    if let Some(c) = u.cache_bytes
+        && warn_gb > 0.0
+        && c as f64 >= warn_gb * GB
+    {
+        out.push(format!(
+            "Tip: clear DJI Fly's cache on the controller (DJI Fly settings \u{2192} Clear cache) to free about {:.1} GB. It only holds preview copies.",
+            c as f64 / GB
+        ));
+    }
+    out
+}
+
+/// Print the usage lines (stdout) for an attached controller.
+pub fn print_usage(u: &ControllerUsage, warn_gb: f64) {
+    for l in usage_lines(u, warn_gb) {
+        println!("{l}");
+    }
+}
+
 /// Device line and the FlightRecord logs on the controller, with retries
 /// (the RC 2's MTP listing is flaky).
 pub fn list_logs(tools: &Tools) -> Result<(String, Vec<RemoteFile>), PullError> {
-    let device = detect(tools)?;
+    list_controller(tools).map(|l| (l.device, l.logs))
+}
+
+/// One listing pass: device, FlightRecord logs, and storage/cache usage, with
+/// retries. Reads only; no extra USB pass for usage.
+pub fn list_controller(tools: &Tools) -> Result<Listing, PullError> {
+    let (device, detect_out) = detect_full(tools)?;
     let [_, folders_bin, files_bin, _] = tools.resolve().map_err(PullError::MissingTools)?;
     // The RC 2 sometimes answers the folder listing with nothing (more often
     // right after another tool let go of it): wait a moment and ask again.
     let mut fr = HashSet::new();
+    let mut folders_out = String::new();
     for attempt in 0..4 {
         std::thread::sleep(RETRY_PAUSE * if attempt == 0 { 1 } else { 2 });
-        fr = flight_record_folders(&parse_folders(&run(&folders_bin, &[], LIST_LIMIT)?));
+        folders_out = run(&folders_bin, &[], LIST_LIMIT)?;
+        fr = flight_record_folders(&parse_folders(&folders_out));
         if !fr.is_empty() {
             break;
         }
@@ -257,16 +376,19 @@ pub fn list_logs(tools: &Tools) -> Result<(String, Vec<RemoteFile>), PullError> 
     }
     // Same flakiness for the file listing.
     let mut logs = Vec::new();
+    let mut files = Vec::new();
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(RETRY_PAUSE * 2);
         }
-        logs = select_logs(parse_files(&run(&files_bin, &[], LIST_LIMIT)?), &fr);
+        files = parse_files(&run(&files_bin, &[], LIST_LIMIT)?);
+        logs = select_logs(files.clone(), &fr);
         if !logs.is_empty() {
             break;
         }
     }
-    Ok((device, logs))
+    let usage = usage_from(&detect_out, &folders_out, &files);
+    Ok(Listing { device, logs, usage })
 }
 
 /// Delete one file from the controller by id (`mtp-delfile -n <id>`), one retry.
@@ -285,9 +407,9 @@ pub fn delete_file(tools: &Tools, id: u32) -> Result<()> {
 /// List FlightRecord logs on the controller and download those not already
 /// known (`known(name, size)`) into `staging`.
 pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) -> Result<PullReport, PullError> {
-    let (device, logs) = list_logs(tools)?;
+    let Listing { device, logs, usage } = list_controller(tools)?;
     let [_, _, _, get_bin] = tools.resolve().map_err(PullError::MissingTools)?;
-    let mut rep = PullReport { device, listed: logs.len(), downloaded: 0, skipped_known: 0, errors: vec![] };
+    let mut rep = PullReport { device, listed: logs.len(), downloaded: 0, skipped_known: 0, errors: vec![], usage };
     std::fs::create_dir_all(staging).map_err(|e| PullError::Other(e.into()))?;
     for f in logs {
         if known(&f.name, f.size) {
@@ -382,6 +504,71 @@ File ID: 104\n   Filename: FlightRecord_2026-04-28_[20-00-00].txt\n   File size 
         assert_eq!(fr, HashSet::from([50]));
         let logs = select_logs(files, &fr);
         assert_eq!(logs.iter().map(|f| f.id).collect::<Vec<_>>(), vec![101, 102], "only log names directly inside FlightRecord");
+    }
+
+    const DETECT_STORAGE: &str = "   StorageDescription: Internal shared storage\n   MaxCapacity: 64000000000\n   FreeSpaceInBytes: 21500000000\n   FreeSpaceInObjects: 4294967295\n";
+    // Nested: one MediaCaches under files, another deeper under UAV; a lookalike name must not count.
+    const CACHE_FOLDERS: &str = "Storage: Internal storage\n10\tAndroid\n20\t  data\n30\t    dji.go.v5\n40\t      files\n\
+50\t        FlightRecord\n70\t        MediaCaches\n71\t          thumbs\n72\t            deep\n80\t        UAV\n81\t          MediaCaches\n\
+82\t          other\n90\t        MediaCachesBackup\n99\tOther\nOK.\n";
+    fn rf(id: u32, size: u64, parent: u32) -> RemoteFile {
+        RemoteFile { id, name: format!("f{id}"), size, parent }
+    }
+
+    #[test]
+    fn sums_the_cache_across_nested_media_caches_folders() {
+        let ids = cache_folders(CACHE_FOLDERS);
+        assert_eq!(ids, HashSet::from([70, 71, 72, 81]), "MediaCaches, its descendants, nothing beside it");
+        let files = [rf(1, 1_000_000_000, 70), rf(2, 500_000_000, 72), rf(3, 250_000_000, 81), rf(4, 7, 82), rf(5, 9, 90), rf(6, 11, 50)];
+        assert_eq!(sum_in(&files, &ids), 1_750_000_000);
+        let u = usage_from(DETECT_STORAGE, CACHE_FOLDERS, &files);
+        assert_eq!(u, ControllerUsage { capacity: Some(64_000_000_000), free: Some(21_500_000_000), cache_bytes: Some(1_750_000_000) });
+        // no MediaCaches folder at all
+        assert_eq!(usage_from("", FOLDERS, &files).cache_bytes, None);
+    }
+
+    #[test]
+    fn storage_parsing_is_defensive() {
+        assert_eq!(parse_storage(DETECT_STORAGE), (Some(64_000_000_000), Some(21_500_000_000)));
+        assert_eq!(parse_storage("MaxCapacity: lots\nFreeSpaceInBytes:"), (None, None));
+        assert_eq!(parse_storage("nothing here"), (None, None));
+        assert_eq!(parse_storage("FreeSpaceInBytes: 5"), (None, Some(5)));
+    }
+
+    #[test]
+    fn threshold_turns_the_tip_on_and_off() {
+        let u = ControllerUsage { capacity: Some(64_000_000_000), free: Some(21_500_000_000), cache_bytes: Some(2_000_000_000) };
+        let l = usage_lines(&u, 1.5);
+        assert_eq!(l[0], "Controller storage: 21.5 of 64.0 GB free; DJI Fly preview cache 2.0 GB.");
+        assert_eq!(
+            l[1],
+            "Tip: clear DJI Fly's cache on the controller (DJI Fly settings \u{2192} Clear cache) to free about 2.0 GB. It only holds preview copies."
+        );
+        assert_eq!(usage_lines(&u, 2.0).len(), 2, "at the threshold counts");
+        assert_eq!(usage_lines(&u, 2.5).len(), 1, "below the threshold: storage line only");
+        assert_eq!(usage_lines(&u, 0.0).len(), 1, "0 disables the reminder");
+        let none = ControllerUsage::default();
+        assert!(usage_lines(&none, 1.5).is_empty());
+    }
+
+    #[test]
+    fn a_pull_reports_usage_from_one_listing() {
+        let (_d, tools) = fake_tools(true);
+        let t = tools.dir.clone().unwrap();
+        let q = |s: &str| s.replace('\'', "'\\''");
+        script(&t, "mtp-detect", &format!("echo '   Found 1 device(s):'; echo '   DJI: RC 2 (2ca3:0020) @ bus 1, dev 4'; printf '%s' '{}'", q(DETECT_STORAGE)));
+        let folders = format!("{FOLDERS}70\t        MediaCaches\n71\t          sub\n");
+        script(&t, "mtp-folders", &format!("printf '%s' '{}'", q(&folders)));
+        let files = format!(
+            "{FILES}File ID: 201\n   Filename: a.bin\n   File size 1000000000 (0x0) bytes\n   Parent ID: 70\n\
+File ID: 202\n   Filename: b.bin\n   File size 800000000 (0x0) bytes\n   Parent ID: 71\n"
+        );
+        script(&t, "mtp-files", &format!("printf '%s' '{}'", q(&files)));
+        let st = tempfile::tempdir().unwrap();
+        let rep = pull(&tools, st.path(), &|_, _| true).unwrap();
+        assert_eq!(rep.usage.cache_bytes, Some(1_800_000_000));
+        assert_eq!(rep.usage.free, Some(21_500_000_000));
+        assert_eq!(rep.listed, 2, "cache files are not logs");
     }
 
     #[test]

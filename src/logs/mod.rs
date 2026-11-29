@@ -101,7 +101,7 @@ fn do_import(store: &Store, paths: &Paths, dir: &Path) -> Result<()> {
 }
 
 /// Returns false if the controller could not be reached (not an error for `run`).
-fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools) -> Result<bool> {
+fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools, cache_warn_gb: f64) -> Result<bool> {
     let staging = state_dir()?.join("log-staging");
     let rep = match mtp::pull(tools, &staging, &|n, s| store.knows_name_size(n, s).unwrap_or(false)) {
         Ok(r) => r,
@@ -115,6 +115,7 @@ fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools) -> Result<bool> {
         "Controller: {}. {} logs on it, {} already archived, {} downloaded.",
         rep.device, rep.listed, rep.skipped_known, rep.downloaded
     );
+    mtp::print_usage(&rep.usage, cache_warn_gb);
     for e in &rep.errors {
         eprintln!("  error: {e}");
     }
@@ -206,8 +207,14 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
     // Only when a controller answers mtp-detect; no controller costs one quick call.
     let tools = mtp::Tools::default();
     if tools.resolve().is_ok() && mtp::detect(&tools).is_ok() {
-        match clear::plan_for_controller(store, paths, &tools) {
-            Ok((_, p)) => println!("On controller: {} logs, {} clearable", p.clearable.len() + p.kept.len(), p.clearable.len()),
+        match mtp::list_controller(&tools) {
+            Ok(l) => {
+                match clear::plan(store, paths, l.logs) {
+                    Ok(p) => println!("On controller: {} logs, {} clearable", p.clearable.len() + p.kept.len(), p.clearable.len()),
+                    Err(e) => println!("On controller: could not list ({e})"),
+                }
+                mtp::print_usage(&l.usage, cfg.rc_cache_warn_gb);
+            }
             Err(e) => println!("On controller: could not list ({e})"),
         }
     }
@@ -275,7 +282,7 @@ pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
     match cmd {
         LogsCmd::Import { dir } => do_import(&store, &paths, &dir.unwrap_or_else(|| paths.records_dir())),
         LogsCmd::Pull => {
-            if !do_pull(&store, &paths, &mtp::Tools::default())? {
+            if !do_pull(&store, &paths, &mtp::Tools::default(), cfg.rc_cache_warn_gb)? {
                 bail!("could not pull from the controller");
             }
             Ok(())
@@ -290,7 +297,7 @@ pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
         LogsCmd::Status => do_status(&cfg, &store, &paths),
         LogsCmd::Run => {
             // A missing controller is normal (logs may already be copied in by hand).
-            let pulled = do_pull(&store, &paths, &mtp::Tools::default())?;
+            let pulled = do_pull(&store, &paths, &mtp::Tools::default(), cfg.rc_cache_warn_gb)?;
             if paths.records_dir().is_dir() {
                 do_import(&store, &paths, &paths.records_dir())?;
             }

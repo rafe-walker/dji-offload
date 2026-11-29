@@ -318,6 +318,18 @@ controller, `logs pull` says so and `logs run` carries on. The manual route:
 copy the files off with OpenMTP into `~/Drone/flight-logs/FlightRecord/` and run
 `dji-offload logs import`.
 
+**Controller cache reminder.** The same listing pass (no extra USB work)
+reads the storage size and free space from `mtp-detect` and adds up everything
+under any `MediaCaches` folder (DJI Fly's preview copies, often a couple of GB
+on the RC 2). `logs pull`, `logs run` and `logs status` print
+`Controller storage: X.X of Y.Y GB free; DJI Fly preview cache Z.Z GB.` and, when the
+cache is at or above `rc_cache_warn_gb` (default 1.5), a tip to clear it in DJI
+Fly's settings. Change it with `dji-offload set rc-cache-warn 2` (GB; `0` turns
+the reminder off). The tool never deletes anything for this; clearing is done
+on the controller. If a storage size cannot be read it is left out of the line.
+TODO: logs are not wired to the menubar app yet; when they are, send the tip as a
+`Warning` event (the `events.rs` contract stays as is).
+
 #### Clearing the controller (`logs clear-controller`)
 
 A log on the controller is cleared only if all of these hold: the ledger knows
@@ -423,6 +435,7 @@ library_sample_count = 6
 field_checks = true
 rename_delivery = true
 report_photos = 24
+rc_cache_warn_gb = 1.5               # controller DJI Fly cache reminder, 0 = off
 
 [brand]
 name = "Example Aerials"
@@ -437,7 +450,7 @@ accent = "#B08D57"
 
 Common settings can be changed without editing the file:
 `dji-offload set wipe ask`, `set ask-job never`, `set watermark "SAMPLE · Your Company"`,
-`set checks off`, `set gap 15`, `set low-space 30`, `set eject off`,
+`set checks off`, `set gap 15`, `set low-space 30`, `set rc-cache-warn 2`, `set eject off`,
 `set rename off`, `set report-photos 30`, `set brand-name "Example Aerials"`,
 `set brand-logo ~/Pictures/logo.png`, `set brand-accent "#B08D57"`.
 

@@ -148,7 +148,7 @@ back, `uninstall` removes both.
 | --- | --- |
 | `dji-offload run` | Offload any connected drone now (`--dry-run` to preview) |
 | `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
-| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `eject`, `parcels`, `destination` |
+| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `destination` |
 | `dji-offload status` | Settings, destinations, parcel data age, connected drones |
 | `dji-offload parcels update` | Refresh the offline parcel, city-limits and public-land (State Trust, BLM, PLSS) data |
 | `dji-offload parcels lookup LAT LON` | Look up the parcel, land manager and legal location at a point |
@@ -156,7 +156,7 @@ back, `uninstall` removes both.
 | `dji-offload mark-backup PATH` / `unmark-backup PATH` | Backup mode: sweep the Mac onto this drive whenever it is plugged in |
 | `dji-offload backup [--to PATH] [--dry-run]` | Run a backup sweep now |
 | `dji-offload wipe [--yes]` | Delete files from the drone that are verified on every destination |
-| `dji-offload logs run` | Pull from the controller if attached, import, decode, match to flights, rebuild `flights.csv` |
+| `dji-offload logs run` | Pull from the controller if attached, import, decode, match to flights, rebuild `flights.csv`; reminds you to clear DJI Fly's preview cache on the controller when it gets big |
 | `dji-offload logs pull` / `import [DIR]` / `decode` / `match` / `export` / `status` | The same steps one at a time |
 | `dji-offload logs clear-controller [--yes]` | Free space on the controller: deletes only logs that are archived, hash-verified, mirrored to every mounted marked drive and decoded (plan only without `--yes`) |
 | `dji-offload logs set-key` | Store the DJI app key in the Keychain (reads stdin) |

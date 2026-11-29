@@ -99,6 +99,9 @@ pub struct Config {
     /// Minutes east of UTC used to show controller-log times as local time.
     /// DJI logs carry UTC only; Arizona has no daylight saving, so -420.
     pub log_utc_offset_minutes: i32,
+    /// Remind to clear DJI Fly's preview cache on the controller at this many
+    /// GB or more (0 turns the reminder off).
+    pub rc_cache_warn_gb: f64,
 }
 
 impl Default for Config {
@@ -126,6 +129,7 @@ impl Default for Config {
             report_photos: 24,
             brand: Brand::default(),
             log_utc_offset_minutes: -420,
+            rc_cache_warn_gb: 1.5,
         }
     }
 }
@@ -255,11 +259,23 @@ impl Config {
                 }
                 format!("Flight-log local time is UTC{:+} min", self.log_utc_offset_minutes)
             }
+            "rc-cache-warn" => {
+                let gb: f64 = value.parse().context("rc-cache-warn is a number of GB, e.g. 1.5 (0 = off)")?;
+                if !gb.is_finite() || gb < 0.0 {
+                    anyhow::bail!("rc-cache-warn must be 0 or more GB");
+                }
+                self.rc_cache_warn_gb = gb;
+                if gb == 0.0 {
+                    "Controller cache reminder is off".to_string()
+                } else {
+                    format!("Remind to clear the controller's DJI Fly cache at {gb} GB or more")
+                }
+            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset or destination"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn or destination"),
         };
         self.save()?;
         Ok(msg)
@@ -311,5 +327,11 @@ mod tests {
         let c = Config::load().unwrap();
         assert_eq!((c.wipe_after_offload.as_str(), c.eject_when_done), ("ask", false));
         assert_eq!(c.flight_split_meters, 750);
+        assert_eq!(c.rc_cache_warn_gb, 1.5);
+        let mut c = c;
+        c.set("rc-cache-warn", "0").unwrap();
+        assert!(c.set("rc-cache-warn", "-2").is_err());
+        assert!(c.set("rc-cache-warn", "lots").is_err());
+        assert_eq!(Config::load().unwrap().rc_cache_warn_gb, 0.0);
     }
 }
