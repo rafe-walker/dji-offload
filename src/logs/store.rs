@@ -205,7 +205,7 @@ impl<'a> Store<'a> {
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (hash, date, num, method, score, dist_m, place, pi, pn) = row?;
+            let (hash, date, num, method, score, dist_m, place, part_i, part_n) = row?;
             let flight = match (date.and_then(|d| d.parse::<NaiveDate>().ok()), num) {
                 (Some(d), Some(n)) => Some((d, n)),
                 _ => None,
@@ -217,7 +217,7 @@ impl<'a> Store<'a> {
                 score: score.unwrap_or(0.0),
                 dist_m,
                 place: place.and_then(|p| serde_json::from_str(&p).ok()),
-                part: pi.zip(pn),
+                part: part_i.zip(part_n),
             });
         }
         Ok(out)
