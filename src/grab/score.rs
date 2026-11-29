@@ -22,6 +22,7 @@ pub const BINS: usize = 140;
 
 /// The frame on screen, from `requestVideoFrameCallback`'s `mediaTime`
 /// (the frame's presentation time).
+#[cfg_attr(not(test), allow(dead_code))] // the page does the same in JS; this is the tested reference
 pub fn frame_of(media_time: f64, fps: f64) -> u64 {
     if !media_time.is_finite() || media_time <= 0.0 || fps <= 0.0 {
         return 0;
@@ -53,6 +54,7 @@ pub fn clock(t: f64) -> String {
 }
 
 /// `60p`, `59.94p`, `29.97p`.
+#[cfg_attr(not(test), allow(dead_code))] // the page does the same in JS; this is the tested reference
 pub fn fps_label(fps: f64) -> String {
     if (fps - fps.round()).abs() < 0.005 { format!("{}p", fps.round() as u64) } else { format!("{:.2}p", fps) }
 }
@@ -141,6 +143,7 @@ pub fn steadiness(p: &PathPt) -> f64 {
 }
 
 /// A word for the chip: "hovering", "drifting", "moving".
+#[cfg_attr(not(test), allow(dead_code))] // the page does the same in JS; this is the tested reference
 pub fn motion_word(p: &PathPt) -> &'static str {
     match steadiness(p) {
         s if s > 0.8 => "hovering",

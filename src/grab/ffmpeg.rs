@@ -130,6 +130,7 @@ fn even(v: u32) -> u32 {
 
 impl StripPlan {
     /// The cell showing the moment `t` seconds into the clip.
+    #[cfg_attr(not(test), allow(dead_code))] // the page does the same in JS
     pub fn cell_at(&self, t: f64) -> u32 {
         ((t.max(0.0) * self.rate).round() as u32).min(self.count - 1)
     }

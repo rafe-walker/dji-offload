@@ -1,0 +1,835 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: stills:; media-src stills:">
+<title>Grab stills</title>
+<style>
+/*CSS*/
+/*BRAND*/
+html, body { background: var(--bg); overflow: hidden; }
+kbd { font: 600 10.5px var(--mono); color: var(--text2); background: #1d211a; border: 1px solid #3a3e38; border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; }
+.chip { font: 11px var(--mono); color: var(--text2); background: rgba(12,15,10,.82); border: 1px solid #2f342c; border-radius: 99px; padding: 3px 8px; white-space: nowrap; }
+.chip.g { color: var(--accent); border-color: var(--accent-line); }
+.chip.w { color: var(--amber); border-color: #5a4c26; }
+.faint { color: var(--faint); }
+
+.board { position: fixed; inset: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr); }
+.top { display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid #1f231c; min-width: 0; }
+.top .t { font-weight: 700; font-size: 14px; white-space: nowrap; }
+.top .sep { width: 1px; height: 20px; background: #2b2f2c; flex: none; }
+.top .s { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.main { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 14px; padding: 14px; min-height: 0; }
+
+/* clip rail */
+.rail { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+.rail::-webkit-scrollbar { width: 0; }
+.clip { display: flex; gap: 8px; align-items: center; padding: 7px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); min-height: 58px; cursor: pointer; flex: none; text-align: left; width: 100%; font: inherit; color: inherit; }
+.clip:hover { border-color: #55594f; }
+.clip.on { background: var(--card2); border-color: var(--accent); }
+.clip.dim { opacity: .55; }
+.clip .th { width: 64px; height: 36px; border-radius: 5px; overflow: hidden; flex: none; border: 1px solid #2f3a30; background: #1d2a20 no-repeat; }
+.clip .n { font: 600 12px var(--mono); }
+.clip .d { font-size: 10.5px; color: var(--muted); }
+.clip .k { font-size: 10.5px; color: var(--accent); }
+.railfoot { margin-top: auto; font-size: 11px; color: var(--muted); line-height: 1.5; padding: 8px; border-top: 1px solid #1f231c; flex: none; }
+
+.right { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 118px 150px; gap: 12px; min-height: 0; min-width: 0; }
+.upper { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; min-height: 0; }
+
+/* the big picture */
+.video { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid #2b2f2c; background: #000; min-height: 0; }
+.video video, .video img, .video .cell { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.video .cell { background: no-repeat; }
+.video img[hidden], .video video[hidden], .video .cell[hidden] { display: none; }
+.video .tl { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; flex-wrap: wrap; right: 240px; }
+.video .tr { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; }
+.video .bl { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; right: 10px; }
+.badge.ghost { background: rgba(12,15,10,.82); color: var(--text2); border: 1px solid #2f342c; }
+.badge.warn { background: rgba(12,15,10,.82); color: var(--amber); border: 1px solid #5a4c26; }
+.flash { position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15), inset 0 0 60px rgba(201,168,76,.25); pointer-events: none; opacity: 0; transition: opacity .35s; }
+.flash.on { opacity: 1; transition: none; }
+.toast { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); background: rgba(12,15,10,.92); border: 1px solid var(--accent-line); border-radius: 99px; padding: 7px 14px; font-size: 12.5px; display: flex; gap: 8px; align-items: center; white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis; }
+.toast.bad { border-color: #6b3328; color: #F0B4A6; white-space: normal; border-radius: 12px; }
+.toast[hidden] { display: none; }
+.cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 40px; background: rgba(5,6,4,.72); color: var(--text2); font-size: 14px; line-height: 1.5; }
+.cover[hidden] { display: none; }
+.cover .bar { width: 280px; }
+.cover code { font: 13px var(--mono); color: var(--accent); background: #1d211a; border: 1px solid #3a3e38; border-radius: 6px; padding: 2px 8px; -webkit-user-select: text; user-select: text; }
+
+/* side */
+.side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.mapc { padding: 10px; display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
+.mapc .row .cap { white-space: nowrap; font-size: 10px; }
+.mapc svg { flex: 1; min-height: 0; width: 100%; border-radius: 8px; background: #0f130e; border: 1px solid #1f231c; cursor: crosshair; }
+.grab { min-height: 76px; border-radius: 14px; font-size: 19px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; box-shadow: 0 0 0 4px rgba(201,168,76,.14); flex: none; }
+.grab kbd { background: rgba(12,15,10,.2); border-color: rgba(12,15,10,.35); color: var(--bg); font-size: 13px; padding: 2px 8px; }
+.opt { display: flex; align-items: center; gap: 10px; min-height: 34px; font-size: 12.5px; color: var(--text2); cursor: pointer; border: 0; background: none; padding: 0; width: 100%; text-align: left; }
+.sw { width: 34px; height: 20px; border-radius: 99px; background: var(--track); position: relative; flex: none; transition: background .15s; }
+.sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 99px; background: var(--muted); transition: left .15s; }
+.opt[aria-checked=true] .sw { background: var(--accent); }
+.opt[aria-checked=true] .sw::after { left: 16px; background: var(--bg); }
+.nav { display: flex; gap: 8px; flex: none; }
+.nav button { flex: 1; font-size: 12.5px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+
+/* timeline */
+.tline { padding: 10px 12px; display: grid; grid-template-columns: 92px minmax(0, 1fr); grid-template-rows: 18px 44px 10px 10px; column-gap: 10px; row-gap: 5px; position: relative; }
+.tline .lab { font-size: 9.5px; white-space: nowrap; color: var(--muted); display: flex; align-items: center; letter-spacing: .04em; }
+.ctrls { display: flex; align-items: center; gap: 4px; font: 12px var(--mono); }
+.ctrls button { min-height: 22px; height: 22px; padding: 0 6px; border-radius: 6px; font: 12px var(--mono); color: var(--muted); border-color: transparent; }
+.ctrls button:hover { border-color: var(--line2); color: var(--text); }
+.ruler { position: relative; font: 10.5px var(--mono); color: var(--faint); }
+.ruler span { position: absolute; top: 3px; transform: translateX(-50%); }
+.strip { position: relative; display: flex; gap: 2px; border-radius: 6px; overflow: hidden; background: #111410; }
+.strip .f { flex: 1; min-width: 0; background: #1d2a20 no-repeat; }
+.qual { position: relative; display: flex; gap: 1px; align-items: flex-end; }
+.qual i { flex: 1; display: block; border-radius: 1px; background: #262a24; }
+.parcel { position: relative; background: var(--track); border-radius: 99px; }
+.parcel i { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 99px; opacity: .85; }
+.marks { position: absolute; left: 114px; right: 12px; top: 0; bottom: 0; }
+.hit { position: absolute; left: 0; right: 0; top: 28px; bottom: 4px; cursor: pointer; }
+.play { position: absolute; top: 28px; bottom: 6px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
+.play::before { content: ""; position: absolute; top: -6px; left: -5px; border: 6px solid transparent; border-top-color: #fff; }
+.sug { position: absolute; top: 25px; width: 11px; height: 11px; transform: translateX(-50%) rotate(45deg); border: 2px solid var(--accent); background: var(--bg); cursor: pointer; padding: 0; min-height: 0; border-radius: 0; }
+.sug:hover { background: var(--accent); }
+.pin { position: absolute; top: 31px; height: 46px; width: 0; border-left: 2px solid var(--accent); pointer-events: none; }
+.pin::after { content: ""; position: absolute; left: -6px; bottom: -4px; width: 10px; height: 10px; background: var(--accent); border-radius: 99px; }
+.hover { position: absolute; bottom: calc(100% + 4px); width: 136px; transform: translateX(-50%); border: 1px solid var(--line2); background: var(--bg); border-radius: 8px; padding: 4px; box-shadow: 0 12px 30px rgba(0,0,0,.6); pointer-events: none; z-index: 5; }
+.hover[hidden] { display: none; }
+.hover .im { height: 72px; border-radius: 5px; overflow: hidden; background: #1d2a20 no-repeat; }
+.hover .c { position: absolute; left: 10px; bottom: 9px; font: 10.5px var(--mono); text-shadow: 0 1px 2px #000; }
+.cur { position: absolute; top: 30px; height: 48px; width: 1px; background: #cfcab9; opacity: .7; pointer-events: none; }
+.cur[hidden] { display: none; }
+
+/* tray */
+.tray { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.tray .hd { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tray .hd .sum { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tray .hd button { min-height: 32px; font-size: 12px; border-radius: 8px; flex: none; }
+.cards { display: flex; gap: 10px; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }
+.cards::-webkit-scrollbar { height: 0; }
+.still { width: 156px; flex: none; display: flex; flex-direction: column; gap: 4px; cursor: pointer; }
+.still .im { height: 88px; border-radius: 7px; overflow: hidden; border: 1px solid #2f3a30; position: relative; background: #1d2a20 center / cover no-repeat; }
+.still.new .im { border: 2px solid var(--accent); }
+.still.sel .im { outline: 2px solid var(--text); outline-offset: 1px; }
+.still.dup .im { animation: dup .6s 2; }
+@keyframes dup { 50% { box-shadow: 0 0 0 4px var(--accent); } }
+.still.fail .im { border-color: var(--red); }
+.still .im .no { position: absolute; left: 5px; top: 4px; font: 600 10px var(--mono); color: #fff; text-shadow: 0 1px 2px #000; }
+.still .meta { display: flex; gap: 4px; flex-wrap: wrap; }
+.still .meta .chip { font-size: 10px; padding: 2px 6px; background: var(--card3); }
+.render { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 6px; background: rgba(12,15,10,.85); font: 10px var(--mono); color: var(--accent); }
+.render.bad { color: var(--red); }
+.render .bar { height: 3px; margin-top: 3px; position: relative; }
+.render .bar i { position: absolute; width: 40%; animation: slide 1.1s linear infinite; }
+@keyframes slide { from { left: -40%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .render .bar i { animation: none; width: 100%; } }
+.slot { width: 150px; height: 88px; flex: none; border: 1px dashed #3a3e38; border-radius: 7px; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 11.5px; text-align: center; padding: 10px; }
+</style>
+</head>
+<body>
+<div class="board">
+  <header class="top">
+    <span class="t">Grab stills</span><span class="sep"></span>
+    <span class="s" id="where"></span>
+    <span class="grow"></span>
+    <span class="s" id="count"></span>
+    <span class="sep"></span>
+    <span class="s"><kbd>Esc</kbd> close · stills keep saving</span>
+  </header>
+  <div class="main">
+    <aside class="rail" id="rail" aria-label="Videos"></aside>
+    <section class="right">
+      <div class="upper">
+        <div class="video" id="stage">
+          <div class="cell" id="cellview" hidden></div>
+          <video id="vid" muted playsinline preload="auto" disablepictureinpicture></video>
+          <img id="still" alt="" hidden>
+          <div class="flash" id="flash"></div>
+          <div class="tl" id="badges"></div>
+          <div class="tr" id="timechips"></div>
+          <div class="bl" id="chips"></div>
+          <div class="cover" id="cover" hidden></div>
+          <div class="toast" id="toast" role="status" hidden></div>
+        </div>
+        <aside class="side">
+          <div class="card mapc">
+            <div class="row" style="justify-content:space-between"><span class="cap">WHERE THE DRONE IS</span><span class="cap gold">CLICK PATH TO JUMP</span></div>
+            <svg id="mini" role="img" aria-label="Map of this video's flight path"></svg>
+          </div>
+          <button class="primary grab" id="grabBtn">Grab still <kbd>G</kbd></button>
+          <button class="opt" id="snapOpt" role="switch" aria-checked="true"><span class="sw"></span><span class="grow">Snap to sharpest (±¼ s)</span><kbd>⇧G</kbd><span class="faint" style="font-size:11px">exact</span></button>
+          <div class="nav">
+            <button id="prevBest"><kbd>[</kbd> prev best</button>
+            <button id="nextBest"><span class="gold" id="bestN">◆ best</span> <kbd>]</kbd></button>
+          </div>
+        </aside>
+      </div>
+
+      <div class="card tline" id="tl">
+        <div class="ctrls"><button id="playBtn" aria-label="Play"></button><button id="speedBtn" title="Speed (L again for faster)">1×</button></div>
+        <div class="ruler" id="ruler"></div>
+        <div class="lab">VIDEO</div>
+        <div class="strip" id="strip"></div>
+        <div class="lab">SHARP · STEADY</div>
+        <div class="qual" id="qual"></div>
+        <div class="lab">ON PARCEL</div>
+        <div class="parcel" id="parcel"></div>
+        <div class="marks" id="marks"></div>
+      </div>
+
+      <div class="card tray">
+        <div class="hd">
+          <span class="cap">GRABBED</span>
+          <span class="muted sum" id="traySum"></span>
+          <span class="grow"></span>
+          <span class="faint" style="font-size:11px;white-space:nowrap"><kbd>⌫</kbd> remove · <kbd>⌘Z</kbd> undo</span>
+          <button id="undoBtn">Undo</button>
+          <button id="finderBtn">Show in Finder</button>
+        </div>
+        <div class="cards" id="cards"></div>
+      </div>
+    </section>
+  </div>
+</div>
+<script>
+/*UIJS*/
+</script>
+<script>
+'use strict';
+// The Still Grabber. Rust sends {t:...} messages (gb.recv); this page posts
+// {t:"select"|"grab"|"remove"|"undo"|"reveal"|"close"}. Frame numbers are
+// always frames of the ORIGINAL clip. All text goes in as text nodes.
+const gb = (() => {
+  const { h, svg } = dj;
+  const $ = (id) => document.getElementById(id);
+  const BASE = 'stills://localhost/';
+  const S = {
+    clips: [], flights: [], cur: -1, n: 0, playing: false, rate: 1, snap: true,
+    data: [], grabs: [], sel: null, ffmpeg: true, hint: null, exiftool: true,
+    videoOk: true, seq: 0, live: 0, shuttle: null,
+  };
+  const api = { S };
+
+  // ---- small helpers ----
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const clip = () => S.clips[S.cur];
+  const D = () => S.data[S.cur] || {};
+  const fps = (c) => (c && c.fps) || 30;
+  const frames = (c) => Math.max(1, (c && c.frames) || 1);
+  // requestVideoFrameCallback's mediaTime is the frame's presentation time.
+  const frameOf = (t, c) => Math.max(0, Math.round(t * fps(c) + 1e-6));
+  const secsOf = (n, c) => n / fps(c);
+  const clock = (t) => {
+    const cs = Math.round(Math.max(0, t) * 100);
+    return `${String(Math.floor(cs / 6000)).padStart(2, '0')}:${String(Math.floor(cs / 100) % 60).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
+  };
+  const short = (t) => clock(t).replace(/(\.\d)\d$/, '$1');
+  const fpsLabel = (f) => (Math.abs(f - Math.round(f)) < 0.005 ? `${Math.round(f)}p` : `${f.toFixed(2)}p`);
+  const dur = (s) => { s = Math.round(s); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  const nearest = (path, t) => {
+    if (!path || !path.length) return null;
+    let lo = 0, hi = path.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (path[m].t < t) lo = m + 1; else hi = m; }
+    const a = path[Math.max(0, lo - 1)], b = path[lo];
+    return Math.abs(a.t - t) <= Math.abs(b.t - t) ? a : b;
+  };
+  const overAt = (spans, t) => (spans || []).some(([a, b]) => t >= a && t <= b);
+  const steadiness = (p) => 1 / (1 + p.speed / 4 + p.climb / 1.5 + p.turn / 25);
+  const motion = (p) => { const s = steadiness(p); return s > 0.8 ? 'hovering' : s > 0.5 ? 'drifting' : 'moving'; };
+
+  // A filmstrip cell as a CSS background filling `w` x `h` pixels (cropped
+  // to fit, never showing its neighbours).
+  function cellStyle(el, i, t, w, h) {
+    const d = S.data[i];
+    if (!d || !d.strip || !w || !h) { el.style.backgroundImage = ''; return; }
+    const p = d.strip, k = clamp(Math.round(t * p.rate), 0, p.count - 1);
+    const sc = Math.max(w / p.cell_w, h / p.cell_h), cw = p.cell_w * sc, ch = p.cell_h * sc;
+    el.style.backgroundImage = `url("${BASE}strip/${i}")`;
+    el.style.backgroundSize = `${(p.cols * cw).toFixed(1)}px ${(p.rows * ch).toFixed(1)}px`;
+    el.style.backgroundPosition = `${(-(k % p.cols) * cw + (w - cw) / 2).toFixed(1)}px ${(-Math.floor(k / p.cols) * ch + (h - ch) / 2).toFixed(1)}px`;
+  }
+
+  // ---- messages from Rust ----
+  function apply(m) {
+    switch (m.t) {
+      case 'init':
+        S.clips = m.clips; S.flights = m.flights; S.ffmpeg = m.ffmpeg; S.hint = m.hint; S.exiftool = m.exiftool;
+        S.data = m.clips.map(() => ({ ready: false, strip: null, path: null, spans: [], score: null, bins: null, best: [], prep: null, failed: null }));
+        buildRail();
+        if (m.clips.length) select(clamp(m.start.clip, 0, m.clips.length - 1), m.start.n || 0);
+        else render();
+        break;
+      case 'goto': if (m.clip < S.clips.length) select(m.clip, m.n || 0); break;
+      case 'prep': S.data[m.clip].prep = { stage: m.stage, frac: m.frac }; if (m.clip === S.cur) renderCover(); break;
+      case 'prep_failed': S.data[m.clip].failed = m.error; S.data[m.clip].prep = null; if (m.clip === S.cur) renderCover(); break;
+      case 'ready': {
+        const d = S.data[m.clip];
+        if (!d.ready) { d.ready = true; if (m.clip === S.cur) loadVideo(); }
+        if (m.clip === S.cur) renderCover();
+        break;
+      }
+      case 'strip': S.data[m.clip].strip = m.plan; railThumb(m.clip); if (m.clip === S.cur) { buildStrip(); renderCover(); } break;
+      case 'clip_data': Object.assign(S.data[m.clip], { path: m.path, spans: m.spans }); if (m.clip === S.cur) { buildTimeline(); buildMap(); renderNow(); } break;
+      case 'scores': {
+        const d = S.data[m.clip];
+        Object.assign(d, { score: m.score, bins: m.bins, best: m.best });
+        if (d.prep && d.prep.stage === 'scores') d.prep = null;
+        if (m.clip === S.cur) { buildTimeline(); renderNow(); renderCover(); }
+        break;
+      }
+      case 'grab_started': {
+        const c = S.clips[m.clip];
+        S.grabs.push({ gid: m.gid, clip: m.clip, n: m.n, name: m.name, state: 'saving', chips: null, fresh: true });
+        S.live = m.live;
+        let txt;
+        if (m.moved) txt = ['Grabbed · ', h('span', { class: 'gold' }, `snapped ${m.moved > 0 ? '+' : '−'}${Math.abs(m.moved)} frame${Math.abs(m.moved) === 1 ? '' : 's'} to the sharpest`), ` · saving ${c.size || 'full size'}`];
+        else txt = [`Grabbed · ${m.exact ? 'exact frame' : 'this frame is the sharpest'} · saving ${c.size || 'full size'}`];
+        if (m.why) txt.push(h('span', { class: 'muted' }, ` (${m.why})`));
+        toast(txt);
+        if (m.clip === S.cur) { buildMarks(); buildMap(); }
+        renderTray(); railCounts();
+        break;
+      }
+      case 'dup': { const g = S.grabs.find((x) => x.gid === m.gid); toast(['Already grabbed · ', h('span', { class: 'gold' }, 'same frame as a still in the tray')]); flashCard(m.gid); if (g) S.sel = g.gid; renderTray(); break; }
+      case 'grab_done': {
+        const g = S.grabs.find((x) => x.gid === m.gid);
+        if (g) { g.state = g.state === 'removed' ? 'removed' : 'saved'; g.chips = m; g.thumbAt = Date.now(); }
+        if (m.notes && m.notes.length) toast(m.notes.join(' · '));
+        renderTray();
+        break;
+      }
+      case 'grab_failed': { const g = S.grabs.find((x) => x.gid === m.gid); if (g) { g.state = 'failed'; g.error = m.error; } toast(`Could not save the still: ${m.error}`, true); renderTray(); break; }
+      case 'removed': { const g = S.grabs.find((x) => x.gid === m.gid); if (g) g.state = 'removed'; S.live = m.live; if (S.sel === m.gid) S.sel = null; toast('Removed · moved to Stills/.removed · ⌘Z brings it back'); renderTray(); buildMarks(); buildMap(); railCounts(); break; }
+      case 'restored': { const g = S.grabs.find((x) => x.gid === m.gid); if (g) g.state = g.chips ? 'saved' : 'saving'; S.live = m.live; toast('Restored'); renderTray(); buildMarks(); buildMap(); railCounts(); break; }
+      case 'toast': toast(m.text, !!m.bad); break;
+    }
+  }
+  api.recv = (list) => { for (const m of list) apply(m); };
+
+  // ---- the clip rail ----
+  function buildRail() {
+    const rail = $('rail');
+    rail.replaceChildren();
+    S.flights.forEach((f, fi) => {
+      const cs = S.clips.filter((c) => c.flight === fi);
+      if (!cs.length) return;
+      rail.appendChild(h('div', { class: 'cap', style: fi ? 'margin-top:8px' : null }, `FLIGHT ${f.num} · ${cs.length} VIDEO${cs.length === 1 ? '' : 'S'}`));
+      for (const c of cs) {
+        const bits = [dur(c.secs), c.size, c.tele ? 'tele' : null, c.color].filter(Boolean).join(' · ');
+        c.kEl = h('div', { class: 'k' });
+        c.thEl = h('div', { class: 'th' });
+        const el = h('button', { class: 'clip', 'data-i': c.id, onclick: () => select(c.id, 0) },
+          c.thEl, h('div', null, h('div', { class: 'n' }, c.no), h('div', { class: 'd' }, bits), c.kEl));
+        c.el = el;
+        rail.appendChild(el);
+      }
+    });
+    rail.appendChild(h('div', { class: 'railfoot' }, h('kbd', null, '↑'), ' ', h('kbd', null, '↓'), ' change video', h('br'), 'Preview: small proxy file', h('br'), 'Stills: from the original'));
+    railCounts();
+  }
+  function railCounts() {
+    for (const c of S.clips) {
+      if (!c.el) continue;
+      const n = c.grabbed + S.grabs.filter((g) => g.clip === c.id && (g.state === 'saving' || g.state === 'saved')).length;
+      const k = c.kEl;
+      k.textContent = n ? `${n} grabbed` : 'none yet';
+      k.className = n ? 'k' : 'd faint';
+      c.el.classList.toggle('on', c.id === S.cur);
+      c.el.classList.toggle('dim', S.cur >= 0 && S.clips[S.cur] && c.flight !== S.clips[S.cur].flight);
+    }
+  }
+  function railThumb(i) {
+    const c = S.clips[i];
+    if (c && c.thEl) cellStyle(c.thEl, i, c.secs / 3, 64, 36);
+  }
+
+  // ---- choosing a clip ----
+  function select(i, n) {
+    stopShuttle();
+    if (S.playing) pause();
+    const changed = i !== S.cur;
+    S.cur = i;
+    if (changed) {
+      S.seq++;
+      dj.post({ t: 'select', clip: i });
+      loadVideo();
+      railCounts();
+      buildStrip(); buildTimeline(); buildMap();
+      const c = clip(), f = S.flights[c.flight];
+      $('where').textContent = [`Flight ${f.num}`, f.title !== `Flight ${f.num}` ? f.title : null, f.apn ? `APN ${f.apn}` : null, f.date].filter(Boolean).join(' · ');
+      if (c.el) c.el.scrollIntoView({ block: 'nearest' });
+    }
+    seek(n);
+    render();
+  }
+
+  function loadVideo() {
+    const v = $('vid'), d = D();
+    S.videoOk = true;
+    if (d.ready) {
+      v.hidden = false;
+      v.src = `${BASE}proxy/${S.cur}?s=${S.seq}`;
+      v.load();
+      v.playbackRate = S.rate;
+      v.onloadeddata = () => { if (!S.playing) v.currentTime = (S.n + 0.5) / fps(clip()); };
+      v.onerror = () => { S.videoOk = false; v.hidden = true; renderNow(); toast('The preview video does not play here; stepping through the filmstrip instead.'); };
+    } else {
+      v.removeAttribute('src');
+      v.load();
+      v.hidden = true;
+    }
+  }
+
+  // ---- position ----
+  let exactTimer = null;
+  function seek(n, keepPlaying) {
+    const c = clip();
+    if (!c) return;
+    S.n = clamp(Math.round(n), 0, frames(c) - 1);
+    const v = $('vid');
+    if (D().ready && S.videoOk && v.readyState >= 1) v.currentTime = (S.n + 0.5) / fps(c);
+    if (!keepPlaying && !S.playing) requestExact(90);
+    renderNow();
+  }
+
+  // The paused frame is decoded from the original by ffmpeg (LUT applied):
+  // that is what gets grabbed. Only the newest request matters.
+  function requestExact(delay) {
+    clearTimeout(exactTimer);
+    const img = $('still');
+    if (img._for !== `${S.cur}/${S.n}`) img.hidden = true;
+    if (!S.ffmpeg) return;
+    exactTimer = setTimeout(() => {
+      if (S.playing) return;
+      const key = `${S.cur}/${S.n}`;
+      if (img._for === key && !img.hidden) return;
+      const w = Math.round(clamp($('stage').clientWidth * (window.devicePixelRatio || 1), 640, 2560));
+      img._want = key;
+      img.onload = () => { if (img._want === key && !S.playing) { img._for = key; img.hidden = false; renderBadges(); } };
+      img.onerror = () => {};
+      img.src = `${BASE}frame/${S.cur}/${S.n}?w=${w}&s=${++S.seq}`;
+      renderBadges();
+    }, delay);
+  }
+
+  // ---- play / pause ----
+  function onFrame(now, meta) {
+    if (!S.playing) return;
+    S.n = clamp(frameOf(meta.mediaTime, clip()), 0, frames(clip()) - 1);
+    renderNow();
+    $('vid').requestVideoFrameCallback(onFrame);
+  }
+  let stripTimer = null;
+  function play() {
+    const c = clip();
+    if (!c || S.playing) return;
+    $('still').hidden = true;
+    S.playing = true;
+    const v = $('vid');
+    if (D().ready && S.videoOk) {
+      if (S.n >= frames(c) - 1) seek(0, true);
+      v.playbackRate = S.rate;
+      v.play().catch(() => { S.videoOk = false; S.playing = false; play(); });
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(onFrame);
+      else v.ontimeupdate = () => { if (S.playing) { S.n = frameOf(v.currentTime, c); renderNow(); } };
+      v.onended = () => pause();
+    } else if (D().strip) {
+      // No playable preview: step through the filmstrip at 8 frames a second.
+      stripTimer = setInterval(() => {
+        const step = Math.max(1, Math.round(fps(c) / 8 * S.rate));
+        if (S.n + step >= frames(c)) { pause(); return; }
+        S.n += step; renderNow();
+      }, 125);
+    } else { S.playing = false; return; }
+    render();
+  }
+  function pause() {
+    if (!S.playing) return;
+    S.playing = false;
+    clearInterval(stripTimer);
+    const v = $('vid');
+    if (!v.paused) v.pause();
+    // Settle on the frame on screen, then fetch it exactly.
+    if (D().ready && S.videoOk && v.requestVideoFrameCallback) {
+      v.requestVideoFrameCallback((now, meta) => { if (!S.playing) { S.n = clamp(frameOf(meta.mediaTime, clip()), 0, frames(clip()) - 1); requestExact(0); renderNow(); } });
+      v.currentTime = (S.n + 0.5) / fps(clip());
+    } else requestExact(0);
+    render();
+  }
+  const toggle = () => (S.playing ? pause() : play());
+  function setRate(r) {
+    S.rate = r;
+    $('vid').playbackRate = r;
+    $('speedBtn').textContent = `${r}×`;
+  }
+  function stopShuttle() { clearInterval(S.shuttle); S.shuttle = null; }
+  function shuttleBack() {
+    pause();
+    stopShuttle();
+    S.shuttle = setInterval(() => {
+      const c = clip();
+      if (!c || S.n <= 0) { stopShuttle(); requestExact(0); return; }
+      S.n = Math.max(0, S.n - Math.max(1, Math.round(fps(c) / 10 * S.rate)));
+      seek(S.n, true);
+    }, 100);
+  }
+
+  // ---- grabbing ----
+  let toastTimer = null;
+  function toast(kids, bad) {
+    const t = $('toast');
+    t.className = `toast${bad ? ' bad' : ''}`;
+    t.replaceChildren(...[kids].flat().map((k) => (typeof k === 'string' ? document.createTextNode(k) : k)));
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 6000 : 2600);
+  }
+  function flash() {
+    const f = $('flash');
+    f.classList.add('on');
+    requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
+  }
+  function grab(exact) {
+    const c = clip();
+    if (!c) return;
+    if (!S.ffmpeg) { toast(S.hint || 'ffmpeg is needed to grab stills.', true); return; }
+    flash();
+    dj.post({ t: 'grab', clip: S.cur, n: S.n, t_s: secsOf(S.n, c), snap: S.snap && !exact });
+  }
+  function bestJump(dir) {
+    const b = D().best || [];
+    if (!b.length) { toast('Suggested moments appear once the video is scored.'); return; }
+    const next = dir > 0 ? b.find((n) => n > S.n + 1) : [...b].reverse().find((n) => n < S.n - 1);
+    seek(next != null ? next : dir > 0 ? b[0] : b[b.length - 1]);
+  }
+
+  // ---- timeline ----
+  const pct = (t) => `${(clamp(t / Math.max(0.001, clip().secs), 0, 1) * 100).toFixed(3)}%`;
+  function buildStrip() {
+    const st = $('strip');
+    st.replaceChildren();
+    const c = clip();
+    if (!c) return;
+    const n = clamp(Math.floor(st.clientWidth / 72), 6, 24);
+    for (let k = 0; k < n; k++) {
+      const f = h('div', { class: 'f' });
+      st.appendChild(f);
+      requestAnimationFrame(() => cellStyle(f, S.cur, ((k + 0.5) / n) * c.secs, f.clientWidth, f.clientHeight));
+    }
+  }
+  function buildTimeline() {
+    const c = clip(), d = D();
+    if (!c) return;
+    const ruler = $('ruler');
+    ruler.replaceChildren();
+    const steps = [5, 10, 15, 30, 60, 120, 300, 600];
+    const step = steps.find((s) => c.secs / s <= 7) || 1200;
+    for (let t = 0; t <= c.secs; t += step) {
+      const s = h('span', { style: `left:${pct(t)}` }, dur(t).replace(/^0(\d:)/, '$1'));
+      if (t === 0) s.style.transform = 'none';
+      ruler.appendChild(s);
+    }
+    const q = $('qual');
+    q.replaceChildren();
+    const bins = d.bins || [];
+    for (let i = 0; i < 140; i++) {
+      const v = bins.length ? bins[i] / 100 : 0;
+      q.appendChild(h('i', { style: bins.length ? `height:${Math.max(8, v * 100)}%;background:${v > 0.72 ? '#5FA578' : v > 0.45 ? '#8a8a5a' : '#6b3328'}` : 'height:30%' }));
+    }
+    const p = $('parcel');
+    p.replaceChildren(...(d.spans || []).map(([a, b]) => h('i', { style: `left:${pct(a)};width:calc(${pct(b)} - ${pct(a)})` })));
+    $('bestN').textContent = d.best && d.best.length ? `◆ ${d.best.length} best` : '◆ best';
+    buildMarks();
+  }
+
+  const hover = h('div', { class: 'hover', hidden: true }, h('div', { class: 'im' }), h('span', { class: 'c' }));
+  const curLine = h('div', { class: 'cur', hidden: true });
+  const head = h('div', { class: 'play' });
+  function buildMarks() {
+    const c = clip(), d = D(), m = $('marks');
+    if (!c) return;
+    const hit = h('div', { class: 'hit' });
+    const kids = [hit];
+    for (const n of d.best || []) {
+      kids.push(h('button', { class: 'sug', title: `Suggested · ${short(secsOf(n, c))}`, 'aria-label': `Suggested moment at ${short(secsOf(n, c))}`, style: `left:${pct(secsOf(n, c))}`, onclick: (e) => { e.stopPropagation(); seek(n); } }));
+    }
+    for (const g of S.grabs) if (g.clip === S.cur && (g.state === 'saving' || g.state === 'saved')) kids.push(h('div', { class: 'pin', style: `left:${pct(secsOf(g.n, c))}` }));
+    kids.push(curLine, hover, head);
+    m.replaceChildren(...kids);
+    const at = (e) => clamp((e.clientX - m.getBoundingClientRect().left) / m.clientWidth, 0, 1) * c.secs;
+    let drag = false;
+    const go = (e) => seek(frameOf(at(e), c));
+    hit.addEventListener('mousedown', (e) => { drag = true; if (S.playing) pause(); go(e); });
+    window.onmouseup = () => { drag = false; };
+    m.onmousemove = (e) => {
+      const t = at(e);
+      if (drag) go(e);
+      hover.hidden = false; curLine.hidden = false;
+      hover.style.left = pct(t); curLine.style.left = pct(t);
+      cellStyle(hover.firstChild, S.cur, t, 126, 72);
+      hover.lastChild.textContent = `${short(t)} · hover`;
+    };
+    m.onmouseleave = () => { hover.hidden = true; curLine.hidden = true; };
+    renderNow();
+  }
+
+  // ---- mini map ----
+  let mapProj = null;
+  function buildMap() {
+    const el = $('mini'), c = clip(), d = D();
+    const W = el.clientWidth || 280, H = el.clientHeight || 170;
+    el.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    mapProj = null;
+    if (!c) { el.replaceChildren(); return; }
+    const rings = S.flights[c.flight].rings || [];
+    const path = d.path || [];
+    const pts = [];
+    for (const r of rings) for (const [lon, lat] of r) pts.push([lat, lon]);
+    for (const p of path) pts.push([p.lat, p.lon]);
+    const kids = [svg('defs', null, svg('pattern', { id: 'pg', width: 8, height: 8, patternUnits: 'userSpaceOnUse' }, svg('path', { d: 'M8 0H0V8', fill: 'none', stroke: '#161b14', 'stroke-width': 1 }))), svg('rect', { width: W, height: H, fill: 'url(#pg)' })];
+    const noGps = svg('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', 'font-size': 11, fill: '#A29E93', 'font-family': '-apple-system' }, c.srt ? 'No GPS in this video' : 'No GPS for this video (no .SRT)');
+    if (!pts.length) {
+      if (d.path) kids.push(noGps);
+      el.replaceChildren(...kids);
+      return;
+    }
+    const lat0 = pts.reduce((a, p) => a + p[0], 0) / pts.length, lon0 = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const kx = Math.cos((lat0 * Math.PI) / 180) * 111320, ky = 110540;
+    const xy = pts.map(([la, lo]) => [(lo - lon0) * kx, (la - lat0) * ky]);
+    const xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const pad = 16, s = Math.min(6, (W - 2 * pad) / Math.max(1, maxX - minX), (H - 2 * pad) / Math.max(1, maxY - minY));
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    const at = (lat, lon) => [W / 2 + ((lon - lon0) * kx - cx) * s, H / 2 - ((lat - lat0) * ky - cy) * s];
+    mapProj = { at, s };
+    for (const r of rings) kids.push(svg('polygon', { points: r.map(([lon, lat]) => at(lat, lon).map((v) => v.toFixed(1)).join(',')).join(' '), fill: 'var(--accent)', 'fill-opacity': 0.07, stroke: 'var(--accent)', 'stroke-width': 1.6, 'stroke-dasharray': '5 4' }));
+    if (path.length) kids.push(svg('polyline', { points: path.map((p) => at(p.lat, p.lon).map((v) => v.toFixed(1)).join(',')).join(' '), fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+    // grabbed stills of this clip, numbered
+    let k = 0;
+    for (const g of S.grabs) {
+      if (g.clip !== S.cur || !(g.state === 'saving' || g.state === 'saved')) continue;
+      k++;
+      const p = nearest(path, secsOf(g.n, c));
+      if (!p) continue;
+      const [x, y] = at(p.lat, p.lon);
+      kids.push(svg('circle', { cx: x, cy: y, r: 3.5, fill: 'var(--accent)' }), svg('text', { x: x + 5, y: y - 4, 'font-size': 8, fill: 'var(--accent)', 'font-family': 'ui-monospace,Menlo' }, String(k)));
+    }
+    // north arrow and scale
+    const nice = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
+    const ft = nice.reduce((b, m) => (Math.abs(m * 0.3048 * s - 40) < Math.abs(b * 0.3048 * s - 40) ? m : b), nice[0]);
+    kids.push(svg('g', { transform: `translate(${W - 18} 18)` }, svg('path', { d: 'M0 -9 L4 4 L0 1 L-4 4Z', fill: '#cfcab9' }), svg('text', { x: -3, y: 14, 'font-size': 8, fill: '#A29E93', 'font-family': '-apple-system' }, 'N')));
+    kids.push(svg('path', { d: `M12 12 h${(ft * 0.3048 * s).toFixed(1)}`, stroke: '#cfcab9', 'stroke-width': 2 }), svg('text', { x: 12, y: 24, 'font-size': 8, fill: '#cfcab9', 'font-family': '-apple-system' }, `${ft} ft`));
+    kids.push(svg('g', { id: 'drone' }));
+    if (d.path && !path.length) kids.push(noGps);
+    el.replaceChildren(...kids);
+    el.onclick = (e) => {
+      if (!path.length) return;
+      const r = el.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * W, y = ((e.clientY - r.top) / r.height) * H;
+      let best = null, bd = Infinity;
+      for (const p of path) { const [px, py] = at(p.lat, p.lon); const dd = (px - x) ** 2 + (py - y) ** 2; if (dd < bd) { bd = dd; best = p; } }
+      if (best && bd < 30 * 30) { if (S.playing) pause(); seek(frameOf(best.t, c)); }
+    };
+    renderDrone();
+  }
+  function renderDrone() {
+    const g = document.getElementById('drone'), c = clip();
+    if (!g || !mapProj || !c) return;
+    const p = nearest(D().path, secsOf(S.n, c));
+    if (!p) { g.replaceChildren(); return; }
+    const [x, y] = mapProj.at(p.lat, p.lon);
+    const kids = [];
+    if (p.head != null) {
+      const r = 34, w = (26 * Math.PI) / 180, a = (p.head * Math.PI) / 180;
+      const q = (t) => `${(x + Math.sin(t) * r).toFixed(1)} ${(y - Math.cos(t) * r).toFixed(1)}`;
+      kids.push(svg('path', { d: `M${x.toFixed(1)} ${y.toFixed(1)} L${q(a - w)} L${q(a + w)} Z`, fill: 'var(--accent)', 'fill-opacity': 0.22, stroke: 'var(--accent)', 'stroke-opacity': 0.6 }));
+    }
+    kids.push(svg('circle', { cx: x, cy: y, r: 6, fill: 'var(--bg)', stroke: '#fff', 'stroke-width': 2 }), svg('circle', { cx: x, cy: y, r: 2.2, fill: '#fff' }));
+    g.replaceChildren(...kids);
+  }
+
+  // ---- what is on screen now ----
+  const compass = (d) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((d % 360) + 360) % 360) / 45) % 8];
+  const chip = (text, cls) => h('span', { class: `chip${cls ? ` ${cls}` : ''}` }, text);
+  function renderBadges() {
+    const c = clip();
+    if (!c) { $('badges').replaceChildren(); return; }
+    const img = $('still'), exact = !img.hidden && img._for === `${S.cur}/${S.n}`;
+    const state = S.playing ? 'PLAYING · PREVIEW' : exact ? 'PAUSED · FRAME' : S.ffmpeg ? 'PAUSED · LOADING FRAME' : 'PAUSED';
+    const b = [h('span', { class: 'badge' }, state)];
+    if (c.lut) b.push(h('span', { class: 'badge ghost' }, 'LOG → REC.709 APPLIED'));
+    else if (c.color_note) b.push(h('span', { class: 'badge warn', title: c.color_note }, `${(c.color || 'LOG').toUpperCase()} · ${c.color === 'HLG' ? 'MAY LOOK OFF' : 'NO LUT, FLAT'}`));
+    $('badges').replaceChildren(...b);
+  }
+  let nowQueued = false;
+  function renderNow() {
+    if (nowQueued) return;
+    nowQueued = true;
+    requestAnimationFrame(() => { nowQueued = false; renderNowNow(); });
+  }
+  function renderNowNow() {
+    const c = clip(), d = D();
+    if (!c) return;
+    const t = secsOf(S.n, c);
+    $('timechips').replaceChildren(chip(clock(t), null), chip(`frame ${S.n} / ${frames(c)} · ${fpsLabel(fps(c))}`));
+    head.style.left = pct(t);
+    // with no playable video, the filmstrip cell stands in
+    const cv = $('cellview');
+    const noVideo = !(d.ready && S.videoOk);
+    cv.hidden = !noVideo || !d.strip;
+    if (!cv.hidden) {
+      const st = $('stage'), p = d.strip, ar = p.cell_w / p.cell_h;
+      let w = st.clientWidth, hh = w / ar;
+      if (hh > st.clientHeight) { hh = st.clientHeight; w = hh * ar; }
+      cv.style.inset = 'auto'; cv.style.width = `${w}px`; cv.style.height = `${hh}px`;
+      cv.style.left = `${(st.clientWidth - w) / 2}px`; cv.style.top = `${(st.clientHeight - hh) / 2}px`;
+      cellStyle(cv, S.cur, t, w, hh);
+    }
+    const img = $('still');
+    if (!img.hidden && img._for !== `${S.cur}/${S.n}`) img.hidden = true;
+    // telemetry chips
+    const kids = [];
+    const p = nearest(d.path, t);
+    const f = S.flights[c.flight];
+    if (p) {
+      kids.push(chip(`${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`.replace(/-/g, '−')));
+      if (p.ft != null) kids.push(chip(`${Math.round(p.ft)} ft up`));
+      if (p.head != null) kids.push(chip(`facing ${Math.round(p.head)}° ${compass(p.head)}`));
+      if (f.apn && overAt(d.spans, t)) kids.push(chip(`over APN ${f.apn}`, 'g'));
+    } else if (d.path) kids.push(chip(c.srt ? 'no GPS at this moment' : 'no GPS for this video', 'w'));
+    const sc = d.score ? d.score[Math.min(S.n, d.score.length - 1)] : null;
+    const mo = p ? motion(p) : null;
+    if (sc != null) kids.push(chip(`sharp ${sc}${mo ? ` · ${mo}` : ''}`, mo === 'moving' ? 'w' : null));
+    else if (mo) kids.push(chip(mo, mo === 'moving' ? 'w' : null));
+    if (mo === 'moving') kids.push(chip('moving: may be soft', 'w'));
+    $('chips').replaceChildren(...kids);
+    renderBadges();
+    renderDrone();
+  }
+
+  function renderCover() {
+    const cov = $('cover'), c = clip(), d = D();
+    const kids = [];
+    if (!S.ffmpeg) {
+      kids.push(h('div', null, 'Grabbing stills needs ffmpeg, which is not installed.'), h('div', null, 'Install it in Terminal with ', h('code', null, 'brew install ffmpeg'), ', then open this window again.'));
+    } else if (!c) {
+      kids.push(h('div', null, 'No videos in these flights.'));
+    } else if (d.failed && !d.ready) {
+      kids.push(h('div', { class: 'warn' }, `Could not make a preview of video ${c.no}.`), h('div', { class: 'muted', style: 'font-size:12px' }, d.failed));
+    } else if (!d.ready) {
+      const fr = d.prep && d.prep.stage === 'proxy' ? d.prep.frac : 0;
+      kids.push(h('div', null, `Making a small preview copy of video ${c.no}…`), h('div', { class: 'bar' }, h('i', { style: `width:${(fr * 100).toFixed(1)}%` })),
+        h('div', { class: 'muted', style: 'font-size:12px' }, 'Only the first time; it is kept beside the flight. The original is never changed.'));
+    }
+    cov.hidden = !kids.length;
+    cov.replaceChildren(...kids);
+    // scoring runs after the preview: a quiet note
+    const scoring = d.prep && (d.prep.stage === 'scores' || d.prep.stage === 'strip') && d.ready;
+    $('bestN').textContent = d.best && d.best.length ? `◆ ${d.best.length} best` : scoring ? `◆ scoring ${Math.round((d.prep.frac || 0) * 100)}%` : '◆ best';
+  }
+
+  // ---- tray ----
+  function flashCard(gid) {
+    const el = document.querySelector(`.still[data-gid="${gid}"]`);
+    if (!el) return;
+    el.classList.remove('dup');
+    void el.offsetWidth;
+    el.classList.add('dup');
+    el.scrollIntoView({ inline: 'nearest' });
+  }
+  function renderTray() {
+    const live = S.grabs.filter((g) => g.state === 'saving' || g.state === 'saved' || g.state === 'failed');
+    const cards = live.map((g) => {
+      const c = S.clips[g.clip], t = secsOf(g.n, c);
+      const im = h('div', { class: 'im' }, h('span', { class: 'no' }, `${c.no} · ${short(t)}`));
+      if (g.state === 'saved') im.style.backgroundImage = `url("${BASE}thumb/${g.gid}?a=${g.thumbAt || 0}")`;
+      else if (S.data[g.clip] && S.data[g.clip].strip) requestAnimationFrame(() => cellStyle(im, g.clip, t, im.clientWidth, im.clientHeight));
+      if (g.state === 'saving') im.appendChild(h('div', { class: 'render' }, `saving ${c.size || ''}${c.lut ? ' · LUT' : ''}${c.srt ? ' · GPS' : ''}`, h('div', { class: 'bar' }, h('i'))));
+      if (g.state === 'failed') im.appendChild(h('div', { class: 'render bad', title: g.error || '' }, 'not saved'));
+      const meta = [];
+      const ch = g.chips;
+      if (ch) {
+        if (ch.apn) meta.push(chip(`APN ${ch.apn}`, 'g'));
+        const bits = [ch.ft != null ? `${ch.ft} ft` : null, ch.pitch != null && ch.pitch <= -80 ? 'top-down' : ch.head != null ? `${ch.head}°` : null].filter(Boolean);
+        if (bits.length) meta.push(chip(bits.join(' · ')));
+        if (!ch.gps) meta.push(chip('no GPS', 'w'));
+      }
+      return h('div', { class: `still${g.fresh && g.state === 'saving' ? ' new' : ''}${S.sel === g.gid ? ' sel' : ''}${g.state === 'failed' ? ' fail' : ''}`, 'data-gid': g.gid, title: g.name || '',
+        onclick: () => { S.sel = S.sel === g.gid ? null : g.gid; if (g.clip !== S.cur) select(g.clip, g.n); else seek(g.n); renderTray(); } },
+      im, h('div', { class: 'meta' }, meta));
+    });
+    cards.push(h('div', { class: 'slot' }, h('span', null, 'Press ', h('kbd', null, 'G'), ' any time,', h('br'), 'even while it plays')));
+    $('cards').replaceChildren(...cards);
+    const n = S.live;
+    $('count').replaceChildren(h('span', { class: 'gold mono' }, String(n)), ` grabbed this session`);
+    const c = clip(), f = c ? S.flights[c.flight] : null;
+    const facts = [`${n} still${n === 1 ? '' : 's'}`];
+    if (c && c.mp) facts.push(`${c.mp} MP`);
+    if (c && c.lut) facts.push('colour-corrected');
+    facts.push(S.exiftool ? 'GPS + heading written' : 'no exiftool: no GPS in the files');
+    $('traySum').replaceChildren(facts.join(' · '), ' · saved to ', h('span', { class: 'gold' }, f ? f.out : ''));
+  }
+
+  function render() {
+    const pb = $('playBtn');
+    pb.replaceChildren(S.playing
+      ? svg('svg', { width: 18, height: 18, viewBox: '0 0 18 18' }, svg('rect', { x: 4, y: 3, width: 3.5, height: 12, fill: '#ECE8DE' }), svg('rect', { x: 10.5, y: 3, width: 3.5, height: 12, fill: '#ECE8DE' }))
+      : svg('svg', { width: 18, height: 18, viewBox: '0 0 18 18' }, svg('path', { d: 'M5 3 L15 9 L5 15Z', fill: '#ECE8DE' })));
+    pb.setAttribute('aria-label', S.playing ? 'Pause' : 'Play');
+    renderCover();
+    renderNow();
+    renderTray();
+  }
+
+  // ---- controls ----
+  $('grabBtn').addEventListener('click', (e) => grab(e.shiftKey));
+  $('snapOpt').addEventListener('click', () => { S.snap = !S.snap; $('snapOpt').setAttribute('aria-checked', String(S.snap)); });
+  $('prevBest').addEventListener('click', () => bestJump(-1));
+  $('nextBest').addEventListener('click', () => bestJump(1));
+  $('playBtn').addEventListener('click', toggle);
+  $('speedBtn').addEventListener('click', () => setRate(S.rate === 1 ? 2 : 1));
+  $('undoBtn').addEventListener('click', () => dj.post({ t: 'undo' }));
+  $('finderBtn').addEventListener('click', () => dj.post({ t: 'reveal', gid: S.sel }));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target && e.target.tagName === 'INPUT') return;
+    const c = clip();
+    const k = e.key;
+    if ((e.metaKey || e.ctrlKey) && (k === 'z' || k === 'Z') && !e.shiftKey) { e.preventDefault(); dj.post({ t: 'undo' }); return; }
+    if ((e.metaKey || e.ctrlKey) && (k === 'w' || k === 'W')) { e.preventDefault(); dj.post({ t: 'close' }); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    let used = true;
+    switch (k) {
+      case 'g': case 'G': case 'Enter': if (!e.repeat) grab(e.shiftKey); break;
+      case ' ': if (!e.repeat) { stopShuttle(); toggle(); } break;
+      case 'ArrowRight': if (c) { if (S.playing) pause(); stopShuttle(); seek(S.n + (e.shiftKey ? Math.round(fps(c)) : 1)); } break;
+      case 'ArrowLeft': if (c) { if (S.playing) pause(); stopShuttle(); seek(S.n - (e.shiftKey ? Math.round(fps(c)) : 1)); } break;
+      case 'ArrowDown': if (S.cur + 1 < S.clips.length) select(S.cur + 1, 0); break;
+      case 'ArrowUp': if (S.cur > 0) select(S.cur - 1, 0); break;
+      case ']': bestJump(1); break;
+      case '[': bestJump(-1); break;
+      case 'j': case 'J': shuttleBack(); break;
+      case 'k': case 'K': stopShuttle(); pause(); break;
+      case 'l': case 'L':
+        stopShuttle();
+        if (S.playing) setRate(S.rate >= 4 ? 1 : S.rate * 2); else { setRate(1); play(); }
+        break;
+      case 'Backspace': case 'Delete': dj.post({ t: 'remove', gid: S.sel }); break;
+      case 'Escape': dj.post({ t: 'close' }); break;
+      default: used = false;
+    }
+    if (used) e.preventDefault();
+  });
+  // Holding an arrow key moves through preview frames; the exact frame is
+  // fetched once the key is let go.
+  document.addEventListener('keyup', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') requestExact(0); });
+
+  let resizeT = null;
+  window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { buildStrip(); buildTimeline(); buildMap(); renderNow(); }, 120); });
+  render();
+  return api;
+})();
+</script>
+</body>
+</html>
