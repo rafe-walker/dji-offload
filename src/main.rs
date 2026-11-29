@@ -7,6 +7,8 @@ mod config;
 mod copy;
 mod coverage;
 mod detect;
+#[allow(dead_code)]
+mod events;
 mod flights;
 mod geo;
 mod imaging;
