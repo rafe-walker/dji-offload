@@ -209,6 +209,13 @@ fn wrap180(a: f64) -> f64 {
 /// Camera make and model are never written. The `drone-dji` XMP tags are the
 /// ones DJI photos carry, so the tool's own photo checks can read them back.
 pub fn exif_args(m: &StillMeta, file: &Path) -> Vec<String> {
+    exif_args_with(m, file, false, None)
+}
+
+/// As [`exif_args`]. `neutral` (for stills that go to a client) writes only
+/// standard EXIF/GPS tags: no maker XMP namespace and no software name.
+/// `description` goes into ImageDescription (where the frame came from).
+pub fn exif_args_with(m: &StillMeta, file: &Path, neutral: bool, description: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut tag = |k: &str, v: String| a.push(format!("-{k}={v}"));
     if let (Some(lat), Some(lon)) = (m.lat, m.lon) {
@@ -242,11 +249,19 @@ pub fn exif_args(m: &StillMeta, file: &Path) -> Vec<String> {
     if let Some(y) = m.flight_yaw {
         tag("XMP-drone-dji:FlightYawDegree", format!("{:.1}", wrap180(y)));
     }
+    if neutral {
+        a.retain(|x| !x.starts_with("-XMP-drone-dji:"));
+    }
+    if let Some(d) = description.map(str::trim).filter(|d| !d.is_empty()) {
+        a.push(format!("-ImageDescription={d}"));
+    }
     if a.is_empty() {
         return a;
     }
     // Provenance: this is a frame from video, not an original photo.
-    a.insert(0, "-Software=dji-offload (frame from video)".into());
+    if !neutral {
+        a.insert(0, "-Software=dji-offload (frame from video)".into());
+    }
     a.insert(0, "-q".into());
     a.insert(0, "-overwrite_original".into());
     a.push(file.to_string_lossy().into_owned());
@@ -594,6 +609,15 @@ mod tests {
         assert!(a.contains(&"-GPSLatitudeRef=S".to_string()) && a.contains(&"-GPSLongitudeRef=E".to_string()));
         assert!(a.contains(&"-GPSAltitudeRef=1".to_string()) && a.contains(&"-GPSAltitude=3.000".to_string()));
         assert_eq!(signed_offset(330), "+05:30");
+        // for a client: standard tags only, plus where the frame came from
+        let a = exif_args_with(&m, Path::new("/out/a.jpg"), true, Some("Frame 4346 of video 0143 at 01:12.43"));
+        assert!(a.contains(&"-GPSImgDirection=270.0".to_string()) && a.contains(&"-GPSLatitude=31.9100000".to_string()));
+        assert!(a.contains(&"-ImageDescription=Frame 4346 of video 0143 at 01:12.43".to_string()));
+        assert!(!a.iter().any(|x| x.to_lowercase().contains("dji") || x.contains("Make") || x.contains("Model") || x.contains("Software")), "{a:?}");
+        // a description alone is still written
+        let a = exif_args_with(&StillMeta::default(), Path::new("a.jpg"), true, Some("Frame 1"));
+        assert_eq!(a, vec!["-overwrite_original", "-q", "-ImageDescription=Frame 1", "a.jpg"]);
+        assert!(exif_args_with(&StillMeta::default(), Path::new("a.jpg"), true, Some(" ")).is_empty());
     }
 
     #[test]

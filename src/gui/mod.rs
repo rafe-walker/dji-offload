@@ -8,13 +8,16 @@
 //!   run is active and kept until closed;
 //! - the menu-bar icon: a progress ring while copying, amber while a
 //!   question waits, a green check when it is safe to unplug;
-//! - the live map, opened from the menu or the panel.
+//! - the live map, opened from the menu or the panel;
+//! - the Still Grabber ([`grab`]), opened from the menu (⇧⌘G), the panel's
+//!   done state or a video on the live map.
 //!
 //! The web views get the run as JSON messages; the whole history is kept
 //! here and replayed to a window opened mid-run.
 
 mod demo;
 mod feed;
+mod grab;
 mod icon;
 
 use std::collections::BTreeSet;
@@ -31,6 +34,7 @@ use tao::event::{Event as TaoEvent, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tao::window::{Window, WindowBuilder};
+use tray_icon::menu::accelerator::{Accelerator, Code, Modifiers};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use wry::{WebView, WebViewBuilder};
@@ -53,6 +57,7 @@ const AMBER: icon::Rgb = [224, 163, 58];
 enum View {
     Panel,
     Map,
+    Grab,
 }
 
 /// A mounted volume, as the watcher saw it.
@@ -78,6 +83,7 @@ enum UserEvent {
     LogsDone,
     Menu(MenuEvent),
     Ipc(View, String),
+    Grab(grab::GrabEvent),
 }
 
 /// Messages from the web views.
@@ -92,6 +98,10 @@ enum Ipc {
     OpenFolder,
     ShowPanel,
     ShowMap,
+    /// Open the Still Grabber on this run's flights (panel done state).
+    GrabStills,
+    /// A video on the live map: open the Still Grabber on that clip.
+    GrabClip { flight: usize, name: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +226,7 @@ struct App {
     pending_jobs: Option<(usize, Sender<Vec<Option<JobChoice>>>)>,
     panel: Option<Web>,
     map: Option<Web>,
+    grab: Option<grab::Grabber>,
     busy: Option<Busy>,
     /// A flight-log pull is running (it runs beside an offload, so not in `busy`).
     logs_busy: bool,
@@ -267,6 +278,7 @@ pub fn run(demo: bool) -> Result<()> {
         pending_jobs: None,
         panel: None,
         map: None,
+        grab: None,
         busy: None,
         logs_busy: false,
         handled: BTreeSet::new(),
@@ -288,6 +300,10 @@ pub fn run(demo: bool) -> Result<()> {
             TaoEvent::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
                 if app.map.as_ref().is_some_and(|w| w.window.id() == window_id) {
                     app.map = None;
+                } else if app.grab.as_ref().is_some_and(|g| g.is(window_id)) {
+                    if let Some(mut g) = app.grab.take() {
+                        g.close();
+                    }
                 } else if app.panel.as_ref().is_some_and(|w| w.window.id() == window_id) {
                     app.close_panel();
                 }
@@ -392,7 +408,7 @@ fn brand_css(b: &Brand) -> String {
 fn page(view: View, brand: &Brand) -> String {
     let tpl = match view {
         View::Panel => PANEL_HTML,
-        View::Map => MAP_HTML,
+        View::Map | View::Grab => MAP_HTML,
     };
     tpl.replace("/*CSS*/", CSS).replace("/*BRAND*/", &brand_css(brand)).replace("/*UIJS*/", UI_JS)
 }
@@ -410,7 +426,9 @@ impl App {
     fn init(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
         // An app menu with Edit, so the usual keys work in the client field.
         let app_menu = Menu::new();
-        let about = Submenu::with_items("Drone offload", true, &[&PredefinedMenuItem::quit(None)]);
+        // ⇧⌘G works here whenever one of the app's windows is in front.
+        let grab_item = MenuItem::with_id("grab_app", "Grab stills…", true, Some(grab_key()));
+        let about = Submenu::with_items("Drone offload", true, &[&grab_item, &PredefinedMenuItem::separator(), &PredefinedMenuItem::quit(None)]);
         let edit = Submenu::with_items(
             "Edit",
             true,
@@ -452,6 +470,7 @@ impl App {
         let status = MenuItem::with_id("status", "Watching for the drone", false, None);
         let show_panel = MenuItem::with_id("show_panel", "Show panel", true, None);
         let show_map = MenuItem::with_id("show_map", "Show live map…", true, None);
+        let grab_stills = MenuItem::with_id("grab", "Grab stills…", true, Some(grab_key()));
         let open_folder = MenuItem::with_id("open_folder", "Open Drone folder", true, None);
         let backup_now = MenuItem::with_id("backup_now", "Back up now", true, None);
         let wipe_menu = Submenu::new("Clear drone after copy", true);
@@ -468,7 +487,7 @@ impl App {
         let login = CheckMenuItem::with_id("login", "Start at login", true, macos::menubar_installed(), None);
         let quit = MenuItem::with_id("quit", "Quit", true, None);
         let sep = PredefinedMenuItem::separator;
-        menu.append_items(&[&status, &sep(), &show_panel, &show_map, &open_folder, &backup_now, &logs_menu, &sep(), &wipe_menu, &eject, &drives, &sep(), &parcels, &settings, &login])?;
+        menu.append_items(&[&status, &sep(), &show_panel, &show_map, &grab_stills, &open_folder, &backup_now, &logs_menu, &sep(), &wipe_menu, &eject, &drives, &sep(), &parcels, &settings, &login])?;
         if self.demo {
             menu.append_items(&[&sep(), &MenuItem::with_id("demo", "Play the demo again", true, None)])?;
         }
@@ -498,7 +517,13 @@ impl App {
                 self.refresh_menu();
             }
             UserEvent::Menu(e) => self.on_menu(e.id.0.as_str(), target),
+            UserEvent::Ipc(View::Grab, body) => grab::ipc(&mut self.grab, &body),
             UserEvent::Ipc(view, body) => self.on_ipc(view, &body, target),
+            UserEvent::Grab(e) => {
+                if let Some(g) = &mut self.grab {
+                    g.on_event(e);
+                }
+            }
         }
     }
 
@@ -669,6 +694,7 @@ impl App {
         let slot = match view {
             View::Panel => &mut self.panel,
             View::Map => &mut self.map,
+            View::Grab => return,
         };
         if slot.is_none() {
             match make_web(view, target, &self.brand, &self.proxy) {
@@ -709,6 +735,7 @@ impl App {
                 let slot = match view {
                     View::Panel => &mut self.panel,
                     View::Map => &mut self.map,
+                    View::Grab => return,
                 };
                 if let Some(w) = slot {
                     w.ready = true;
@@ -718,6 +745,7 @@ impl App {
             Ipc::Close => match view {
                 View::Panel => self.close_panel(),
                 View::Map => self.map = None,
+                View::Grab => {}
             },
             Ipc::Drag => {
                 if let Some(w) = if view == View::Panel { &self.panel } else { &self.map } {
@@ -729,6 +757,46 @@ impl App {
             Ipc::OpenFolder => open(&self.run_folder()),
             Ipc::ShowPanel => self.show(View::Panel, target, true),
             Ipc::ShowMap => self.show(View::Map, target, true),
+            Ipc::GrabStills => self.open_grabber(self.run_flights(), grab::Start::default(), target),
+            Ipc::GrabClip { flight, name } => {
+                let flights = self.run_flights();
+                // `flight` is the run's flight index; only flights with video are listed.
+                let num = self.prog.flights.get(flight).map(|f| f.num);
+                let at = flights.iter().position(|f| Some(f.num) == num);
+                self.open_grabber(flights, grab::Start { flight: at, name: Some(name), n: 0 }, target);
+            }
+        }
+    }
+
+    /// This run's flights that have video, as folders on the Mac.
+    fn run_flights(&self) -> Vec<grab::FlightSrc> {
+        let root = Config::load().map(|c| c.destination).unwrap_or_default();
+        self.prog
+            .flights
+            .iter()
+            .filter(|f| f.videos > 0 && !f.folder.contains(".."))
+            .map(|f| grab::FlightSrc { dir: root.join(&f.folder), num: f.num, date: f.date.clone(), apn: f.apn.clone(), address: f.address.clone() })
+            .collect()
+    }
+
+    /// Open (or bring forward) the Still Grabber.
+    fn open_grabber(&mut self, flights: Vec<grab::FlightSrc>, start: grab::Start, target: &EventLoopWindowTarget<UserEvent>) {
+        if let Some(g) = &mut self.grab
+            && g.same(&flights)
+        {
+            g.focus(start);
+            return;
+        }
+        if let Some(mut g) = self.grab.take() {
+            g.close();
+        }
+        if flights.is_empty() {
+            macos::notify("Grab stills", "No videos found yet. Offload a flight with video first.");
+            return;
+        }
+        match grab::Grabber::open(flights, start, target, &self.brand, &self.proxy) {
+            Ok(g) => self.grab = Some(g),
+            Err(e) => macos::notify("Grab stills", &format!("{e:#}")),
         }
     }
 
@@ -782,6 +850,14 @@ impl App {
         match id {
             "show_panel" => self.show(View::Panel, target, true),
             "show_map" => self.show(View::Map, target, true),
+            "grab" | "grab_app" => {
+                // The run's flights if this run had video, else the newest day with video.
+                let mut flights = self.run_flights();
+                if flights.is_empty() {
+                    flights = grab::recent_flights(&Config::load().unwrap_or_default());
+                }
+                self.open_grabber(flights, grab::Start::default(), target);
+            }
             "open_folder" => {
                 let root = Config::load().map(|c| c.destination).unwrap_or_default();
                 if root.is_dir() {
@@ -1074,6 +1150,11 @@ impl App {
     }
 }
 
+/// ⇧⌘G.
+fn grab_key() -> Accelerator {
+    Accelerator::new(Modifiers::META | Modifiers::SHIFT, Code::KeyG)
+}
+
 fn make_web(view: View, target: &EventLoopWindowTarget<UserEvent>, brand: &Brand, proxy: &EventLoopProxy<UserEvent>) -> Result<Web> {
     let mut wb = WindowBuilder::new().with_visible(false);
     wb = match view {
@@ -1098,7 +1179,7 @@ fn make_web(view: View, target: &EventLoopWindowTarget<UserEvent>, brand: &Brand
                 .with_always_on_top(true)
                 .with_visible_on_all_workspaces(true)
         }
-        View::Map => wb.with_title("Live map").with_inner_size(LogicalSize::new(1280.0, 800.0)).with_min_inner_size(LogicalSize::new(900.0, 600.0)),
+        View::Map | View::Grab => wb.with_title("Live map").with_inner_size(LogicalSize::new(1280.0, 800.0)).with_min_inner_size(LogicalSize::new(900.0, 600.0)),
     };
     let window = wb.build(target)?;
     let p = proxy.clone();

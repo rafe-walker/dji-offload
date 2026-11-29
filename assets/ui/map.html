@@ -57,6 +57,8 @@ body { display: flex; flex-direction: column; }
 .fl .path { fill: none; stroke: var(--c); stroke-opacity: .4; stroke-width: 1.2; }
 .fl .dot { fill: var(--c); }
 .fl[data-s=wait] .dot { fill: none; stroke: var(--c); stroke-width: 1.2; }
+.fl .dot.vid { fill: var(--bg); stroke: var(--c); stroke-width: 1.6; cursor: pointer; }
+.fl .dot.vid:hover { fill: var(--c); }
 .fl .ctr { fill: none; stroke: var(--c); stroke-width: 1.4; stroke-dasharray: 3 3; }
 .lbl rect { fill: rgba(12, 15, 10, .86); stroke: var(--c); stroke-opacity: .6; }
 .lbl .a { font: 600 11px -apple-system, sans-serif; fill: var(--c); }
@@ -78,7 +80,7 @@ body { display: flex; flex-direction: column; }
     <div class="mapbox" id="mapbox">
       <svg id="map" role="img" aria-label="Map of the flights: photo positions light up as they are copied"></svg>
       <div class="legend" aria-hidden="true">
-        <span class="ok">&#9679; copied &amp; checked</span><span class="gold">&#9679; copying</span><span class="muted">&#9675; waiting</span>
+        <span class="ok">&#9679; copied &amp; checked</span><span class="gold">&#9679; copying</span><span class="muted">&#9675; waiting</span><span class="gold">&#9673; video: click to grab stills</span>
       </div>
       <div class="empty" id="empty"></div>
     </div>
@@ -102,7 +104,7 @@ body { display: flex; flex-direction: column; }
   const M_LAT = 110540, M_LON = 111320; // metres per degree
 
   // ---- positions of files already copied, one per file (not per copy) ----
-  let dots = [];          // {f, lat, lon, yaw}
+  let dots = [];          // {f, lat, lon, yaw, video, name}
   let seen = new Set();
   let proj = null;        // current projection; null = rebuild everything
   let flightEls = [];     // per flight: {g, dots, path, pts, label}
@@ -115,7 +117,7 @@ body { display: flex; flex-direction: column; }
     const key = `${m.e.flight}/${m.e.name}`;
     if (seen.has(key)) return;
     seen.add(key);
-    const d = { f: m.e.flight, lat: m.e.lat, lon: m.e.lon, yaw: m.e.yaw };
+    const d = { f: m.e.flight, lat: m.e.lat, lon: m.e.lon, yaw: m.e.yaw, video: m.e.kind === 'video', name: m.e.name };
     dots.push(d);
     if (proj && !addDot(d)) proj = null; // outside the view: refit
   };
@@ -150,7 +152,12 @@ body { display: flex; flex-direction: column; }
     if (!el) return true;
     const p = proj.at(d.lat, d.lon);
     if (!inside(p)) return false;
-    el.dots.appendChild(svg('circle', { class: 'dot', cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 2.7 }));
+    if (d.video) {
+      // A video starts here: click it to grab stills from it.
+      const c = svg('circle', { class: 'dot vid', cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 5 }, svg('title', null, `Video ${dj.fileNo(d.name)}: click to grab stills`));
+      c.addEventListener('click', () => dj.post({ t: 'grab_clip', flight: d.f, name: d.name }));
+      el.dots.appendChild(c);
+    } else el.dots.appendChild(svg('circle', { class: 'dot', cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 2.7 }));
     el.pts.push(p);
     el.path.setAttribute('points', el.pts.map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' '));
     return true;
