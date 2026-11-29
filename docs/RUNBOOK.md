@@ -846,3 +846,51 @@ Tells you when the aircraft, the RC 2 or DJI Fly is behind.
   line per new version. Notes older than about 200 days add a caveat.
 - **Versions.** `v01.00.0900` (notes) equals `1.0.9.0` (log): a four-digit last part
   is read as two numbers. Fly versions are plain dotted numbers.
+
+## 8. Waypoint missions (`dji-offload mission`)
+
+`mission plan` writes a DJI Fly waypoint mission (KMZ with `wpmz/template.kml`
+and `wpmz/waylines.wpml`), a GeoJSON and a PNG map. Phase 1 stops there: the
+file reaches the controller by hand. Pushing over USB (`mission push`, design
+in `src/mission/mod.rs`) needs the controller plugged in and is not built.
+
+- **Delivery.** DJI Fly has no import. Make a placeholder mission in DJI Fly,
+  copy `Android/data/dji.go.v5/files/waypoint/<GUID>/<GUID>.kmz` off the
+  controller (Android File Transfer, or microSD), replace the KMZ keeping the
+  exact name, reopen the mission. Never touch `kmzTemp`.
+- **Header.** `droneInfo`, `payloadInfo` and the `wpml` namespace version are
+  copied from a KMZ DJI Fly wrote (`--template`, else the newest KMZ under
+  `rc-waypoint/` in the data folder). The Mavic 4 Pro values are not published,
+  so without a template they are left out and the plan warns.
+- **Safety.** Refuses (override: `--i-understand`) above 400 ft, outside the
+  parcel (points and legs), above 25 mph, or when the estimate exceeds 60 % of
+  `--battery-min`. Not overridable: over 200 points, speed outside 0.1 to 15 m/s,
+  a non-finite number. Heights are above take-off, not ground.
+- **Format notes.** One action per waypoint; camera tilt is a per-waypoint
+  parameter; headings are always numeric and a literal 0 is written as 1.
+- **Not yet confirmed on a real controller:** tag set accepted by DJI Fly, the
+  smooth-curve turn mode, `waypointGimbalHeadingParam`, `towardPOI` (`--poi-heading`).
+  Diff a written KMZ against one DJI Fly wrote before the first flight.
+
+### Cut a video (`dji-offload cut`)
+- Edit list `plan.json` (version 1: `preset`, `width`, `height`, `fps`, `lut`,
+  `title`, `end_card`, `clips[{src,in,out,speed,xfade,crop}]`, `audio`),
+  validated first (files exist, `in < out` within the clip by ffprobe, sane
+  sizes), then rendered by one ffmpeg run: `-ss` before `-i` per clip,
+  `setpts` speed (clip audio dropped), `lut3d` for D-Log M originals (not for
+  "Ready to edit" copies, which are preferred when present), cover scale or a
+  9:16 crop whose x slides linearly between `x_start` and `x_end`, `fps`,
+  `xfade` between pieces, title/end cards drawn as PNG (gold #C9A227 on
+  #0B0B0C) and faded, optional music (trim, fade out, gain).
+- Presets: `gbp30` 1920x1080, 30 s, 75 MB (bitrate ceiling from the size
+  budget, one retry smaller); `yt60` 60 s (`--4k` = 3840x2160); `vertical15`
+  1080x1920, 15 s. A plan over the preset's length has every clip's `out`
+  trimmed by the same factor.
+- `--picks <flight>/.dji-offload/picks.json` / `--auto FLIGHT` build the plan
+  (order establish, reveal, orbit, detail, hero, closer; least important
+  pieces dropped when too long; cards from `brand-name` / `brand-url`).
+  `--auto` without a picks.json runs the built-in `heuristic_picks` (src/cut/picks.rs,
+  replaceable) on the shot index and saves picks.json. `--plan-only` writes the plan.
+- Output: H.264 High yuv420p, `+faststart`, `-map_metadata -1` and bitexact (no
+  maker/model); `h264_videotoolbox` on a Mac when available, else libx264
+  crf 18; run under `nice`. Default `<flight>/Cuts/<preset>_<timestamp>.mp4`.

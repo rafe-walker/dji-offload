@@ -201,6 +201,9 @@ back, `uninstall` removes both.
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
 | `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |
+| `dji-offload mission plan APN\|FILE --kind orbit\|perimeter\|grid\|reveal [--alt-ft 200] [--speed-mph N] [--target LAT,LON] [--out FILE.kmz] [--template FLY.kmz] [--i-understand]` | Plan a DJI Fly waypoint mission over a parcel (APN or KML/KMZ/GeoJSON polygon): writes the KMZ plus a GeoJSON and PNG preview after safety checks (400 ft, stay inside the parcel, speed, battery); the header is copied from a mission DJI Fly wrote, never guessed |
+| `dji-offload mission list [--from DIR]` / `mission inspect FILE.kmz` | List the missions in a staged copy of the controller's waypoint folder; print a mission's waypoints |
+| `dji-offload cut PLAN.json [-o FILE]` / `cut --picks FILE\|--auto FLIGHT --preset gbp30\|yt60\|vertical15 [--4k] [--plan-only]` | Render an edit list (plan.json) with ffmpeg: trims, speed, D-Log M LUT, crossfades, gold title/end cards, optional music, tall 9:16 pan-crop; presets gbp30 (30 s, 75 MB), yt60, vertical15; H.264, no camera metadata; output in `<flight>/Cuts/` |
 
 Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.

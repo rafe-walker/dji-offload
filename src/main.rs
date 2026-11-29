@@ -7,6 +7,7 @@ mod bundle;
 mod config;
 mod copy;
 mod coverage;
+mod cut;
 mod detect;
 mod editcopy;
 mod events;
@@ -29,6 +30,7 @@ mod logs;
 mod macos;
 mod media;
 mod menu_ids;
+mod mission;
 mod naming;
 mod offload;
 mod outputs;
@@ -332,6 +334,38 @@ enum Cmd {
         /// Ask DJI again now instead of using last week's answer.
         #[arg(long)]
         refresh: bool,
+    },
+    /// Waypoint missions for DJI Fly: plan one over a parcel, list or inspect mission files.
+    Mission {
+        #[command(subcommand)]
+        cmd: mission::MissionCmd,
+    },
+    /// Render an edit list (plan.json) to a video with ffmpeg, or build one
+    /// from picks: `cut plan.json -o out.mp4`, `cut --picks FILE --preset gbp30`,
+    /// `cut --auto FLIGHT --preset vertical15`.
+    Cut {
+        /// The edit list to render.
+        plan: Option<PathBuf>,
+        /// Build the edit list from a picks.json.
+        #[arg(long)]
+        picks: Option<PathBuf>,
+        /// Build it from a flight folder (picks shots by simple rules if there is no picks.json).
+        #[arg(long)]
+        auto: Option<PathBuf>,
+        /// gbp30, yt60 or vertical15.
+        #[arg(long)]
+        preset: Option<String>,
+        /// With yt60: 3840x2160 instead of 1920x1080.
+        #[arg(long = "4k")]
+        four_k: bool,
+        /// Where to write the video (or the plan, with --plan-only).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Only write the edit list so you can change it first.
+        #[arg(long)]
+        plan_only: bool,
+        #[arg(long, hide = true)]
+        test_scale: Option<f64>,
     },
 }
 
@@ -870,6 +904,11 @@ fn main() -> Result<()> {
             let cfg = Config::load()?;
             print!("{}", firmware::command(&cfg, refresh));
             Ok(())
+        }
+        Cmd::Mission { cmd } => mission::run_cmd(&Config::load()?, cmd),
+        Cmd::Cut { plan, picks, auto, preset, four_k, out, plan_only, test_scale } => {
+            let cfg = Config::load()?;
+            cut::run(cut::Args { plan, picks, auto, preset, four_k, out, plan_only, test_scale }, &cfg)
         }
     }
 }
