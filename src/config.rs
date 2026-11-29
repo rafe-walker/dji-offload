@@ -111,6 +111,9 @@ pub struct Config {
     /// After an offload, make a colour-corrected "Ready to edit" copy of each
     /// D-Log M clip (needs `dlogm_lut` and ffmpeg).
     pub edit_copies: bool,
+    /// "weekly" checks DJI's release notes at most once a week after an
+    /// offload; "off" never checks by itself (`dji-offload firmware` still can).
+    pub firmware_check: String,
 }
 
 impl Default for Config {
@@ -142,6 +145,7 @@ impl Default for Config {
             rc_cache_warn_gb: 1.5,
             dlogm_lut: String::new(),
             edit_copies: true,
+            firmware_check: "weekly".into(),
         }
     }
 }
@@ -308,11 +312,19 @@ impl Config {
                     "Ready-to-edit copies are off".to_string()
                 }
             }
+            "firmware-check" => {
+                let v = value.to_lowercase();
+                if v != "weekly" && v != "off" {
+                    anyhow::bail!("use weekly or off");
+                }
+                self.firmware_check = v;
+                format!("Firmware check after offloads: {}", self.firmware_check)
+            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies or destination"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination or firmware-check"),
         };
         self.save()?;
         Ok(msg)

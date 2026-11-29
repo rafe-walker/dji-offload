@@ -11,7 +11,7 @@ pub mod export;
 pub mod keys;
 pub mod matching;
 pub mod mtp;
-mod parser;
+pub mod parser;
 pub mod store;
 
 use std::path::{Path, PathBuf};
