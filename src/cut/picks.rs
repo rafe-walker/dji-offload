@@ -278,6 +278,11 @@ mod tests {
             sharpness: None,
             orbit: None,
             sun_in_frame: None,
+            wins: if matches!(kind, Move::Hover | Move::Pan | Move::Takeoff | Move::Landing) || dur < 6.0 {
+                Vec::new()
+            } else {
+                vec![crate::shots::windows::Window { t_in: start + 0.5, t_out: (start + 8.5).min(start + dur - 0.5), score: 0.8, speed_ms: 5.0, yaw_dps: 0.5, tilt_dps: 0.0 }]
+            },
         }
     }
 
@@ -329,8 +334,8 @@ mod tests {
         let p = heuristic_picks("Flight-1", &index());
         assert_eq!(p.source, "heuristic");
         assert!(p.picks.iter().all(|x| x.shot != "0001-01" && x.shot != "0001-07" && x.shot != "0001-04"), "{:?}", p.picks);
-        assert_eq!(p.picks.len(), 3, "orbit, pull-back, reveal; transit is avoided");
-        assert!(p.picks.iter().all(|x| x.out - x.tin <= 6.0 + 1e-9 && x.out > x.tin));
+        assert_eq!(p.picks.len(), 4, "transit, orbit, pull-back, reveal: steady flying is used");
+        assert!(p.picks.iter().all(|x| x.out - x.tin <= 8.0 + 1e-9 && x.out > x.tin));
         assert_eq!(p.picks.iter().filter(|x| x.role == "hero").count(), 1);
         assert_eq!(p.picks.iter().filter(|x| x.role == "closer").count(), 1);
         assert!(p.picks.iter().any(|x| x.role == "establish"));
@@ -456,7 +461,7 @@ mod tests {
 
     #[test]
     fn a_short_or_transit_only_flight_still_gets_a_reasonable_cut() {
-        // Mostly transit: nothing "usable" by the strict rule.
+        // Mostly transit: steady passes are exactly what is wanted.
         let shots = vec![
             shot("DJI_0001_D.MP4", "01", 0.0, 6.0, Move::Takeoff, 0.9),
             shot("DJI_0001_D.MP4", "02", 6.0, 14.0, Move::Transit, 0.8),
@@ -468,8 +473,8 @@ mod tests {
         let secs: f64 = p.picks.iter().map(|x| x.out - x.tin).sum();
         assert!(secs >= 10.0, "{secs} s from {:?}", p.picks);
         assert!(p.picks.iter().all(|x| x.shot != "0001-01" && x.shot != "0001-05"), "ground moves stay out when something better exists: {:?}", p.picks);
-        // only ground moves at all: still something rather than an error
-        let only = vec![shot("DJI_0001_D.MP4", "01", 0.0, 8.0, Move::Takeoff, 0.9), shot("DJI_0001_D.MP4", "02", 8.0, 8.0, Move::Landing, 0.9)];
-        assert!(!heuristic_picks("Flight-1", &index_of(only)).picks.is_empty());
+        // only ground moves and hovering: nothing, rather than bad footage
+        let only = vec![shot("DJI_0001_D.MP4", "01", 0.0, 8.0, Move::Takeoff, 0.9), shot("DJI_0001_D.MP4", "02", 8.0, 20.0, Move::Hover, 0.9), shot("DJI_0001_D.MP4", "03", 28.0, 8.0, Move::Landing, 0.9)];
+        assert!(heuristic_picks("Flight-1", &index_of(only)).picks.is_empty());
     }
 }

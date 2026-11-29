@@ -459,6 +459,7 @@ mod tests {
             sharpness: Some(300.0),
             orbit: None,
             sun_in_frame: None,
+            wins: Vec::new(),
         }
     }
 

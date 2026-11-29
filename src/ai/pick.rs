@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::client::{Block, Req, Tool};
 use crate::shots::sun::{Light, Lit};
+use crate::shots::windows::Window;
 use crate::shots::{Move, Shot, ShotIndex, clock, ft, mph};
 
 pub const ROLES: [&str; 6] = ["establish", "reveal", "orbit", "detail", "hero", "closer"];
@@ -48,48 +49,38 @@ fn light_score(l: Option<Light>) -> f64 {
     }
 }
 
+/// A shot that may be cut from: in the air and with at least one usable
+/// window (steady flying, no spin in place, no tilt sweep).
 fn usable(s: &Shot) -> bool {
-    !matches!(s.kind, Move::Takeoff | Move::Landing | Move::Transit) && s.dur_s >= 3.0
+    !matches!(s.kind, Move::Takeoff | Move::Landing) && !s.wins.is_empty()
 }
 
-/// 0..1 quality of a shot by itself: how clear the move is, how smooth,
-/// sharp, how nice the light, and how much of it shows the target.
-pub fn score(s: &Shot, max_sharp: f64) -> f64 {
+/// 0..1 quality of a stretch of footage: above all how well it flies (the
+/// window score: moving, steady, no spin or tilt), then sharpness, light,
+/// how much shows the target, and how clear the move is.
+pub fn win_score(s: &Shot, w: &Window, max_sharp: f64) -> f64 {
     let sharp = match (s.sharpness, max_sharp > 0.0) {
         (Some(x), true) => (x / max_sharp).clamp(0.0, 1.0),
         _ => 0.5,
     };
-    let base = 0.30 * s.confidence.clamp(0.0, 1.0) + 0.20 * s.smoothness.unwrap_or(0.5) + 0.15 * sharp + 0.20 * light_score(s.light) + 0.15 * s.on_target.unwrap_or(0.5);
+    let base = 0.45 * w.score.clamp(0.0, 1.0) + 0.10 * sharp + 0.20 * light_score(s.light) + 0.10 * s.on_target.unwrap_or(0.5) + 0.15 * s.confidence.clamp(0.0, 1.0);
     // Looking into the sun (disc, flare, washed-out frame): up to 80% off.
     base * (1.0 - 0.8 * s.sun_in_frame.unwrap_or(0.0).clamp(0.0, 1.0))
 }
 
+/// A shot's quality by its best window; 0 when it has none.
+#[cfg_attr(not(test), allow(dead_code))] // the tests compare shots by it
+pub fn score(s: &Shot, max_sharp: f64) -> f64 {
+    s.wins.iter().map(|w| win_score(s, w, max_sharp)).fold(0.0, f64::max)
+}
+
 fn role_of(m: Move) -> &'static str {
     match m {
-        Move::TopDown | Move::Climb => "establish",
+        Move::TopDown | Move::Climb | Move::Transit => "establish",
         Move::Reveal => "reveal",
         Move::Orbit => "orbit",
         Move::PullBack | Move::Descend => "closer",
-        Move::Hover | Move::Pan | Move::Takeoff | Move::Landing | Move::Transit => "detail",
-    }
-}
-
-fn window_len(m: Move) -> f64 {
-    match m {
-        Move::Orbit | Move::Reveal | Move::PullBack => 6.0,
-        Move::TopDown => 5.0,
-        _ => 4.0,
-    }
-}
-
-/// The best stretch of a shot: centred, at most `window_len` seconds.
-fn window(s: &Shot) -> (f64, f64) {
-    let len = window_len(s.kind);
-    if s.dur_s <= len {
-        (s.start_s, s.end_s)
-    } else {
-        let a = s.start_s + (s.dur_s - len) / 2.0;
-        (a, a + len)
+        Move::Hover | Move::Pan | Move::Takeoff | Move::Landing => "detail",
     }
 }
 
@@ -97,63 +88,57 @@ fn window(s: &Shot) -> (f64, f64) {
 pub const FILL_SECS: f64 = 60.0;
 /// Most picks the filling picker returns.
 const MAX_FILL_PICKS: usize = 16;
+/// Most picks taken from one shot (a long pass has several good windows).
+const MAX_PER_SHOT: usize = 2;
 
-/// Pick from the shot index by score, with variety, no ground moves, at most
-/// `n_picks` shots.
+/// Pick from the shot index by score, with variety, at most `n_picks`.
 #[cfg(test)]
 pub fn heuristic(idx: &ShotIndex, flight: &str, n_picks: usize) -> PicksFile {
     heuristic_with(idx, flight, n_picks, f64::INFINITY)
 }
 
 /// Like `heuristic`, but keeps picking until the windows add up to about
-/// `secs` of footage (or the footage runs out), so a short preset can drop
-/// the weakest picks and a long one has enough to use.
+/// `secs` of footage (or the good footage runs out), so a short preset can
+/// drop the weakest picks and a long one has enough to use. Footage that
+/// fails the window rules is never used, even when that leaves few picks.
 pub fn heuristic_for_secs(idx: &ShotIndex, flight: &str, secs: f64) -> PicksFile {
     heuristic_with(idx, flight, MAX_FILL_PICKS, secs)
 }
 
-/// Shots to choose from, with a score multiplier. Good shots first; when they
-/// add up to very little (a short flight, or mostly transit), steadier
-/// transit and short shots come in, and as a last resort take-off/landing.
-fn candidates(idx: &ShotIndex) -> Vec<(&Shot, f64)> {
-    let all: Vec<&Shot> = idx.shots().collect();
-    let secs = |v: &[(&Shot, f64)]| v.iter().map(|(s, _)| window(s).1 - window(s).0).sum::<f64>();
-    let mut out: Vec<(&Shot, f64)> = all.iter().filter(|s| usable(s)).map(|s| (*s, 1.0)).collect();
-    if secs(&out) < 15.0 {
-        let have: HashSet<&str> = out.iter().map(|(s, _)| s.id.as_str()).collect();
-        out.extend(all.iter().filter(|s| !have.contains(s.id.as_str()) && !matches!(s.kind, Move::Takeoff | Move::Landing) && s.dur_s >= 2.0).map(|s| (*s, 0.6)));
-    }
-    if secs(&out) < 8.0 {
-        let have: HashSet<&str> = out.iter().map(|(s, _)| s.id.as_str()).collect();
-        out.extend(all.iter().filter(|s| !have.contains(s.id.as_str()) && s.dur_s >= 3.0).map(|s| (*s, 0.4)));
-    }
-    out
+/// Every usable window, with its shot.
+fn candidates(idx: &ShotIndex) -> Vec<(&Shot, Window)> {
+    idx.shots().filter(|s| usable(s)).flat_map(|s| s.wins.iter().map(move |w| (s, *w))).collect()
 }
 
 fn heuristic_with(idx: &ShotIndex, flight: &str, n_picks: usize, fill_secs: f64) -> PicksFile {
     let all = candidates(idx);
-    let max_sharp = all.iter().filter_map(|(s, _)| s.sharpness).fold(0.0, f64::max);
-    let mut left: Vec<(&Shot, f64)> = all.iter().map(|(s, m)| (*s, score(s, max_sharp) * m)).collect();
-    let mut chosen: Vec<(&Shot, f64)> = Vec::new();
+    let max_sharp = idx.shots().filter_map(|s| s.sharpness).fold(0.0, f64::max);
+    let mut left: Vec<(&Shot, Window, f64)> = all.into_iter().map(|(s, w)| (s, w, win_score(s, &w, max_sharp))).collect();
+    let mut chosen: Vec<(&Shot, Window, f64)> = Vec::new();
     let mut have_secs = 0.0;
-    // Greedy: each pick of an already-used move is worth 25% less.
-    while chosen.len() < n_picks && have_secs < fill_secs && !left.is_empty() {
-        let adj = |(s, sc): &(&Shot, f64)| sc * 0.75f64.powi(chosen.iter().filter(|(c, _)| c.kind == s.kind).count() as i32);
-        let i = (0..left.len()).max_by(|a, b| adj(&left[*a]).total_cmp(&adj(&left[*b])).then(left[*b].0.id.cmp(&left[*a].0.id))).unwrap();
+    // Greedy. Each pick of an already-used move is worth 15% less, of an
+    // already-used shot 40% less, and a shot gives at most MAX_PER_SHOT.
+    while chosen.len() < n_picks && have_secs < fill_secs {
+        let adj = |(s, _, sc): &(&Shot, Window, f64)| {
+            let same_move = chosen.iter().filter(|(c, _, _)| c.kind == s.kind).count() as i32;
+            let same_shot = chosen.iter().filter(|(c, _, _)| c.id == s.id).count() as i32;
+            sc * 0.85f64.powi(same_move) * 0.6f64.powi(same_shot)
+        };
+        left.retain(|(s, _, _)| chosen.iter().filter(|(c, _, _)| c.id == s.id).count() < MAX_PER_SHOT);
+        let Some(i) = (0..left.len()).max_by(|a, b| adj(&left[*a]).total_cmp(&adj(&left[*b])).then(left[*b].1.t_in.total_cmp(&left[*a].1.t_in))) else { break };
         let c = left.remove(i);
-        let (a, b) = window(c.0);
-        have_secs += b - a;
+        have_secs += c.1.t_out - c.1.t_in;
         chosen.push(c);
     }
-    let best = chosen.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i);
-    let mut roles: Vec<&str> = chosen.iter().map(|(s, _)| role_of(s.kind)).collect();
+    let best = chosen.iter().enumerate().max_by(|a, b| a.1.2.total_cmp(&b.1.2)).map(|(i, _)| i);
+    let mut roles: Vec<&str> = chosen.iter().map(|(s, _, _)| role_of(s.kind)).collect();
     if let Some(b) = best.filter(|_| chosen.len() >= 3) {
         roles[b] = "hero";
     }
     if chosen.len() >= 3 {
         // chronological order decides the opener and the closer
         let mut chrono: Vec<usize> = (0..chosen.len()).collect();
-        chrono.sort_by(|a, b| chosen[*a].0.clip.cmp(&chosen[*b].0.clip).then(chosen[*a].0.start_s.total_cmp(&chosen[*b].0.start_s)));
+        chrono.sort_by(|a, b| chosen[*a].0.clip.cmp(&chosen[*b].0.clip).then(chosen[*a].1.t_in.total_cmp(&chosen[*b].1.t_in)));
         if !roles.contains(&"establish") && let Some(i) = chrono.iter().copied().find(|i| Some(*i) != best) {
             roles[i] = "establish";
         }
@@ -165,19 +150,18 @@ fn heuristic_with(idx: &ShotIndex, flight: &str, n_picks: usize, fill_secs: f64)
     let mut picks: Vec<(usize, PickedShot)> = chosen
         .iter()
         .enumerate()
-        .map(|(i, (s, sc))| {
+        .map(|(i, (s, w, sc))| {
             let role = roles[i];
-            let (a, b) = window(s);
-            let r = format!("{} in {}, score {:.2}{}", s.kind.label(), s.light.map(|l| l.label()).unwrap_or("unknown light"), sc, s.on_target.map(|t| format!(", {:.0}% on target", t * 100.0)).unwrap_or_default()) + if s.faces_sun() { ", faces the sun" } else { "" };
+            let r = format!("{} at {:.0} mph in {}, score {:.2}{}", s.kind.label(), mph(w.speed_ms), s.light.map(|l| l.label()).unwrap_or("unknown light"), sc, s.on_target.map(|t| format!(", {:.0}% on target", t * 100.0)).unwrap_or_default()) + if s.faces_sun() { ", faces the sun" } else { "" };
             let order = ROLES.iter().position(|x| *x == role).unwrap_or(3);
-            (order, PickedShot { shot: s.id.clone(), clip: stem(&s.clip), tin: round1(a), out: round1(b), role: role.into(), reason: r })
+            (order, PickedShot { shot: s.id.clone(), clip: stem(&s.clip), tin: round1(w.t_in), out: round1(w.t_out), role: role.into(), reason: r })
         })
         .collect();
-    picks.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.shot.cmp(&b.1.shot)));
+    picks.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.shot.cmp(&b.1.shot)).then(a.1.tin.total_cmp(&b.1.tin)));
     let stills = chosen
         .iter()
         .take(4)
-        .map(|(s, sc)| PickedStill { clip: stem(&s.clip), t: round1(s.start_s + s.dur_s / 2.0), reason: format!("middle of a {} shot, score {sc:.2}", s.kind.label()) })
+        .map(|(s, w, sc)| PickedStill { clip: stem(&s.clip), t: round1((w.t_in + w.t_out) / 2.0), reason: format!("middle of a {} window, score {sc:.2}", s.kind.label()) })
         .collect();
     PicksFile { version: 1, flight: flight.into(), source: "heuristic".into(), picks: picks.into_iter().map(|p| p.1).collect(), stills, captions: Captions::default() }
 }
@@ -191,12 +175,14 @@ fn round1(x: f64) -> f64 {
 /// The compact shot table. Only relative information: no GPS, no parcel,
 /// no address, no flight-folder name.
 pub fn shot_text(idx: &ShotIndex) -> String {
-    let mut t = String::from("shot | clip | start | dur_s | move | conf | height_ft | speed_mph | smooth | light | sun | on_target | sharp\n");
+    let mut t = String::from("Only shots with usable windows are listed; everything else (hovering, spinning in place, tilting the camera, turnarounds, take-off, landing) has been left out on purpose.\n");
+    t += "shot | clip | start | dur_s | move | conf | height_ft | speed_mph | smooth | light | sun | on_target | sharp | windows (in-out s, score, mph, spin deg/s)\n";
     for c in &idx.clips {
-        for s in &c.shots {
+        for s in c.shots.iter().filter(|s| usable(s)) {
             let lit = s.lit.map(|l: Lit| l.label()).unwrap_or("-");
+            let wins = s.wins.iter().map(|w| format!("{:.1}-{:.1} {:.2} {:.0}mph {:.1}", w.t_in, w.t_out, w.score, mph(w.speed_ms), w.yaw_dps)).collect::<Vec<_>>().join("; ");
             t += &format!(
-                "{} | {} | {} | {:.1} | {} | {:.2} | {} | {:.0} | {} | {} | {} | {} | {}\n",
+                "{} | {} | {} | {:.1} | {} | {:.2} | {} | {:.0} | {} | {} | {} | {} | {} | {}\n",
                 s.id,
                 stem(&s.clip),
                 clock(s.start_s),
@@ -210,6 +196,7 @@ pub fn shot_text(idx: &ShotIndex) -> String {
                 lit,
                 s.on_target.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "-".into()),
                 s.sharpness.map(|x| format!("{x:.0}")).unwrap_or_else(|| "-".into()),
+                wins,
             );
         }
     }
@@ -225,11 +212,11 @@ pub const SYSTEM: &str = "You are the video editor's assistant at Stronghold Pre
 What you are given: first a flight overview picture (one row per clip), then one contact sheet per clip. Each contact sheet is a grid of frames picked where the shot or the view changes, with small labels (time, height in feet, speed in mph, camera heading, gimbal tilt, sharpness, camera move), and strips underneath for speed, tilt, jitter and the shots. You also get a table of every detected shot (id like 0042-03, clip, start, duration, move, confidence, height, speed, smoothness, light quality, sun direction, share of the shot that shows the target, sharpness), and sometimes the owner's taste notes.
 
 How to choose:
-- Use the pictures to judge what is actually in the frame: composition, a clear subject, a sky or ground that looks good, nothing blurred, no props or fingers in view, no shadow of the aircraft on the subject.
-- Use the table for the rest: prefer smooth, sharp shots with good light (golden hour first, then daylight; hard midday sun last). Prefer shots that show the target.
-- Never choose takeoff, landing or plain transit shots. Vary the camera moves; do not pick five orbits.
-- Pick 5 to 8 shots in the order they should play. Roles: establish (wide opening shot that shows the place), reveal, orbit, detail (close or slow shot of a feature), hero (the single best shot), closer (the last shot, a pull-back or a slow descent works well). Use each role at most twice; one hero.
-- Each pick refers to a shot id from the table. Give in and out times in seconds within the clip, inside that shot's start and end, 3 to 8 seconds long. Start after the first half second of a shot and end before it fades into the next move.
+- What the owner wants is the drone flying: steady forward or sideways passes over the land, mountains, orchards and buildings, or a slow straight rise. Never footage of the drone sitting still while the camera spins round, swings up and down, or turns around between passes; those stretches are not in the table and must not be picked.
+- Every pick must be one of the listed windows of a shot: use its in and out times as given (you may trim up to a second off either end). A long pass can give two picks from different windows.
+- Use the pictures to judge what is in the frame: a strong subject (a mountain range, sunrise, orchard rows, a property), a good sky, nothing blurred, no props or shadow of the aircraft on the subject.
+- Use the table for the rest: higher window scores fly more steadily; prefer good light (golden hour first, then daylight; hard midday sun last) and shots that show the target.
+- Pick 4 to 8 picks in the order they should play, spread over the flight. Fewer good picks beat filling the list with weak ones. Roles: establish (wide opening pass that shows the place), reveal, orbit, detail (a slow close pass over a feature), hero (the single best pick), closer (the last pick, a pull-back or a slow rise works well). Use each role at most twice; one hero.
 - Pick 3 to 6 stills: moments that make a good photograph, with the clip file stem and the time in seconds within that clip.
 - Every reason is one short plain sentence about why you chose it.
 
@@ -361,8 +348,9 @@ pub(crate) fn unstringify(v: &Value) -> Value {
     v
 }
 
-/// Check the model's JSON against the real shot index: unknown shots are
-/// dropped, times are clamped into their shot, captions are policed.
+/// Check the model's JSON against the real shot index: unknown shots and
+/// picks outside a usable window are dropped, times snap to the window,
+/// captions are policed.
 pub fn validate(v: &Value, idx: &ShotIndex, flight: &str, source: &str) -> Result<(PicksFile, Vec<String>)> {
     let out: AiOut = serde_json::from_value(unstringify(v)).map_err(|e| anyhow::anyhow!("the answer did not match the expected shape: {e}"))?;
     let mut warn = Vec::new();
@@ -373,16 +361,24 @@ pub fn validate(v: &Value, idx: &ShotIndex, flight: &str, source: &str) -> Resul
             warn.push(format!("dropped pick of unknown shot {}", p.shot));
             continue;
         };
-        if !p.t_in.is_finite() || !p.t_out.is_finite() || !seen.insert(p.shot.clone()) {
-            warn.push(format!("dropped pick {} (bad times or a repeat)", p.shot));
+        if !p.t_in.is_finite() || !p.t_out.is_finite() {
+            warn.push(format!("dropped pick {} (bad times)", p.shot));
             continue;
         }
-        let (a, b) = (p.t_in.max(s.start_s), p.t_out.min(s.end_s));
-        let b = b.min(a + 20.0);
-        if b - a < 1.0 {
-            warn.push(format!("dropped pick {}: less than a second inside the shot", p.shot));
+        // The telemetry decides where: snap to the shot's window that
+        // overlaps the asked-for times most. No window, no pick.
+        let overlap = |w: &Window| (p.t_out.min(w.t_out) - p.t_in.max(w.t_in)).max(0.0);
+        let Some((wi, w)) = s.wins.iter().enumerate().filter(|(_, w)| overlap(w) >= 1.0).max_by(|a, b| overlap(a.1).total_cmp(&overlap(b.1))) else {
+            warn.push(format!("dropped pick {}: not a steady flying window (hover, spin, tilt or turnaround), or less than a second inside one", p.shot));
+            continue;
+        };
+        if !seen.insert((s.id.clone(), wi)) {
+            warn.push(format!("dropped pick {}: same window picked twice", p.shot));
             continue;
         }
+        // a trim of up to a second either end is allowed, never more
+        let a = p.t_in.clamp(w.t_in, w.t_in + 1.0);
+        let b = p.t_out.clamp(w.t_out - 1.0, w.t_out);
         let role = if ROLES.contains(&p.role.as_str()) { p.role } else { "detail".into() };
         picks.push(PickedShot { shot: s.id.clone(), clip: stem(&s.clip), tin: round1(a), out: round1(b), role, reason: p.reason.trim().chars().take(240).collect() });
     }
