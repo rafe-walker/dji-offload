@@ -28,9 +28,11 @@
 //! 6. Tell the pilot to reopen the mission in DJI Fly, check the route on the
 //!    map, and check altitude, heading and camera tilt at a few points.
 //!
-//! The plan step takes the aircraft and camera identifiers from a KMZ DJI Fly
-//! wrote (`--template`, or the newest one in the staged folder), so the same
-//! controller copy that `mission list` reads also feeds `mission plan`.
+//! The plan step writes the structure DJI Fly itself wrote for a Mavic 4 Pro
+//! (aircraft 68/0, see `wpml.rs`). A KMZ DJI Fly wrote (`--template`, or the
+//! newest one in the staged folder) overrides the aircraft and camera
+//! identifiers and the namespace version, so the same controller copy that
+//! `mission list` reads also feeds `mission plan`.
 //! Unverified over libmtp: whether `Android/data` is reachable on the RC 2
 //! (the flight-record folder next to it is). The fallbacks are a microSD
 //! card with the controller's file manager, or a Mac copy with Android File
@@ -239,7 +241,7 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
     };
 
     let lim = safety::Limits { buffer_m: a.buffer_m, allow_outside: a.allow_outside, battery_min: a.battery_min };
-    let report = safety::check(&mission, &area, &lim, a.finish == wpml::Finish::Hover, header.is_verified());
+    let report = safety::check(&mission, &area, &lim, a.finish == wpml::Finish::Hover);
     let est = safety::estimate(&mission, &area);
     let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
 
@@ -257,7 +259,7 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
             let _ = writeln!(s, "  Header:     copied from {f}");
         }
         None => {
-            let _ = writeln!(s, "  Header:     none (no template KMZ)");
+            let _ = writeln!(s, "  Header:     DJI Fly defaults for the Mavic 4 Pro (aircraft 68/0)");
         }
     }
     print!("{s}");
@@ -289,7 +291,7 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let now_ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-    let opts = wpml::Opts { finish: a.finish, poi_heading: a.poi_heading, now_ms, distance_m: est.distance_m, duration_s: est.route_s };
+    let opts = wpml::Opts { finish: a.finish, poi_heading: a.poi_heading, now_ms };
     let bytes = wpml::kmz(&mission, &header, &opts)?;
     std::fs::write(&out, &bytes).with_context(|| format!("writing {}", out.display()))?;
     // Read it back, as DJI Fly will.
@@ -460,9 +462,8 @@ pub fn dry_run(cfg: &Config, parcel: &str, kind: &str, alt_ft: Option<f64>, spee
         record: true,
     };
     let mission = plan::build(kind, &area, &params);
-    let header = wpml::Header::default();
     let lim = safety::Limits { buffer_m: 0.0, allow_outside: false, battery_min: 25.0 };
-    let report = safety::check(&mission, &area, &lim, true, header.is_verified());
+    let report = safety::check(&mission, &area, &lim, true);
     let est = safety::estimate(&mission, &area);
     let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
     let one_line = format!("{} points, {:.0} ft, about {}, up to {:.0} ft", mission.wps.len(), est.distance_m / FT, minutes(est.total_s), max_alt / FT);
