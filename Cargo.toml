@@ -29,6 +29,12 @@ serde_json = "1.0.154"
 toml = "1.2.2"
 ureq = "3.5.2"
 
+# The menu-bar app, panel and live map. macOS only: Linux never builds these.
+[target.'cfg(target_os = "macos")'.dependencies]
+tao = "0.38.0"
+wry = "0.58.2"
+tray-icon = "0.27.0"
+
 [dev-dependencies]
 tempfile = "3.27.0"
 

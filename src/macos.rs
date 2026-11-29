@@ -1,5 +1,6 @@
-//! The macOS glue: notifications, ejecting, and the launchd agent that runs
-//! the offload every time a drive mounts.
+//! The macOS glue: notifications, ejecting, and the launchd agents: either
+//! the one that runs the offload every time a drive mounts, or the one that
+//! starts the menu-bar app at login (never both).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,6 +9,8 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 pub const LABEL: &str = "io.github.rafe-walker.dji-offload";
+/// The menu-bar app (`dji-offload menubar`), started at login.
+pub const MENUBAR_LABEL: &str = "io.github.rafe-walker.dji-offload.menubar";
 
 /// Escape text for use inside an AppleScript string literal.
 pub fn applescript_escape(s: &str) -> String {
@@ -62,8 +65,12 @@ pub fn eject(mount: &Path) -> Result<()> {
     Ok(())
 }
 
+fn plist_for(label: &str) -> Result<PathBuf> {
+    Ok(dirs::home_dir().context("no home")?.join("Library/LaunchAgents").join(format!("{label}.plist")))
+}
+
 fn agent_plist() -> Result<PathBuf> {
-    Ok(dirs::home_dir().context("no home")?.join("Library/LaunchAgents").join(format!("{LABEL}.plist")))
+    plist_for(LABEL)
 }
 
 fn uid() -> String {
@@ -74,31 +81,38 @@ fn uid() -> String {
         .unwrap_or_else(|_| "501".into())
 }
 
-/// Copy this binary somewhere stable and register a launchd agent with
-/// `StartOnMount`, so macOS runs `dji-offload run --auto` on every mount.
-pub fn install(state: &Path) -> Result<PathBuf> {
+/// Copy this binary to `<state>/bin/dji-offload`. Written beside the old
+/// one and renamed over it, so a copy that is running keeps its file.
+fn install_binary(state: &Path) -> Result<PathBuf> {
     let bin_dir = state.join("bin");
     fs::create_dir_all(&bin_dir)?;
     let bin = bin_dir.join("dji-offload");
     let me = std::env::current_exe()?;
     if me != bin {
-        fs::copy(&me, &bin).context("copying the binary into place")?;
+        let tmp = bin_dir.join(".dji-offload.new");
+        fs::copy(&me, &tmp).context("copying the binary into place")?;
+        fs::rename(&tmp, &bin).context("copying the binary into place")?;
     }
-    let log = dirs::home_dir().context("no home")?.join("Library/Logs/dji-offload.log");
-    let plist = format!(
+    Ok(bin)
+}
+
+fn log_path() -> Result<PathBuf> {
+    Ok(dirs::home_dir().context("no home")?.join("Library/Logs/dji-offload.log"))
+}
+
+fn plist_text(label: &str, bin: &Path, args: &[&str], keys: &str) -> Result<String> {
+    let args: String = args.iter().map(|a| format!("\n    <string>{a}</string>")).collect();
+    Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>{LABEL}</string>
+  <key>Label</key><string>{label}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{bin}</string>
-    <string>run</string>
-    <string>--auto</string>
+    <string>{bin}</string>{args}
   </array>
-  <key>StartOnMount</key><true/>
-  <key>RunAtLoad</key><false/>
+{keys}
   <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>{log}</string>
   <key>StandardErrorPath</key><string>{log}</string>
@@ -106,12 +120,16 @@ pub fn install(state: &Path) -> Result<PathBuf> {
 </plist>
 "#,
         bin = bin.display(),
-        log = log.display()
-    );
-    let path = agent_plist()?;
+        log = log_path()?.display()
+    ))
+}
+
+/// Write the agent's plist and, when `start`, (re)load it into launchd.
+fn write_agent(label: &str, text: &str, start: bool) -> Result<PathBuf> {
+    let path = plist_for(label)?;
     fs::create_dir_all(path.parent().unwrap())?;
-    fs::write(&path, plist)?;
-    if cfg!(target_os = "macos") {
+    fs::write(&path, text)?;
+    if start && cfg!(target_os = "macos") {
         let domain = format!("gui/{}", uid());
         let _ = Command::new("launchctl").args(["bootout", &domain]).arg(&path).output();
         let out = Command::new("launchctl").args(["bootstrap", &domain]).arg(&path).output()?;
@@ -122,9 +140,12 @@ pub fn install(state: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub fn uninstall() -> Result<()> {
-    let path = agent_plist()?;
-    if cfg!(target_os = "macos") {
+/// Remove an agent. With `stop`, also unload it from launchd, which stops
+/// its process; without, it keeps running until logout and does not start
+/// again.
+fn remove_agent(label: &str, stop: bool) -> Result<()> {
+    let path = plist_for(label)?;
+    if stop && cfg!(target_os = "macos") {
         let domain = format!("gui/{}", uid());
         let _ = Command::new("launchctl").args(["bootout", &domain]).arg(&path).output();
     }
@@ -134,8 +155,47 @@ pub fn uninstall() -> Result<()> {
     Ok(())
 }
 
+/// Is this process the one launchd started for `label`?
+pub fn running_as(label: &str) -> bool {
+    std::env::var("XPC_SERVICE_NAME").is_ok_and(|v| v == label)
+}
+
+/// Copy this binary somewhere stable and register a launchd agent with
+/// `StartOnMount`, so macOS runs `dji-offload run --auto` on every mount.
+/// Switches off the menu-bar agent, so the two never both run.
+pub fn install(state: &Path) -> Result<PathBuf> {
+    let bin = install_binary(state)?;
+    let keys = "  <key>StartOnMount</key><true/>\n  <key>RunAtLoad</key><false/>";
+    let path = write_agent(LABEL, &plist_text(LABEL, &bin, &["run", "--auto"], keys)?, true)?;
+    remove_agent(MENUBAR_LABEL, !running_as(MENUBAR_LABEL))?;
+    Ok(path)
+}
+
+/// Menu-bar mode: a launchd agent that starts `dji-offload menubar` at login
+/// and restarts it if it crashes (not after Quit). The menu-bar app watches
+/// for the drone itself, so the `StartOnMount` agent is removed. With
+/// `start`, the app is (re)started now.
+pub fn install_menubar(state: &Path, start: bool) -> Result<PathBuf> {
+    let bin = install_binary(state)?;
+    remove_agent(LABEL, true)?;
+    let keys = "  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key>\n  <dict><key>SuccessfulExit</key><false/></dict>\n  <key>LimitLoadToSessionType</key><string>Aqua</string>";
+    write_agent(MENUBAR_LABEL, &plist_text(MENUBAR_LABEL, &bin, &["menubar"], keys)?, start)
+}
+
+/// Remove both agents (a running menu-bar app quits).
+pub fn uninstall() -> Result<()> {
+    remove_agent(LABEL, true)?;
+    remove_agent(MENUBAR_LABEL, !running_as(MENUBAR_LABEL))
+}
+
+/// The `StartOnMount` agent (`run --auto` on every mount) is installed.
 pub fn installed() -> bool {
     agent_plist().map(|p| p.exists()).unwrap_or(false)
+}
+
+/// The menu-bar app starts at login.
+pub fn menubar_installed() -> bool {
+    plist_for(MENUBAR_LABEL).map(|p| p.exists()).unwrap_or(false)
 }
 
 /// `~/.local/bin/dji-offload` -> the installed binary, so `dji-offload` works

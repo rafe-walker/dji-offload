@@ -10,6 +10,8 @@ mod detect;
 mod events;
 mod flights;
 mod geo;
+#[cfg(target_os = "macos")]
+mod gui;
 mod imaging;
 mod jobs;
 mod kml;
@@ -99,9 +101,20 @@ enum Cmd {
         /// Don't add the Terminal shortcut (~/.local/bin/dji-offload).
         #[arg(long)]
         no_shortcut: bool,
+        /// Start the menu-bar app at login instead; it watches for the drone
+        /// and shows the copy in a panel (replaces the mount agent).
+        #[arg(long)]
+        menubar: bool,
     },
-    /// Remove the launchd agent. Copied footage is never touched.
+    /// Remove the launchd agents. Copied footage is never touched.
     Uninstall,
+    /// The menu-bar app (macOS): watches for the drone and shows each copy
+    /// in a floating panel and a live map.
+    Menubar {
+        /// Replay a made-up run, to see the panel without a drone.
+        #[arg(long)]
+        demo: bool,
+    },
     /// Say who a flight is for, then (re)build its deliverables:
     /// `tag ~/Drone/2026-04-28/Flight-1_1827 --client "Example Realty" --library`.
     Tag {
@@ -198,21 +211,12 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::MarkBackup { path } => {
-            if !path.is_dir() {
-                bail!("{} is not a mounted drive", path.display());
-            }
-            if path.join(detect::DEST_MARKER).exists() {
-                bail!("{} is already an offload destination; unmark it first", path.display());
-            }
-            fs::write(path.join(detect::BACKUP_MARKER), "dji-offload backs up drone footage here\n")?;
+            backup::mark(&path)?;
             println!("Marked as a backup drive. Plugging it in will back up every DJI file on this Mac to {}.", path.join(Config::load()?.backup_folder).display());
             Ok(())
         }
         Cmd::UnmarkBackup { path } => {
-            let m = path.join(detect::BACKUP_MARKER);
-            if m.exists() {
-                fs::remove_file(m)?;
-            }
+            backup::unmark(&path)?;
             println!("Unmarked {}.", path.display());
             Ok(())
         }
@@ -253,8 +257,8 @@ fn main() -> Result<()> {
             println!("Deleted {n} files from {}.", src.mount.display());
             Ok(())
         }
-        Cmd::Install { no_shortcut } => {
-            let plist = macos::install(&state_dir()?)?;
+        Cmd::Install { no_shortcut, menubar } => {
+            let plist = if menubar { macos::install_menubar(&state_dir()?, true)? } else { macos::install(&state_dir()?)? };
             println!("Installed launchd agent: {}", plist.display());
             if no_shortcut {
                 macos::remove_shortcut()?;
@@ -275,6 +279,13 @@ fn main() -> Result<()> {
             macos::uninstall()?;
             macos::remove_shortcut()?;
             println!("Removed the launchd agent. Your footage and settings were not touched.");
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        Cmd::Menubar { demo } => gui::run(demo),
+        #[cfg(not(target_os = "macos"))]
+        Cmd::Menubar { .. } => {
+            println!("The menu-bar app is macOS-only. Use `dji-offload run` here.");
             Ok(())
         }
         Cmd::Tag { folder, client, library, promo, package, clear, ask } => {
@@ -325,7 +336,14 @@ fn main() -> Result<()> {
         Cmd::Status => {
             let cfg = Config::load()?;
             println!("Config:        {}", config::config_path()?.display());
-            println!("Auto-run:      {}", if macos::installed() { "installed" } else { "not installed (dji-offload install)" });
+            let auto = if macos::menubar_installed() {
+                "menu-bar app, starts at login"
+            } else if macos::installed() {
+                "installed"
+            } else {
+                "not installed (dji-offload install)"
+            };
+            println!("Auto-run:      {auto}");
             for d in offload::destinations(&cfg) {
                 println!("Destination:   {}", d.display());
             }
