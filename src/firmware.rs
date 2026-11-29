@@ -5,27 +5,39 @@
 //! controller's own version string over USB. Latest versions come from DJI's
 //! Mavic 4 Pro release-notes PDF, fetched at most once a week and cached.
 //!
-//! DJI does not offer a feed. The PDF sits in a folder named after its date
-//! (`.../mavic-4-pro/20260430UM/DJI_Mavic_4_Pro_Release_Notes_en_20260430.pdf`)
-//! and the downloads page is drawn by script, so we look for links in the page
-//! and then probe day by day for the next PDF. Whatever cannot be read is
-//! reported as "couldn't check"; nothing is ever called up to date without
-//! evidence.
+//! DJI does not offer a feed or a public JSON API (checked 2026-11, see
+//! issue #31). Where the notes are found, in order:
+//!
+//! 1. `firmware-notes-url` setting: if set, it is always used and nothing
+//!    else is tried.
+//! 2. Release-notes PDF links in the downloads page (it is drawn by script and
+//!    often region-gated, so usually none; escaped JSON links count too).
+//! 3. A bounded probe of the old date-named pattern
+//!    (`.../mavic-4-pro/20260430UM/DJI_Mavic_4_Pro_Release_Notes_en_20260430.pdf`):
+//!    at most [`PROBE_MAX`] HEAD requests per check, never a crawl. Newer notes
+//!    live under an unguessable folder on another host, so this can miss them.
+//!
+//! Whatever cannot be read is reported as "couldn't check"; nothing is ever
+//! called up to date without evidence.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use chrono::{Duration as Days, Local, NaiveDate};
+use chrono::{Datelike, Duration as Days, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, state_dir};
 
-const DOWNLOADS_PAGE: &str = "https://www.dji.com/mavic-4-pro/downloads";
+const DOWNLOADS_PAGE: &str = "https://www.dji.com/downloads/products/mavic-4-pro";
 const NOTES_BASE: &str = "https://dl.djicdn.com/downloads/mavic-4-pro/";
-/// First release-notes date we know of; probing starts on that day.
+/// Hosts whose release-notes links in the page are trusted.
+const NOTES_HOSTS: [&str; 2] = ["djicdn.com", "dji.com"];
+/// First release-notes date we know of; probing never goes earlier.
 const PROBE_START: (i32, u32, u32) = (2026, 4, 30);
+/// The most days probed (one HEAD each) in one check: a week plus a day ahead.
+pub const PROBE_MAX: i64 = 8;
 const WEEK: i64 = 7 * 24 * 3600;
 const DAY: i64 = 24 * 3600;
 /// Release notes older than this cannot prove anything is up to date.
@@ -304,6 +316,33 @@ fn content_text(d: &[u8], out: &mut String) {
 
 // ------------------------------------------------------------------ cache
 
+/// Where the release notes came from, shown in the `firmware` answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// The `firmware-notes-url` setting.
+    Setting,
+    /// A link in DJI's downloads page.
+    Page,
+    /// The bounded probe of the date-named PDF address.
+    Probe,
+    /// Older caches, or nothing found yet.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl Source {
+    fn phrase(self) -> Option<&'static str> {
+        match self {
+            Source::Unknown => None,
+            Source::Setting => Some("the address in your firmware-notes-url setting"),
+            Source::Page => Some("a link on DJI's downloads page"),
+            Source::Probe => Some("checking DJI's download server for recent dates"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Cache {
     /// Unix time of the last good check.
@@ -317,6 +356,9 @@ pub struct Cache {
     pub probed_through: String,
     #[serde(default)]
     pub notes_url: String,
+    /// How `notes_url` was found.
+    #[serde(default)]
+    pub source: Source,
     #[serde(default)]
     pub releases: Vec<Release>,
     /// What we already told you about: component -> version.
@@ -344,6 +386,29 @@ fn save_cache(p: &Path, c: &Cache) {
 /// A weekly check is due; a failed try waits a day; `force` always is.
 pub fn due(c: &Cache, now: i64, force: bool) -> bool {
     force || c.releases.is_empty() && now - c.attempted_at >= DAY || now - c.checked_at >= WEEK && now - c.attempted_at >= DAY
+}
+
+/// `due`, and also right away when the `firmware-notes-url` setting was
+/// set, changed or cleared since the notes were read.
+pub fn due_with(c: &Cache, manual: &str, now: i64, force: bool) -> bool {
+    let manual = manual.trim();
+    let changed = if manual.is_empty() { c.source == Source::Setting } else { c.source != Source::Setting || c.notes_url != manual };
+    due(c, now, force) || changed && now - c.attempted_at >= 60
+}
+
+/// Check a `firmware-notes-url` value: an https address, spaces encoded.
+/// Empty means "not set".
+pub fn valid_notes_url(v: &str) -> Result<String> {
+    let v = v.trim().replace(' ', "%20");
+    let Some(rest) = v.strip_prefix("https://") else { bail!("the release-notes address must start with https://") };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if !host.contains('.') || host.starts_with('.') || rest.len() <= host.len() + 1 {
+        bail!("that does not look like the full address of a PDF");
+    }
+    if v.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '\\')) {
+        bail!("the address has characters that cannot be in a web address");
+    }
+    Ok(v)
 }
 
 // ---------------------------------------------------------------- network
@@ -384,99 +449,166 @@ impl Net for Http {
     }
 }
 
+/// Where to look. Tests point these at a local server.
+#[derive(Debug, Clone)]
+pub struct Sources {
+    pub page: String,
+    pub notes_base: String,
+    /// Page links are only followed to these hosts (or their subdomains).
+    pub hosts: Vec<String>,
+}
+
+impl Default for Sources {
+    fn default() -> Self {
+        Sources { page: DOWNLOADS_PAGE.into(), notes_base: NOTES_BASE.into(), hosts: NOTES_HOSTS.iter().map(|h| h.to_string()).collect() }
+    }
+}
+
+#[cfg(test)]
 pub fn notes_url(d: NaiveDate) -> String {
+    notes_url_in(NOTES_BASE, d)
+}
+
+fn notes_url_in(base: &str, d: NaiveDate) -> String {
     let s = d.format("%Y%m%d");
-    format!("{NOTES_BASE}{s}UM/DJI_Mavic_4_Pro_Release_Notes_en_{s}.pdf")
+    format!("{base}{s}UM/DJI_Mavic_4_Pro_Release_Notes_en_{s}.pdf")
 }
 
-/// `...Release_Notes_en_20260430.pdf` -> that date.
+/// The last `YYYYMMDD` in a URL (`..._en_20260430.pdf`, `.../Notes%2020261113.pdf`).
 fn url_date(url: &str) -> Option<NaiveDate> {
-    let i = url.find("Release_Notes_en_")? + "Release_Notes_en_".len();
-    NaiveDate::parse_from_str(url.get(i..i + 8)?, "%Y%m%d").ok()
+    let u = url.replace("%20", " ");
+    let b = u.as_bytes();
+    let (mut i, mut best) = (0, None);
+    while i < b.len() {
+        if !b[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let s = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i - s == 8
+            && let Ok(d) = NaiveDate::parse_from_str(&u[s..i], "%Y%m%d")
+            && (2025..2100).contains(&d.year())
+        {
+            best = Some(d);
+        }
+    }
+    best
 }
 
-/// Release-notes PDF links in a page, if the page happens to list any.
-pub fn links_in_page(html: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(i) = html[at..].find(NOTES_BASE) {
-        let s = at + i;
-        let rest = &html[s..];
-        let end = rest.find(".pdf").map(|e| e + 4).unwrap_or(0);
-        at = s + NOTES_BASE.len();
-        if end > 0 {
-            let u = &rest[..end];
-            if u.contains("Release_Notes_en_") && url_date(u).is_some() && !out.iter().any(|x| x == u) {
-                out.push(u.to_string());
+/// A dated release-notes PDF for this aircraft on a trusted host.
+fn notes_link(u: &str, hosts: &[String]) -> bool {
+    let Some(rest) = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")) else { return false };
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.split(':').next().unwrap_or("").to_ascii_lowercase();
+    if !hosts.iter().any(|h| host == *h || host.ends_with(&format!(".{h}"))) {
+        return false;
+    }
+    let p = path.split(['?', '#']).next().unwrap_or("").replace("%20", " ").replace(['_', '-', '+'], " ").to_ascii_lowercase();
+    p.ends_with(".pdf") && p.contains("release note") && p.contains("mavic 4 pro") && url_date(u).is_some()
+}
+
+/// Release-notes PDF links in a page, if the page happens to list any. Links
+/// inside script data (`https:\/\/...`) count too.
+pub fn links_in_page(html: &str, hosts: &[String]) -> Vec<String> {
+    let text = html.replace("\\/", "/").replace("\\u002F", "/").replace("\\u002f", "/").replace("&amp;", "&");
+    let mut out: Vec<String> = Vec::new();
+    // Quoted values may hold raw spaces ("Mavic 4 Pro/..."); in loose text a
+    // link ends at the first space after ".pdf".
+    for tok in text.split(['"', '\'', '<', '>', '\\', '\n', '\r', '\t']) {
+        let mut rest = tok;
+        while let Some(at) = rest.find("http") {
+            let cand = &rest[at..];
+            let end = cand.to_ascii_lowercase().find(".pdf").map(|p| p + 4 + cand[p + 4..].find(' ').unwrap_or(cand.len() - p - 4)).unwrap_or(cand.len());
+            let u = cand[..end].trim_end_matches([',', '.', ';', ')']).replace(' ', "%20");
+            if notes_link(&u, hosts) && !out.contains(&u) {
+                out.push(u);
             }
+            rest = &cand[4..];
         }
     }
     out
 }
 
-/// Look for newer release notes and read them. On any trouble the cache keeps
-/// what it had and the error says why.
-pub fn refresh(c: &mut Cache, net: &dyn Net, today: NaiveDate, now: i64) -> Result<()> {
-    c.attempted_at = now;
-    let start = NaiveDate::from_ymd_opt(PROBE_START.0, PROBE_START.1, PROBE_START.2).unwrap();
-    let from = NaiveDate::parse_from_str(&c.probed_through, "%Y-%m-%d").map(|d| d + Days::days(1)).unwrap_or(start).max(start);
-
-    let mut found: Vec<(NaiveDate, String)> = Vec::new();
-    if let Some(d) = url_date(&c.notes_url) {
-        found.push((d, c.notes_url.clone()));
+/// Download and read one release-notes PDF into the cache.
+fn read_notes(c: &mut Cache, net: &dyn Net, url: &str) -> Result<()> {
+    let bytes = net.get(url).context("downloading the release notes")?;
+    let text = pdf_text(&bytes).context("the release notes PDF is not in a form I can read")?;
+    let rel = parse_release_text(&text);
+    if newest(&rel).is_none() {
+        bail!("the release notes had no versions I could read");
     }
-    // 1. Links in the page (it is drawn by script today, so usually none).
-    if let Ok(bytes) = net.get(DOWNLOADS_PAGE) {
-        for u in links_in_page(&String::from_utf8_lossy(&bytes)) {
+    c.releases = rel;
+    c.notes_url = url.to_string();
+    Ok(())
+}
+
+/// The days to probe: those since the last look, but never more than the
+/// newest [`PROBE_MAX`] (ending one day ahead of today, for a release
+/// published in a time zone east of here), newest first.
+pub fn probe_days(probed_through: &str, today: NaiveDate) -> Vec<NaiveDate> {
+    let start = NaiveDate::from_ymd_opt(PROBE_START.0, PROBE_START.1, PROBE_START.2).unwrap();
+    let last = today + Days::days(1);
+    let from = NaiveDate::parse_from_str(probed_through, "%Y-%m-%d")
+        .map(|d| d + Days::days(1))
+        .unwrap_or(start)
+        .max(start)
+        .max(last - Days::days(PROBE_MAX - 1));
+    let mut days = Vec::new();
+    let mut d = last;
+    while d >= from {
+        days.push(d);
+        d -= Days::days(1);
+    }
+    days
+}
+
+/// Look for newer release notes and read them. `manual` is the
+/// `firmware-notes-url` setting: when set it is the only source. On any
+/// trouble the cache keeps what it had and the error says why.
+pub fn refresh(c: &mut Cache, net: &dyn Net, src: &Sources, manual: &str, today: NaiveDate, now: i64) -> Result<()> {
+    c.attempted_at = now;
+    let manual = manual.trim();
+    if !manual.is_empty() {
+        read_notes(c, net, manual).context("reading the release notes at your firmware-notes-url setting")?;
+        c.source = Source::Setting;
+        c.checked_at = now;
+        return Ok(());
+    }
+
+    let mut found: Vec<(NaiveDate, String, Source)> = Vec::new();
+    if c.source != Source::Setting
+        && let Some(d) = url_date(&c.notes_url)
+    {
+        found.push((d, c.notes_url.clone(), c.source));
+    }
+    // 1. Links in the page (drawn by script and region-gated, so usually none).
+    if let Ok(bytes) = net.get(&src.page) {
+        for u in links_in_page(&String::from_utf8_lossy(&bytes), &src.hosts) {
             if let Some(d) = url_date(&u) {
-                found.push((d, u));
+                found.push((d, u, Source::Page));
             }
         }
     }
-    // 2. Probe the days since the last look, a few at a time. One day ahead of
-    // today covers a release published in a time zone east of here.
-    let mut days = Vec::new();
-    let mut d = from;
-    while d <= today + Days::days(1) {
-        days.push(d);
-        d += Days::days(1);
-    }
-    let probed: Vec<Result<Option<(NaiveDate, String)>>> = std::thread::scope(|s| {
-        let handles: Vec<_> = days
-            .chunks(days.len().div_ceil(8).max(1))
-            .map(|chunk| {
-                s.spawn(move || {
-                    chunk
-                        .iter()
-                        .map(|&d| {
-                            let u = notes_url(d);
-                            net.exists(&u).map(|yes| yes.then_some((d, u)))
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-    });
-    for p in probed {
-        if let Some(hit) = p.context("could not reach DJI's download server")? {
-            found.push(hit);
+    // 2. A few HEAD requests on the date-named address, newest day first; the
+    // first hit is the newest there is.
+    for d in probe_days(&c.probed_through, today) {
+        let u = notes_url_in(&src.notes_base, d);
+        if net.exists(&u).context("could not reach DJI's download server")? {
+            found.push((d, u, Source::Probe));
+            break;
         }
     }
-    let Some((best_date, best_url)) = found.into_iter().max_by_key(|(d, _)| *d) else {
-        bail!("found no release notes");
+    let Some((_, best_url, best_source)) = found.into_iter().max_by_key(|(d, _, _)| *d) else {
+        bail!("found no release notes; if you know where DJI's newest ones are, use `dji-offload set firmware-notes-url <address>`");
     };
-    let have_newest = newest(&c.releases).map(|r| r.date.clone());
-    if have_newest.as_deref() != Some(&best_date.to_string()) || c.notes_url != best_url {
-        let bytes = net.get(&best_url).context("downloading the release notes")?;
-        let text = pdf_text(&bytes).context("the release notes PDF is not in a form I can read")?;
-        let rel = parse_release_text(&text);
-        if newest(&rel).is_none() {
-            bail!("the release notes had no versions I could read");
-        }
-        c.releases = rel;
-        c.notes_url = best_url;
+    // These addresses carry their date, so the same address is the same notes.
+    if c.releases.is_empty() || c.notes_url != best_url {
+        read_notes(c, net, &best_url)?;
     }
+    c.source = best_source;
     c.probed_through = (today - Days::days(1)).to_string();
     c.checked_at = now;
     Ok(())
@@ -708,8 +840,14 @@ pub fn report(rows: &[Row], c: &Cache, inst: &Installed, today: NaiveDate) -> St
     if let Some(r) = newest(&c.releases) {
         let age = NaiveDate::parse_from_str(&r.date, "%Y-%m-%d").map(|d| (today - d).num_days()).unwrap_or(0);
         s.push_str(&format!("Checked against DJI's release notes dated {}.", r.date));
+        if let Some(how) = c.source.phrase() {
+            s.push_str(&format!(" Found through {how}."));
+        }
         if age > STALE_DAYS {
             s.push_str(" That is old: DJI may have published newer ones that I could not find, so I can't say you are up to date.");
+            if c.source != Source::Setting {
+                s.push_str(" If you know the address of DJI's newest release notes PDF: dji-offload set firmware-notes-url <address>");
+            }
         }
         s.push('\n');
     }
@@ -739,8 +877,8 @@ pub fn command_with(cfg: &Config, force: bool, network: bool) -> String {
     let now = chrono::Utc::now().timestamp();
     let today = Local::now().date_naive();
     let mut out = String::new();
-    if network && due(&cache, now, force) {
-        match refresh(&mut cache, &Http::new(), today, now) {
+    if network && due_with(&cache, &cfg.firmware_notes_url, now, force) {
+        match refresh(&mut cache, &Http::new(), &Sources::default(), &cfg.firmware_notes_url, today, now) {
             Ok(()) => {}
             Err(e) => out.push_str(&format!("Couldn't reach or read DJI's release notes ({e:#}).\n")),
         }
@@ -764,8 +902,8 @@ pub fn after_offload(cfg: &Config) -> Vec<String> {
     let mut cache = load_cache(&path);
     let now = chrono::Utc::now().timestamp();
     let today = Local::now().date_naive();
-    if due(&cache, now, false) {
-        if let Err(e) = refresh(&mut cache, &Http::new(), today, now) {
+    if due_with(&cache, &cfg.firmware_notes_url, now, false) {
+        if let Err(e) = refresh(&mut cache, &Http::new(), &Sources::default(), &cfg.firmware_notes_url, today, now) {
             eprintln!("firmware check: {e:#}");
         }
         save_cache(&path, &cache);
@@ -896,11 +1034,86 @@ mod tests {
 
     #[test]
     fn links_found_in_pages() {
+        let h = Sources::default().hosts;
         let html = format!("<a href=\"{}\">Release Notes</a> <a href=\"{NOTES_BASE}x/Manual.pdf\">m</a>", notes_url(d(2026, 11, 3)));
-        assert_eq!(links_in_page(&html), vec![notes_url(d(2026, 11, 3))]);
-        assert!(links_in_page("<html>script only</html>").is_empty());
+        assert_eq!(links_in_page(&html, &h), vec![notes_url(d(2026, 11, 3))]);
+        assert!(links_in_page("<html>script only</html>", &h).is_empty());
         assert_eq!(url_date(&notes_url(d(2026, 4, 30))), Some(d(2026, 4, 30)));
         assert!(notes_url(d(2026, 4, 30)).ends_with("20260430UM/DJI_Mavic_4_Pro_Release_Notes_en_20260430.pdf"));
+    }
+
+    #[test]
+    fn links_in_script_data_and_other_cdn_hosts() {
+        let h = Sources::default().hosts;
+        // Next.js-style JSON with escaped slashes, a space-encoded name and a
+        // date only in the folder; plus things that must be ignored.
+        let page = r#"{"props":{"files":[
+            {"url":"https:\/\/terra-1-g.djicdn.com\/0abc\/Mavic 4 Pro 20261113\/Release%20Notes%20Mavic%204%20Pro.pdf"},
+            {"url":"https:\/\/terra-1-g.djicdn.com\/0abc\/Mavic%204%20Pro\/Release%20Notes%2020261020.pdf?v=2"},
+            {"url":"https:\/\/terra-1-g.djicdn.com\/0abc\/Other%20App\/Release%20Notes%2020261101.pdf"},
+            {"url":"https:\/\/terra-1-g.djicdn.com\/0abc\/Cookie%20List%2020260519.pdf"},
+            {"url":"https:\/\/example.com\/Mavic_4_Pro_Release_Notes_en_20261201.pdf"},
+            {"url":"https:\/\/dl.djicdn.com\/downloads\/mavic-4-pro\/DJI_Mavic_4_Pro_Release_Notes_en.pdf"}
+        ]}}"#;
+        let got = links_in_page(page, &h);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(url_date(&got[0]), Some(d(2026, 11, 13)));
+        assert_eq!(url_date(&got[1]), Some(d(2026, 10, 20)));
+        assert!(got[1].ends_with(".pdf?v=2"));
+        // a hex hash with digits is not a date; the last real date wins
+        assert_eq!(url_date("https://x.djicdn.com/12345678/Notes_20260730.pdf"), Some(d(2026, 7, 30)));
+        assert_eq!(url_date("https://x.djicdn.com/a/Notes.pdf"), None);
+    }
+
+    #[test]
+    fn probing_is_bounded() {
+        // first look ever: only the newest PROBE_MAX days, not since April
+        let days = probe_days("", d(2026, 11, 28));
+        assert_eq!(days.len() as i64, PROBE_MAX);
+        assert_eq!((days[0], *days.last().unwrap()), (d(2026, 11, 29), d(2026, 11, 22)));
+        // a week after the last look: the days since then
+        assert_eq!(probe_days("2026-11-27", d(2026, 12, 5)).len(), 8);
+        // the next day: two days (today and tomorrow)
+        assert_eq!(probe_days("2026-11-27", d(2026, 11, 28)), vec![d(2026, 11, 29), d(2026, 11, 28)]);
+        // months away: still capped
+        assert_eq!(probe_days("2026-05-01", d(2027, 2, 1)).len() as i64, PROBE_MAX);
+    }
+
+    #[test]
+    fn notes_url_setting_is_checked() {
+        assert_eq!(valid_notes_url(" https://terra-1-g.djicdn.com/0abc/Release Notes.pdf ").unwrap(), "https://terra-1-g.djicdn.com/0abc/Release%20Notes.pdf");
+        assert!(valid_notes_url("http://example.com/a.pdf").is_err());
+        assert!(valid_notes_url("https://localhost/a.pdf").is_err());
+        assert!(valid_notes_url("https://example.com").is_err());
+        assert!(valid_notes_url("https://example.com/a\".pdf").is_err());
+        assert!(valid_notes_url("ftp://example.com/a.pdf").is_err());
+    }
+
+    #[test]
+    fn notes_url_setting_is_saved_and_cleared() {
+        let _guard = crate::testutil::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("DJI_OFFLOAD_HOME", dir.path()) };
+        let mut c = Config::load().unwrap();
+        assert!(c.firmware_notes_url.is_empty());
+        c.set("firmware-notes-url", "https://terra-1-g.djicdn.com/0abc/Release Notes.pdf").unwrap();
+        assert!(c.set("firmware-notes-url", "http://example.com/a.pdf").is_err());
+        let mut c = Config::load().unwrap();
+        assert_eq!(c.firmware_notes_url, "https://terra-1-g.djicdn.com/0abc/Release%20Notes.pdf");
+        c.set("firmware-notes-url", "off").unwrap();
+        assert!(Config::load().unwrap().firmware_notes_url.is_empty());
+    }
+
+    #[test]
+    fn a_changed_setting_makes_the_check_due() {
+        let c = Cache { checked_at: 1000, attempted_at: 1000, releases: parse_release_text(NOTES), source: Source::Probe, ..Default::default() };
+        assert!(!due_with(&c, "", 2000, false));
+        assert!(due_with(&c, "https://example.com/a.pdf", 2000, false), "newly set");
+        let s = Cache { source: Source::Setting, notes_url: "https://example.com/a.pdf".into(), ..c.clone() };
+        assert!(!due_with(&s, "https://example.com/a.pdf", 2000, false));
+        assert!(due_with(&s, "https://example.com/b.pdf", 2000, false), "changed");
+        assert!(due_with(&s, "", 2000, false), "cleared");
+        assert!(!due_with(&s, "", 1010, false), "not twice a minute");
     }
 
     #[test]
@@ -941,9 +1154,14 @@ mod tests {
         pdf: Vec<u8>,
         down: bool,
         gets: std::sync::atomic::AtomicUsize,
+        heads: std::sync::atomic::AtomicUsize,
+    }
+    fn fake(have: Vec<NaiveDate>, pdf: Vec<u8>, down: bool) -> Fake {
+        Fake { have, pdf, down, gets: 0.into(), heads: 0.into() }
     }
     impl Net for Fake {
         fn exists(&self, url: &str) -> Result<bool> {
+            self.heads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if self.down {
                 bail!("offline");
             }
@@ -966,38 +1184,187 @@ mod tests {
         tiny_pdf(&format!("BT {body} ET"))
     }
 
+    fn src() -> Sources {
+        Sources::default()
+    }
+
     #[test]
     fn refresh_finds_newest_notes_and_remembers_the_days() {
-        let net = Fake { have: vec![d(2026, 5, 20), d(2026, 10, 22)], pdf: notes_pdf(), down: false, gets: 0.into() };
+        use std::sync::atomic::Ordering::SeqCst;
+        let net = fake(vec![d(2026, 11, 24), d(2026, 11, 26)], notes_pdf(), false);
         let mut c = Cache::default();
-        refresh(&mut c, &net, d(2026, 11, 28), 1000).unwrap();
-        assert_eq!(c.notes_url, notes_url(d(2026, 10, 22)));
+        refresh(&mut c, &net, &src(), "", d(2026, 11, 28), 1000).unwrap();
+        assert_eq!(c.notes_url, notes_url(d(2026, 11, 26)));
+        assert_eq!(c.source, Source::Probe);
         assert_eq!(newest(&c.releases).unwrap().aircraft.as_deref(), Some("v01.00.0900"));
         assert_eq!((c.checked_at, c.probed_through.as_str()), (1000, "2026-11-27"));
+        // newest first and stop at the first hit: 29th, 28th, 27th, 26th
+        assert_eq!(net.heads.load(SeqCst), 4);
         // a week later with nothing new: no second download of the PDF (only the page)
-        let before = net.gets.load(std::sync::atomic::Ordering::SeqCst);
-        refresh(&mut c, &net, d(2026, 12, 5), 2000).unwrap();
-        assert_eq!(net.gets.load(std::sync::atomic::Ordering::SeqCst) - before, 1);
-        assert_eq!(c.checked_at, 2000);
+        let before = net.gets.load(SeqCst);
+        refresh(&mut c, &net, &src(), "", d(2026, 12, 5), 2000).unwrap();
+        assert_eq!(net.gets.load(SeqCst) - before, 1);
+        assert_eq!(net.heads.load(SeqCst), 4 + 8, "a week of days plus one, no more");
+        assert_eq!((c.checked_at, c.source), (2000, Source::Probe));
+    }
+
+    #[test]
+    fn refresh_on_a_fresh_cache_sends_a_few_requests_not_a_crawl() {
+        let net = fake(vec![d(2026, 4, 30)], notes_pdf(), false);
+        let mut c = Cache::default();
+        let e = refresh(&mut c, &net, &src(), "", d(2026, 11, 28), 1000).unwrap_err();
+        assert!(format!("{e:#}").contains("firmware-notes-url"), "{e:#}");
+        assert_eq!(net.heads.load(std::sync::atomic::Ordering::SeqCst) as i64, PROBE_MAX);
+        assert_eq!(net.gets.load(std::sync::atomic::Ordering::SeqCst), 1, "the page only");
+    }
+
+    #[test]
+    fn the_setting_always_wins() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let net = fake(vec![d(2026, 11, 27)], notes_pdf(), false);
+        let mut c = Cache { notes_url: notes_url(d(2026, 11, 27)), source: Source::Probe, ..Default::default() };
+        let url = "https://terra-1-g.djicdn.com/0abc/Release%20Notes.pdf";
+        refresh(&mut c, &net, &src(), url, d(2026, 11, 28), 1000).unwrap();
+        assert_eq!((c.notes_url.as_str(), c.source), (url, Source::Setting));
+        assert_eq!((net.heads.load(SeqCst), net.gets.load(SeqCst)), (0, 1), "no page, no probing");
+        // cleared: back to looking, and the old manual address is not kept
+        refresh(&mut c, &net, &src(), "", d(2026, 11, 28), 2000).unwrap();
+        assert_eq!((c.notes_url.clone(), c.source), (notes_url(d(2026, 11, 27)), Source::Probe));
+        // a setting that cannot be read is an error that names the setting
+        let bad = fake(vec![], b"%PDF garbage".to_vec(), false);
+        let e = refresh(&mut c, &bad, &src(), url, d(2026, 11, 28), 3000).unwrap_err();
+        assert!(format!("{e:#}").contains("firmware-notes-url"), "{e:#}");
+        assert_eq!(c.source, Source::Probe, "cache kept");
     }
 
     #[test]
     fn refresh_failures_keep_the_cache_and_say_so() {
         let mut c = Cache { checked_at: 1, releases: parse_release_text(NOTES), notes_url: notes_url(d(2026, 10, 22)), ..Default::default() };
         let before = c.releases.clone();
-        let net = Fake { have: vec![], pdf: vec![], down: true, gets: 0.into() };
-        assert!(refresh(&mut c, &net, d(2026, 11, 28), 5000).is_err());
+        let net = fake(vec![], vec![], true);
+        assert!(refresh(&mut c, &net, &src(), "", d(2026, 11, 28), 5000).is_err());
         assert_eq!((c.attempted_at, c.checked_at, c.releases == before), (5000, 1, true));
         // a PDF we cannot read is an error too, not an "up to date"
-        let net = Fake { have: vec![d(2026, 11, 20)], pdf: b"%PDF garbage".to_vec(), down: false, gets: 0.into() };
-        let e = refresh(&mut c, &net, d(2026, 11, 28), 6000).unwrap_err();
+        let net = fake(vec![d(2026, 11, 27)], b"%PDF garbage".to_vec(), false);
+        let e = refresh(&mut c, &net, &src(), "", d(2026, 11, 28), 6000).unwrap_err();
         assert!(format!("{e:#}").contains("not in a form I can read"), "{e:#}");
         assert_eq!(c.releases, before);
         // nothing found at all
         let mut fresh = Cache::default();
-        let net = Fake { have: vec![], pdf: vec![], down: false, gets: 0.into() };
-        assert!(refresh(&mut fresh, &net, d(2026, 11, 28), 7000).is_err());
+        let net = fake(vec![], vec![], false);
+        assert!(refresh(&mut fresh, &net, &src(), "", d(2026, 11, 28), 7000).is_err());
         assert_eq!(fresh.checked_at, 0);
+    }
+
+    #[test]
+    fn the_answer_says_where_the_notes_came_from() {
+        let inst = Installed::default();
+        for (s, want) in [(Source::Setting, "firmware-notes-url setting"), (Source::Page, "downloads page"), (Source::Probe, "download server")] {
+            let c = Cache { source: s, ..cache() };
+            let t = report(&compare(&inst, &c, d(2026, 11, 28)), &c, &inst, d(2026, 11, 28));
+            assert!(t.contains(want), "{t}");
+        }
+        let t = report(&[], &cache(), &inst, d(2026, 11, 28));
+        assert!(!t.contains("Found through"), "older caches say nothing");
+        // old notes from looking suggest the setting; from the setting they don't
+        let c = Cache { source: Source::Probe, ..cache() };
+        assert!(report(&[], &c, &inst, d(2027, 9, 1)).contains("set firmware-notes-url"));
+        let c = Cache { source: Source::Setting, ..cache() };
+        assert!(!report(&[], &c, &inst, d(2027, 9, 1)).contains("set firmware-notes-url <"));
+        // a cache written by an older or newer version still loads
+        let old: Cache = serde_json::from_str(r#"{"notes_url":"x","source":"something-new"}"#).unwrap();
+        assert_eq!(old.source, Source::Unknown);
+    }
+
+    // ---------- the real HTTP client against a local server ----------
+
+    /// Serves `route(base, method, path) -> (status, body)` until the test
+    /// ends; returns the base URL and every "METHOD /path" seen.
+    fn mock(route: fn(&str, &str, &str) -> (u16, Vec<u8>)) ->(String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let b = base.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { return };
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = c.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let head = String::from_utf8_lossy(&buf).to_string();
+                let mut first = head.lines().next().unwrap_or("").split(' ');
+                let (method, path) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
+                log.lock().unwrap().push(format!("{method} {path}"));
+                let (status, body) = route(&b, &method, &path);
+                let mut out = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
+                if method != "HEAD" {
+                    out.extend(body);
+                }
+                let _ = c.write_all(&out);
+            }
+        });
+        (base, seen)
+    }
+
+    fn local(base: &str) -> Sources {
+        Sources { page: format!("{base}/downloads"), notes_base: format!("{base}/dl/"), hosts: vec!["127.0.0.1".into()] }
+    }
+
+    #[test]
+    fn http_probe_against_a_local_server() {
+        let (base, seen) = mock(|_, m, p| match (m, p) {
+            (_, "/downloads") => (404, b"<html>not here</html>".to_vec()),
+            (_, "/dl/20261126UM/DJI_Mavic_4_Pro_Release_Notes_en_20261126.pdf") => (200, notes_pdf()),
+            _ => (403, Vec::new()),
+        });
+        let mut c = Cache::default();
+        refresh(&mut c, &Http::new(), &local(&base), "", d(2026, 11, 28), 1000).unwrap();
+        assert_eq!(c.source, Source::Probe);
+        assert_eq!(newest(&c.releases).unwrap().date, "2026-10-22");
+        let seen = seen.lock().unwrap().clone();
+        let heads = seen.iter().filter(|s| s.starts_with("HEAD ")).count();
+        assert_eq!(heads, 4, "{seen:?}");
+        assert_eq!(seen.len(), 1 + 4 + 1, "page, four probes, one download: {seen:?}");
+    }
+
+    #[test]
+    fn http_page_links_against_a_local_server() {
+        let (base, seen) = mock(|base, m, p| match (m, p) {
+            // script data with escaped slashes, the way a script-drawn page carries it
+            ("GET", "/downloads") => {
+                let b = base.replace('/', "\\/");
+                (200, format!(r#"<script>{{"u":"{b}\/cdn\/0abc\/Mavic%204%20Pro\/Release%20Notes%2020261113.pdf"}}</script>"#).into_bytes())
+            }
+            ("GET", "/cdn/0abc/Mavic%204%20Pro/Release%20Notes%2020261113.pdf") => (200, notes_pdf()),
+            _ => (403, Vec::new()),
+        });
+        let mut c = Cache { probed_through: "2026-11-27".into(), ..Default::default() };
+        refresh(&mut c, &Http::new(), &local(&base), "", d(2026, 11, 28), 1000).unwrap();
+        assert_eq!((c.source, c.notes_url.clone()), (Source::Page, format!("{base}/cdn/0abc/Mavic%204%20Pro/Release%20Notes%2020261113.pdf")));
+        assert_eq!(newest(&c.releases).unwrap().aircraft.as_deref(), Some("v01.00.0900"));
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.iter().filter(|s| s.starts_with("HEAD ")).count(), 2, "{seen:?}");
+    }
+
+    #[test]
+    fn http_setting_against_a_local_server() {
+        let (base, seen) = mock(|_, _, p| match p {
+            "/terra/0abc/Release%20Notes.pdf" => (200, notes_pdf()),
+            _ => (500, Vec::new()),
+        });
+        let mut c = Cache::default();
+        let url = format!("{base}/terra/0abc/Release%20Notes.pdf");
+        refresh(&mut c, &Http::new(), &local(&base), &url, d(2026, 11, 28), 1000).unwrap();
+        assert_eq!((c.source, c.notes_url.as_str()), (Source::Setting, url.as_str()));
+        assert_eq!(*seen.lock().unwrap(), vec!["GET /terra/0abc/Release%20Notes.pdf".to_string()]);
     }
 
     fn cache() -> Cache {

@@ -871,7 +871,7 @@ free-aerials page, Google Business Profile and social posts.
 - Captions: `--caption-file` (file name or stem -> text), else the matching
   `stills[].reason` in `picks.json`, else its single `alt_text`.
 
-### Firmware check (`dji-offload firmware`, `set firmware-check weekly|off`)
+### Firmware check (`dji-offload firmware`, `set firmware-check weekly|off`, `set firmware-notes-url URL|off`)
 
 Tells you when the aircraft, the RC 2 or DJI Fly is behind.
 
@@ -882,12 +882,21 @@ Tells you when the aircraft, the RC 2 or DJI Fly is behind.
   firmware number. The photo EXIF `Software` tag (for example `10.00.12.21`) is
   shown but never compared: it is not confirmed to be the aircraft firmware.
 - **Latest versions.** DJI's Mavic 4 Pro release-notes PDF (aircraft, RC Pro 2,
-  RC 2, DJI Fly per dated release). It lives in a date-named folder
-  (`.../mavic-4-pro/YYYYMMDDUM/DJI_Mavic_4_Pro_Release_Notes_en_YYYYMMDD.pdf`) and the
-  downloads page is drawn by script, so the check scans the page for links and then
-  probes day by day (HEAD; 403/404 = not there) from the last probed day. Each PDF
-  lists all earlier releases, so the newest one is enough. The text is pulled from
-  the PDF's plain `Tj`/`TJ` strings; any other layout is reported as unreadable.
+  RC 2, DJI Fly per dated release). DJI has no feed or public JSON API, and the
+  downloads page is drawn by script (and region-gated). Sources, in order:
+  1. `firmware-notes-url` (https, spaces encoded): when set it is the only source,
+     re-read on every weekly check and right away after the setting changes.
+  2. Dated release-notes PDF links on the downloads page, on `*.djicdn.com` or
+     `*.dji.com`, including escaped links in script data (`https:\/\/...`).
+  3. HEAD probes of the old date-named address
+     (`.../mavic-4-pro/YYYYMMDDUM/DJI_Mavic_4_Pro_Release_Notes_en_YYYYMMDD.pdf`;
+     403/404 = not there), newest day first, stopping at the first hit. Never more
+     than 8 per check (the days since the last look, ending tomorrow). As of
+     2026-11 notes after 2026-04-30 are not at this address (they sit on
+     `terra-1-g.djicdn.com` under an unguessable folder), so for them use the setting.
+  The `firmware` answer names the source ("Found through ..."). Each PDF lists all
+  earlier releases, so the newest one is enough. The text is pulled from the PDF's
+  plain `Tj`/`TJ` strings; any other layout is reported as unreadable.
 - **When.** At most once a week (cached in `firmware.json` in the state folder);
   a failed try waits a day; `--refresh` forces. After an offload the menu-bar app
   runs it on its background thread and shows one notification plus one panel log
