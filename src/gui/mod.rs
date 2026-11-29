@@ -19,6 +19,7 @@ mod demo;
 mod feed;
 mod grab;
 mod icon;
+mod morning;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -87,6 +88,8 @@ enum UserEvent {
     Menu(MenuEvent),
     Ipc(View, String),
     Grab(grab::GrabEvent),
+    /// A vote from the Morning drafts window.
+    Morning(String),
 }
 
 /// Messages from the web views.
@@ -233,6 +236,7 @@ struct App {
     help: Option<Web>,
     about: Option<Web>,
     grab: Option<grab::Grabber>,
+    morning: Option<morning::Morning>,
     busy: Option<Busy>,
     /// A flight-log pull is running (it runs beside an offload, so not in `busy`).
     logs_busy: bool,
@@ -287,6 +291,7 @@ pub fn run(demo: bool) -> Result<()> {
         help: None,
         about: None,
         grab: None,
+        morning: None,
         busy: None,
         logs_busy: false,
         handled: BTreeSet::new(),
@@ -311,6 +316,10 @@ pub fn run(demo: bool) -> Result<()> {
                 } else if app.grab.as_ref().is_some_and(|g| g.is(window_id)) {
                     if let Some(mut g) = app.grab.take() {
                         g.close();
+                    }
+                } else if app.morning.as_ref().is_some_and(|m| m.is(window_id)) {
+                    if let Some(mut m) = app.morning.take() {
+                        m.close();
                     }
                 } else if app.panel.as_ref().is_some_and(|w| w.window.id() == window_id) {
                     app.close_panel();
@@ -487,6 +496,7 @@ impl App {
         let show_panel = MenuItem::with_id(mid::SHOW_PANEL, "Show panel", true, None);
         let show_map = MenuItem::with_id(mid::SHOW_MAP, "Show live map…", true, None);
         let grab_stills = MenuItem::with_id(mid::GRAB, "Grab stills…", true, Some(grab_key()));
+        let morning_item = MenuItem::with_id(mid::MORNING, "Morning drafts\u{2026}", true, None);
         let open_folder = MenuItem::with_id(mid::OPEN_FOLDER, "Open Drone folder", true, None);
         let backup_now = MenuItem::with_id(mid::BACKUP_NOW, "Back up now", true, None);
         let wipe_menu = Submenu::new("Clear drone after copy", true);
@@ -505,7 +515,7 @@ impl App {
         let about_item = MenuItem::with_id(mid::ABOUT, "About Drone Offload", true, None);
         let quit = MenuItem::with_id(mid::QUIT, "Quit", true, None);
         let sep = PredefinedMenuItem::separator;
-        menu.append_items(&[&status, &sep(), &show_panel, &show_map, &grab_stills, &open_folder, &backup_now, &logs_menu, &sep(), &wipe_menu, &eject, &drives, &sep(), &parcels, &settings, &login])?;
+        menu.append_items(&[&status, &sep(), &show_panel, &show_map, &grab_stills, &morning_item, &open_folder, &backup_now, &logs_menu, &sep(), &wipe_menu, &eject, &drives, &sep(), &parcels, &settings, &login])?;
         if self.demo {
             menu.append_items(&[&sep(), &MenuItem::with_id(mid::DEMO, "Play the demo again", true, None)])?;
         }
@@ -540,6 +550,11 @@ impl App {
             UserEvent::Grab(e) => {
                 if let Some(g) = &mut self.grab {
                     g.on_event(e);
+                }
+            }
+            UserEvent::Morning(body) => {
+                if let Some(m) = &mut self.morning {
+                    m.on_ipc(&body);
                 }
             }
         }
@@ -914,6 +929,16 @@ impl App {
                     flights = grab::recent_flights(&Config::load().unwrap_or_default());
                 }
                 self.open_grabber(flights, grab::Start::default(), target);
+            }
+            mid::MORNING => {
+                // Always reopen, so the newest review is what shows.
+                if let Some(mut m) = self.morning.take() {
+                    m.close();
+                }
+                match morning::Morning::open(target, &self.proxy) {
+                    Ok(m) => self.morning = m,
+                    Err(e) => macos::notify("Morning drafts", &format!("{e:#}")),
+                }
             }
             mid::OPEN_FOLDER => {
                 let root = Config::load().map(|c| c.destination).unwrap_or_default();

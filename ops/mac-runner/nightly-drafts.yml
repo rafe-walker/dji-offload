@@ -1,0 +1,31 @@
+# Template for a PRIVATE ops repository (copy to .github/workflows/nightly-drafts.yml
+# there). Do NOT use it in a public repository: a self-hosted runner on a
+# public repo can run strangers' code on your Mac. See README.md.
+#
+# (actionlint in that repo needs `.github/actionlint.yaml` with
+# `self-hosted-runner: {labels: [dji-offload-mac]}` to know the custom label.)
+#
+# It runs `dji-offload nightly` on the Mac runner on a schedule or by hand.
+# It checks out nothing, uses no secrets and uploads nothing anywhere.
+name: nightly-drafts
+
+on:
+  schedule:
+    - cron: "30 9 * * *" # 02:30 in Arizona (UTC-7, no daylight saving)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly-drafts
+  cancel-in-progress: false
+
+jobs:
+  drafts:
+    runs-on: [self-hosted, macOS, ARM64, dji-offload-mac]
+    timeout-minutes: 360
+    steps:
+      - name: Make the drafts
+        run: |
+          export PATH="$HOME/.local/bin:$HOME/Library/Application Support/dji-offload/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          dji-offload nightly

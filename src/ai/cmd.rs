@@ -202,7 +202,7 @@ pub fn ask(cfg: &Config, home: &Path, client: &Client, model: &str, sheets: &[(S
 
 // ---------- glue to the real flight folder (uses main.rs's ShotEnv) ----------
 
-fn client_if_enabled(cfg: &Config) -> Result<Client, String> {
+pub(crate) fn client_if_enabled(cfg: &Config) -> Result<Client, String> {
     let found = key::find();
     if !super::enabled(cfg, found.is_some()) {
         return Err(if cfg.ai == "off" { "the AI helper is off (dji-offload set ai on)".into() } else { "no API key (dji-offload set anthropic-key)".into() });
@@ -213,7 +213,7 @@ fn client_if_enabled(cfg: &Config) -> Result<Client, String> {
     }
 }
 
-fn load_or_build_index(env: &crate::ShotEnv) -> Result<ShotIndex> {
+pub(crate) fn load_or_build_index(env: &crate::ShotEnv) -> Result<ShotIndex> {
     let clips = crate::grab::find_clips(&env.dir);
     if clips.is_empty() {
         bail!("no video clips in {}", env.dir.display());
@@ -229,7 +229,7 @@ fn load_or_build_index(env: &crate::ShotEnv) -> Result<ShotIndex> {
     Ok(i)
 }
 
-fn sheet_labels(written: &[PathBuf]) -> Vec<(String, PathBuf)> {
+pub(crate) fn sheet_labels(written: &[PathBuf]) -> Vec<(String, PathBuf)> {
     written
         .iter()
         .take(pick::MAX_SHEETS + 1)

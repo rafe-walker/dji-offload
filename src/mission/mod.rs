@@ -420,6 +420,74 @@ fn inspect_cmd(kmz: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What a dry run of `mission plan` found: the text summary (with the safety
+/// verdict) and the preview picture. Writes nothing but the PNG, and never
+/// the KMZ or anything on a controller.
+pub struct DryRun {
+    pub summary: String,
+    pub png: PathBuf,
+}
+
+/// Plan a mission with the default settings and draw its preview to `png`
+/// (used by the MCP server). `parcel` is an APN or a KML/KMZ/GeoJSON file.
+pub fn dry_run(cfg: &Config, parcel: &str, kind: &str, alt_ft: Option<f64>, speed_mph: Option<f64>, png: &Path) -> Result<DryRun> {
+    use clap::ValueEnum;
+    let kind = Kind::from_str(kind, true).map_err(|_| anyhow::anyhow!("unknown kind `{kind}`; use orbit, perimeter, grid or reveal"))?;
+    for (name, v) in [("alt_ft", alt_ft), ("speed_mph", speed_mph)] {
+        if let Some(v) = v
+            && (!v.is_finite() || v <= 0.0)
+        {
+            bail!("{name} must be a positive number");
+        }
+    }
+    let (rings, label) = load_parcel(cfg, parcel)?;
+    let area = geom::Area::new(&rings).context("that parcel has no usable outline (needs a polygon of 3 or more points)")?;
+    let speed = speed_mph.unwrap_or(match kind {
+        Kind::Orbit | Kind::Reveal => 8.0,
+        Kind::Perimeter | Kind::Grid => 10.0,
+    });
+    let params = plan::Params {
+        alt_m: alt_ft.unwrap_or(200.0) * FT,
+        speed_ms: speed * MPH,
+        target: area.centroid,
+        radius_m: None,
+        points: 24,
+        from_bearing: None,
+        offset_m: -25.0 * FT,
+        front_overlap: 75.0,
+        side_overlap: 65.0,
+        grid_angle: None,
+        record: true,
+    };
+    let mission = plan::build(kind, &area, &params);
+    let header = wpml::Header::default();
+    let lim = safety::Limits { buffer_m: 0.0, allow_outside: false, battery_min: 25.0 };
+    let report = safety::check(&mission, &area, &lim, true, header.is_verified());
+    let est = safety::estimate(&mission, &area);
+    let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
+    let one_line = format!("{} points, {:.0} ft, about {}, up to {:.0} ft", mission.wps.len(), est.distance_m / FT, minutes(est.total_s), max_alt / FT);
+    let mut s = String::new();
+    let _ = writeln!(s, "{} mission over {label} ({:.1} acres): {one_line}", capital(kind.name()), area.area_m2 / 4046.856);
+    let _ = writeln!(s, "Speed {speed:.0} mph; at the end: hover. Dry run: no mission file was written and nothing was sent to a controller.");
+    for h in &report.hard {
+        let _ = writeln!(s, "CANNOT WRITE: {h}");
+    }
+    for b in &report.blocks {
+        let _ = writeln!(s, "REFUSED: {b}");
+    }
+    for w in &report.warns {
+        let _ = writeln!(s, "Warning: {w}");
+    }
+    if report.hard.is_empty() && report.blocks.is_empty() {
+        let _ = writeln!(s, "Safety checks passed. To write the file, run `dji-offload mission plan` yourself and check the route in DJI Fly.");
+    }
+    if let Some(dir) = png.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    preview::png(&mission, &area, &format!("{} mission - {label}", capital(kind.name())), &one_line, png)?;
+    Ok(DryRun { summary: s, png: png.to_path_buf() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

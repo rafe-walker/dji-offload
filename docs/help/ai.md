@@ -46,7 +46,7 @@ If you keep a file of your tastes at `~/Library/Application Support/dji-offload/
 
 ## Privacy
 
-Sent to Anthropic: the contact-sheet pictures (video frames), a table of shots (height, speed, move, light, sun direction, how much of the shot shows the target) and your taste notes. **Never sent:** GPS coordinates, parcel numbers, addresses, or the flight folder's name. Under Anthropic's commercial terms, data sent through the API is not used to train its models by default; see Anthropic's own data-usage pages for the details and how long requests are kept.
+Sent to Anthropic: the contact-sheet pictures (video frames), a table of shots (height, speed, move, light, sun direction, how much of the shot shows the target) and your taste notes. **Never sent:** GPS coordinates, parcel numbers, addresses, or the flight folder's name. Anthropic's Commercial Terms of Service (anthropic.com/legal/commercial-terms) say Anthropic may not train models on customer content sent through the API. Anthropic's own data-usage pages say how long requests are kept.
 
 ## If something goes wrong
 
