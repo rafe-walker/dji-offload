@@ -2,14 +2,17 @@
 //! verified and sorted into dated, per-flight folders tagged with the parcel
 //! they were shot over.
 
+mod ai;
 mod backup;
 mod bundle;
 mod config;
 mod copy;
 mod coverage;
+mod cut;
 mod detect;
 mod editcopy;
 mod events;
+mod firmware;
 mod flights;
 mod geo;
 // The Still Grabber engine; its window is macOS-only, so on other systems
@@ -28,6 +31,7 @@ mod logs;
 mod macos;
 mod media;
 mod menu_ids;
+mod mission;
 mod naming;
 mod offload;
 mod outputs;
@@ -50,6 +54,7 @@ mod proptests;
 #[cfg(test)]
 mod testutil;
 mod video;
+mod share;
 mod wipe;
 
 use std::path::PathBuf;
@@ -312,6 +317,13 @@ enum Cmd {
         /// Don't read any frames (telemetry strips only).
         #[arg(long)]
         no_frames: bool,
+        /// Send the picture(s) to Claude with this question and print the answer
+        /// (needs an API key; see `how ai`).
+        #[arg(long)]
+        ask: Option<String>,
+        /// Model for --ask: fast, smart, haiku, sonnet, opus or a model id.
+        #[arg(long, requires = "ask")]
+        model: Option<String>,
     },
     /// Show settings, destinations and parcel database age.
     Status,
@@ -325,8 +337,114 @@ enum Cmd {
     },
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
     /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
-    /// `set destination /Volumes/T7/Drone`.
-    Set { key: String, value: String },
+    /// `set destination /Volumes/T7/Drone`. `set anthropic-key` reads an API
+    /// key from the keyboard into the Keychain (`--remove` deletes it).
+    Set {
+        key: String,
+        value: Option<String>,
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Make a public-safe "free set" for the website, Google Business
+    /// Profile and social posts: 1600 and 2400 px JPEGs with all camera
+    /// metadata removed (only credit, licence and caption written), optional
+    /// short clips, a manifest and CREDIT.txt in `<flight>/Share/<date>/`.
+    /// Pictures with faces, people or plates are marked "needs review":
+    /// `share ~/Drone/2026-11-28/Flight-1_1541`, `share a.jpg b.jpg --clips`.
+    Share {
+        /// A flight folder, or JPEGs / clips from one.
+        #[arg(required = true, num_args = 1..)]
+        targets: Vec<PathBuf>,
+        /// Where to write the set (default: Share/<date> in the flight folder).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Also make short 1080p clips (no sound, no metadata) with a poster each.
+        #[arg(long)]
+        clips: bool,
+        /// Where in a clip file the clip starts, in seconds (default 0).
+        #[arg(long)]
+        clip_start: Option<f64>,
+        /// Clip length in seconds (default 12, at most 16).
+        #[arg(long, default_value_t = 12.0)]
+        clip_secs: f64,
+        /// JSON file mapping picture file name -> caption.
+        #[arg(long)]
+        caption_file: Option<PathBuf>,
+        /// Keep the GPS position in the stills (it is removed by default).
+        #[arg(long)]
+        keep_gps: bool,
+    },
+    /// Check whether the drone, the controller or DJI Fly needs a firmware
+    /// update (looks at DJI's release notes at most once a week).
+    Firmware {
+        /// Ask DJI again now instead of using last week's answer.
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Waypoint missions for DJI Fly: plan one over a parcel, list or inspect mission files.
+    Mission {
+        #[command(subcommand)]
+        cmd: mission::MissionCmd,
+    },
+    /// Render an edit list (plan.json) to a video with ffmpeg, or build one
+    /// from picks: `cut plan.json -o out.mp4`, `cut --picks FILE --preset gbp30`,
+    /// `cut --auto FLIGHT --preset vertical15`.
+    Cut {
+        /// The edit list to render.
+        plan: Option<PathBuf>,
+        /// Build the edit list from a picks.json.
+        #[arg(long)]
+        picks: Option<PathBuf>,
+        /// Build it from a flight folder (picks shots by simple rules if there is no picks.json).
+        #[arg(long)]
+        auto: Option<PathBuf>,
+        /// gbp30, yt60 or vertical15.
+        #[arg(long)]
+        preset: Option<String>,
+        /// With yt60: 3840x2160 instead of 1920x1080.
+        #[arg(long = "4k")]
+        four_k: bool,
+        /// Where to write the video (or the plan, with --plan-only).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Only write the edit list so you can change it first.
+        #[arg(long)]
+        plan_only: bool,
+        #[arg(long, hide = true)]
+        test_scale: Option<f64>,
+    },
+    /// Claude in the loop: pick shots and write captions (see `how ai`).
+    Ai {
+        #[command(subcommand)]
+        cmd: AiCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum AiCmd {
+    /// Is a key set, which models, and this month's estimated spend.
+    Status,
+    /// Pick shots, stills and captions for a flight into .dji-offload/picks.json.
+    Pick {
+        /// A flight folder (or just its name).
+        flight: PathBuf,
+        /// fast, smart, haiku, sonnet, opus or a model id (default: the smart model).
+        #[arg(long)]
+        model: Option<String>,
+        /// Show the request size and estimated cost; send nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Pick by score only, no AI.
+        #[arg(long)]
+        heuristic: bool,
+        /// Use the Batch API (half price, ready within an hour or so).
+        #[arg(long)]
+        batch: bool,
+    },
+    /// Is this flight's batch finished?
+    BatchStatus { flight: PathBuf },
+    /// Fetch a finished batch and write picks.json.
+    BatchCollect { flight: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -801,7 +919,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::See { target: what, out, no_frames } => {
+        Cmd::See { target: what, out, no_frames, ask, model } => {
             let cfg = Config::load()?;
             let flight = if what.is_file() { what.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")) } else { what.clone() };
             let env = ShotEnv::new(&cfg, &flight)?;
@@ -809,13 +927,34 @@ fn main() -> Result<()> {
             let aim = env.aim();
             let target = if what.is_file() { what.clone() } else { env.dir.clone() };
             let o = see::Opts { target, out, index: env.opts(aim.as_ref(), no_frames) };
-            for p in see::run(&o, &|l| eprintln!("{l}"))? {
+            let written = see::run(&o, &|l| eprintln!("{l}"))?;
+            for p in &written {
                 println!("{}", p.display());
+            }
+            if let Some(q) = ask {
+                ai::cmd::run_ask(&written, &q, model.as_deref())?;
             }
             Ok(())
         }
-        Cmd::Set { key, value } => {
+        Cmd::Set { key, value, remove } => {
+            if key == "anthropic-key" {
+                println!("{}", ai::cmd::set_key(remove)?);
+                return Ok(());
+            }
+            let Some(value) = value else { bail!("`set {key}` needs a value") };
             println!("{}", Config::load()?.set(&key, &value)?);
+            Ok(())
+        }
+        Cmd::Share { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps } => {
+            let detector = share::default_detector();
+            let env = share::env_for_machine(detector.as_ref());
+            let o = share::Opts { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps };
+            let r = share::run(&o, &env, &|l| eprintln!("note: {l}"))?;
+            println!("{}", r.out_dir.display());
+            println!("{} approved, {} need review (people and plate check: {})", r.manifest.auto_approved.len(), r.manifest.needs_review.len(), r.manifest.detector);
+            for f in &r.manifest.needs_review {
+                println!("  review: {f}");
+            }
             Ok(())
         }
         Cmd::HelpTopics => {
@@ -860,6 +999,22 @@ fn main() -> Result<()> {
             println!("Drones now:    {}", if s.is_empty() { "none".into() } else { s.iter().map(|s| format!("{} at {}", s.model, s.mount.display())).collect::<Vec<_>>().join(", ") });
             Ok(())
         }
+        Cmd::Firmware { refresh } => {
+            let cfg = Config::load()?;
+            print!("{}", firmware::command(&cfg, refresh));
+            Ok(())
+        }
+        Cmd::Mission { cmd } => mission::run_cmd(&Config::load()?, cmd),
+        Cmd::Cut { plan, picks, auto, preset, four_k, out, plan_only, test_scale } => {
+            let cfg = Config::load()?;
+            cut::run(cut::Args { plan, picks, auto, preset, four_k, out, plan_only, test_scale }, &cfg)
+        }
+        Cmd::Ai { cmd } => match cmd {
+            AiCmd::Status => ai::cmd::run_status(),
+            AiCmd::Pick { flight, model, dry_run, heuristic, batch } => ai::cmd::run_pick(&ai::cmd::PickArgs { flight, model, dry_run, heuristic, batch }),
+            AiCmd::BatchStatus { flight } => ai::cmd::run_batch_status(&flight),
+            AiCmd::BatchCollect { flight } => ai::cmd::run_batch_collect(&flight),
+        },
     }
 }
 

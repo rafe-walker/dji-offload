@@ -53,6 +53,10 @@ pub struct Decoded {
     pub samples: Vec<Sample>,
     pub aircraft_serial: Option<String>,
     pub battery_serial: Option<String>,
+    /// Flight-controller (aircraft) firmware, e.g. "1.0.9.0", when the log carries it.
+    pub aircraft_firmware: Option<String>,
+    /// Remote-controller firmware, when the log carries it.
+    pub rc_firmware: Option<String>,
 }
 
 /// A log file opened by a parser.
@@ -401,7 +405,7 @@ pub(crate) mod fake {
             if self.version >= 13 {
                 assert_eq!(keychains, Some("[[]]"));
             }
-            Ok(Decoded { samples: self.samples.clone(), aircraft_serial: None, battery_serial: None })
+            Ok(Decoded { samples: self.samples.clone(), ..Default::default() })
         }
     }
 

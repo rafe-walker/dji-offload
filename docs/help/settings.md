@@ -28,6 +28,8 @@ The common ones:
 - `parcels`, `overlay`, `checks`, `rename`, `edit-copies` (on, off).
 - `ask-job` (ask, never), `watermark`, `report-photos`, `brand-*`.
 - `rc-cache-warn` (GB), `dlogm-lut`, `log-utc-offset`, `destination`.
+- `ai` (on, off, auto), `ai-model-fast`, `ai-model-smart`, `ai-monthly-budget` (dollars), `ai-per-run-budget` (dollars): see `dji-offload how ai`. The API key itself is not a setting: `dji-offload set anthropic-key`.
+- `firmware-check` (weekly, off): look for drone, controller and DJI Fly updates after offloads.
 
 In the menu, **Open settings file** opens the full file in a text editor.
 
