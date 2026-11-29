@@ -52,6 +52,10 @@ You rarely need to. When all three settings are present, a sync runs by itself a
 
 In the cloud, the table is called `flights`. It has one row per flight, the same columns as `flights.csv` (the folder column holds just the folder's name), a key called `pk` (the date and flight number, or the log's start time for a log with no footage), `row_hash` and `synced_at`.
 
+One real flight is sometimes split into parts (for example `part 1 of 2` and `part 2 of 2`, in the `log_part` column). Each part carries the numbers for the **whole flight**, such as its minutes and distance. So when you add things up from the cloud copy, count a split flight once; do not add its parts together.
+
+If your cloud table was made by an older version, the next sync adds the `log_part` column to it by itself, once. An older `flights.csv` without that column still syncs; the column is just left empty.
+
 ## If something goes wrong
 
 - **"Cloudflare token rejected".** The token is wrong, expired, or may not edit D1. Make a new one and run `dji-offload set cloudflare-token` again.

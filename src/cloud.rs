@@ -24,14 +24,16 @@ use crate::config::Config;
 pub const SERVICE: &str = "dji-offload-cloudflare";
 pub const ACCOUNT: &str = "api-token";
 const API_BASE: &str = "https://api.cloudflare.com";
-/// Rows per HTTP request (each row is one statement with 39 bound values; D1 allows 100 per statement).
+/// Rows per HTTP request (each row is one statement with 40 bound values; D1 allows 100 per statement).
 const ROWS_PER_REQUEST: usize = 25;
 /// Ids per `DELETE ... IN (...)` (D1 allows 100 bound values per statement).
 const DELETE_CHUNK: usize = 90;
 
 /// `flights.csv` columns and their D1 types. `folder` is stored as the folder
 /// name only (the full path on this Mac means nothing in the cloud).
-const COLUMNS: [(&str, &str); 36] = [
+/// `log_part` ("part 1 of 2") marks a flight that shares one log with others:
+/// each part carries the whole flight's log numbers, so parts must not be summed.
+const COLUMNS: [(&str, &str); 37] = [
     ("date", "TEXT"),
     ("flight", "INTEGER"),
     ("start", "TEXT"),
@@ -68,7 +70,13 @@ const COLUMNS: [(&str, &str); 36] = [
     ("match_score_s", "REAL"),
     ("logs", "INTEGER"),
     ("folder", "TEXT"),
+    ("log_part", "TEXT"),
 ];
+
+/// Columns added at the end of [`COLUMNS`] after the first release. An older
+/// `flights.csv` without one still syncs (the value is empty), and an older
+/// D1 table gets it by `ALTER TABLE` (see [`D1::add_missing_columns`]).
+const LATER_COLUMNS: [&str; 1] = ["log_part"];
 
 // ---------- settings ----------
 
@@ -206,9 +214,17 @@ pub struct Row {
 }
 
 /// FNV-1a 64 over the values (not a security hash; only change detection).
+/// Empty trailing [`LATER_COLUMNS`] values are left out, so a row that leaves
+/// a newly added column empty keeps the hash it already has in the cloud
+/// (no needless rewrite of every row after an upgrade).
 fn hash_values(values: &[String]) -> String {
+    let first_later = values.len().saturating_sub(LATER_COLUMNS.len());
+    let mut used = values.len();
+    while used > first_later && values[used - 1].is_empty() {
+        used -= 1;
+    }
     let mut h: u64 = 0xcbf29ce484222325;
-    for v in values {
+    for v in &values[..used] {
         for b in v.bytes().chain(std::iter::once(0x1f)) {
             h ^= b as u64;
             h = h.wrapping_mul(0x100000001b3);
@@ -233,22 +249,25 @@ pub fn rows_from_csv(text: &str) -> Result<Vec<Row>> {
         bail!("flights.csv is empty")
     };
     let names: Vec<&str> = COLUMNS.iter().map(|c| c.0).collect();
-    let idx: Vec<usize> = names
+    // `None`: a later column that this older file does not have; sent as empty.
+    let idx: Vec<Option<usize>> = names
         .iter()
-        .map(|n| {
-            head.iter().position(|h| h == n).ok_or_else(|| {
-                anyhow!("flights.csv has no `{n}` column (is it from a newer or older version?)")
-            })
+        .map(|n| match head.iter().position(|h| h == n) {
+            Some(i) => Ok(Some(i)),
+            None if LATER_COLUMNS.contains(n) => Ok(None),
+            None => Err(anyhow!(
+                "flights.csv has no `{n}` column (is it from a newer or older version?)"
+            )),
         })
         .collect::<Result<_>>()?;
+    let folder = names.iter().position(|n| *n == "folder").unwrap_or(0);
     let mut seen: BTreeMap<String, u32> = BTreeMap::new();
     let mut out = Vec::new();
     for r in body.iter().filter(|r| r.iter().any(|f| !f.is_empty())) {
         let mut values: Vec<String> = idx
             .iter()
-            .map(|&i| r.get(i).cloned().unwrap_or_default())
+            .map(|i| i.and_then(|i| r.get(i).cloned()).unwrap_or_default())
             .collect();
-        let folder = names.len() - 1;
         values[folder] = folder_name(&values[folder]);
         let (date, flight, log_start) = (&values[0], &values[1], &values[6]);
         let base = if !flight.is_empty() && !date.is_empty() {
@@ -533,6 +552,30 @@ impl D1 {
         self.run(&create_table_sql()).map(drop)
     }
 
+    /// Add columns that a table made by an older version lacks (`log_part`).
+    /// Reads `PRAGMA table_info` first, so an up-to-date table costs no write;
+    /// safe to run on every sync. Returns the columns it added.
+    pub fn add_missing_columns(&self) -> Result<Vec<&'static str>> {
+        let have: BTreeSet<String> = self
+            .run("PRAGMA table_info(flights)")?
+            .iter()
+            .filter_map(|r| r.get("name")?.as_str().map(String::from))
+            .collect();
+        if have.is_empty() {
+            return Ok(Vec::new()); // no table to fix; create_table makes it whole
+        }
+        let mut added = Vec::new();
+        for (n, t) in COLUMNS.iter().filter(|(n, _)| !have.contains(*n)) {
+            match self.run(&format!("ALTER TABLE flights ADD COLUMN {} {t}", q(n))) {
+                Ok(_) => added.push(*n),
+                // another sync added it in the meantime: already done
+                Err(e) if e.to_string().contains("duplicate column") => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(added)
+    }
+
     /// `None` when the table does not exist yet.
     pub fn remote_hashes(&self) -> Result<Option<BTreeMap<String, String>>> {
         match self.run("SELECT pk, row_hash FROM flights") {
@@ -588,6 +631,7 @@ pub fn sync_csv(d1: &D1, csv_text: &str, dry_run: bool, now: &str) -> Result<Rep
     }
     if !dry_run {
         d1.create_table()?;
+        d1.add_missing_columns()?;
     }
     let remote = d1.remote_hashes()?.unwrap_or_default();
     let plan = plan(&rows, &remote);
