@@ -68,9 +68,25 @@ pub fn probe_file(ffprobe: &Path, p: &Path) -> Result<Probe> {
 
 // ---------- cards ----------
 
+/// `https://example.com/` -> `example.com`: brand style on a card is the bare
+/// domain. Text that is not a web address is returned trimmed and unchanged.
+pub fn bare_url(text: &str) -> String {
+    let t = text.trim();
+    let lower = t.to_ascii_lowercase();
+    for scheme in ["https://", "http://"] {
+        if lower.starts_with(scheme) {
+            return t[scheme.len()..].trim_end_matches('/').to_string();
+        }
+    }
+    t.to_string()
+}
+
 /// A title or end card: gold text on near-black, centred. Text shrinks to fit.
+/// A web address is drawn as the bare domain (no `https://`, no trailing slash).
 pub fn draw_card(text: &str, w: u32, h: u32) -> RgbImage {
     use crate::imaging::{draw_text, text_width};
+    let text = bare_url(text);
+    let text = text.as_str();
     let mut img = RgbImage::from_pixel(w, h, Rgb(NEAR_BLACK));
     let mut px = (h.min(w) as f32 * 0.085).max(8.0);
     let max_w = w as f32 * 0.84;

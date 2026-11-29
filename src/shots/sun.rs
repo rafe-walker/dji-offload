@@ -178,6 +178,25 @@ impl Lit {
     }
 }
 
+/// Horizontal and vertical field of view assumed for the camera, degrees.
+pub const HFOV_DEG: f64 = 72.0;
+pub const VFOV_DEG: f64 = 50.0;
+/// How far from the sun's azimuth the camera may point and still catch it
+/// (half the horizontal field of view).
+pub const SUN_AZ_WINDOW_DEG: f64 = HFOV_DEG / 2.0;
+
+/// Is the sun inside the frame (or close enough to flare it) when the camera
+/// faces `heading` with gimbal `pitch` (degrees, negative = down)? True when
+/// the camera is within 36° (half the horizontal field of view) of the sun's azimuth and the sun's elevation is
+/// inside the vertical field of view around the pitch.
+pub fn in_frame(heading: f64, pitch: f64, sun: &SunPos) -> bool {
+    if sun.elevation < -0.833 {
+        return false;
+    }
+    let d = ((heading - sun.azimuth + 540.0).rem_euclid(360.0) - 180.0).abs();
+    d <= SUN_AZ_WINDOW_DEG && (sun.elevation - pitch).abs() <= VFOV_DEG / 2.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +290,28 @@ mod tests {
         assert_eq!(Lit::from(240.0, &down), None);
         assert_eq!(Lit::parse("side-lit"), Some(Lit::SideLit));
         assert_eq!(Lit::parse("backlit"), Some(Lit::Backlit));
+    }
+
+    #[test]
+    fn sun_in_frame_geometry() {
+        let sun = SunPos { elevation: 20.0, azimuth: 200.0, declination: 0.0, eq_time_min: 0.0 };
+        // facing the sun, level-ish: in frame
+        assert!(in_frame(200.0, 0.0, &sun));
+        assert!(in_frame(230.0, 0.0, &sun));
+        // tilted down 10 deg: the top of the frame is at +15, the sun at 20 is above it
+        assert!(!in_frame(200.0, -10.0, &sun));
+        // too far to the side
+        assert!(!in_frame(240.0, 0.0, &sun));
+        // facing away
+        assert!(!in_frame(20.0, 0.0, &sun));
+        // looking steeply down: sun (20 deg up) is outside the 50 deg vertical FOV
+        assert!(!in_frame(200.0, -60.0, &sun));
+        assert!(in_frame(200.0, -5.0, &sun));
+        // across north
+        let n = SunPos { azimuth: 355.0, ..sun };
+        assert!(in_frame(10.0, 0.0, &n));
+        // sun below the horizon never flares
+        let down = SunPos { elevation: -5.0, ..sun };
+        assert!(!in_frame(200.0, 0.0, &down));
     }
 }

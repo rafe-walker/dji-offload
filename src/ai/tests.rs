@@ -131,6 +131,7 @@ fn shot(clip: &str, no: usize, start: f64, dur: f64, kind: Move, conf: f64, ligh
         on_parcel: target,
         sharpness: Some(100.0),
         orbit: (kind == Move::Orbit).then_some(OrbitFit { lat: 31.91, lon: -110.01, radius_m: 30.0, arc_deg: 300.0, aim_off_deg: Some(2.0) }),
+        sun_in_frame: None,
     }
 }
 
@@ -444,6 +445,25 @@ fn ask_returns_text() {
 }
 
 // ---------- heuristic ----------
+
+#[test]
+fn heuristic_penalises_shots_that_face_the_sun() {
+    let mut idx = index();
+    let clean = idx.shots().filter(|s| s.kind != Move::Takeoff && s.kind != Move::Landing && s.kind != Move::Transit && s.dur_s >= 3.0).map(|s| s.id.clone()).collect::<Vec<_>>();
+    assert!(clean.len() >= 2);
+    let best = pick::heuristic(&idx, "f", 1).picks[0].shot.clone();
+    // the best shot now stares into the sun: something else wins, and the score drops
+    let before = idx.shots().find(|s| s.id == best).map(|s| pick::score(s, 100.0)).unwrap();
+    for c in idx.clips.iter_mut() {
+        for s in c.shots.iter_mut().filter(|s| s.id == best) {
+            s.sun_in_frame = Some(1.0);
+        }
+    }
+    let after = idx.shots().find(|s| s.id == best).map(|s| pick::score(s, 100.0)).unwrap();
+    assert!(after < before * 0.3, "{before} -> {after}");
+    let now = pick::heuristic(&idx, "f", 1).picks[0].shot.clone();
+    assert_ne!(now, best);
+}
 
 #[test]
 fn heuristic_avoids_ground_and_transit_and_prefers_good_light() {

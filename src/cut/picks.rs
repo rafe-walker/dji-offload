@@ -136,6 +136,54 @@ pub fn resolve_clip(flight: &Path, stem: &str) -> Result<PathBuf> {
 /// pieces if the preset cannot hold them all, add cards. The renderer trims
 /// whatever still runs over.
 pub fn plan_from_picks(picks: &Picks, flight: &Path, pr: Preset, title: Option<&str>, end: Option<&str>) -> Result<Plan> {
+    // Clip lengths (for filling the preset) come from a header-only ffprobe;
+    // without ffprobe the picks are used exactly as given.
+    let probe = super::find_ffprobe().ok();
+    plan_from_picks_with(picks, flight, pr, title, end, &|p| probe.as_ref().and_then(|ff| super::probe_file(ff, p).ok()).map(|x| x.duration))
+}
+
+/// Longest piece the filler will make out of one pick, seconds.
+const MAX_PIECE: f64 = 8.0;
+
+/// Stretch picks (out first, then in) so the cut fills the preset when the
+/// clips have footage to spare; never past the preset length or `MAX_PIECE`.
+fn fill_to_max(plan: &mut Plan, max_secs: f64, clip_len: &dyn Fn(&Path) -> Option<f64>) {
+    let lens: Vec<Option<f64>> = plan.clips.iter().map(|c| clip_len(&c.src)).collect();
+    for _ in 0..8 {
+        let deficit = max_secs - 0.05 - plan::total_secs(plan);
+        if deficit < 0.2 {
+            return;
+        }
+        // headroom per clip in output seconds
+        let room: Vec<f64> = plan
+            .clips
+            .iter()
+            .zip(&lens)
+            .map(|(c, l)| {
+                let Some(l) = l else { return 0.0 };
+                (((l - c.out).max(0.0) + c.tin) / c.speed).min((MAX_PIECE - plan::clip_out_secs(c)).max(0.0))
+            })
+            .collect();
+        let total_room: f64 = room.iter().sum();
+        if total_room < 0.05 {
+            return;
+        }
+        let give = deficit.min(total_room);
+        for (i, c) in plan.clips.iter_mut().enumerate() {
+            let mut add = give * room[i] / total_room * c.speed; // source seconds
+            if let Some(l) = lens[i] {
+                let after = (l - c.out).max(0.0).min(add);
+                c.out += after;
+                add -= after;
+                c.tin = (c.tin - add).max(0.0);
+            }
+            c.out = (c.out * 10.0).round() / 10.0;
+            c.tin = (c.tin * 10.0).round() / 10.0;
+        }
+    }
+}
+
+pub fn plan_from_picks_with(picks: &Picks, flight: &Path, pr: Preset, title: Option<&str>, end: Option<&str>, clip_len: &dyn Fn(&Path) -> Option<f64>) -> Result<Plan> {
     if picks.picks.is_empty() {
         bail!("picks.json has no picks");
     }
@@ -175,10 +223,11 @@ pub fn plan_from_picks(picks: &Picks, flight: &Path, pr: Preset, title: Option<&
         fps: pr.fps,
         lut: true,
         title: title.filter(|t| !t.trim().is_empty()).map(|t| Card { text: t.trim().into(), secs: pr.card_secs }),
-        end_card: end.filter(|t| !t.trim().is_empty()).map(|t| Card { text: t.trim().into(), secs: pr.card_secs }),
+        end_card: end.filter(|t| !t.trim().is_empty()).map(|t| Card { text: super::bare_url(t), secs: pr.card_secs }),
         clips,
         audio: None,
     };
+    fill_to_max(&mut plan, pr.max_secs, clip_len);
     plan::fit_to_max(&mut plan, pr.max_secs);
     Ok(plan)
 }
@@ -217,6 +266,7 @@ mod tests {
             on_parcel: None,
             sharpness: None,
             orbit: None,
+            sun_in_frame: None,
         }
     }
 
@@ -339,5 +389,31 @@ mod tests {
         };
         let e = plan_from_picks(&picks, d.path(), plan::GBP30, None, None).unwrap_err().to_string();
         assert!(e.contains("DJI_0099_D"), "{e}");
+    }
+
+    #[test]
+    fn short_picks_are_stretched_to_fill_the_preset_without_going_over() {
+        let d = flight_with_clips(&["DJI_0001_D.MP4", "DJI_0002_D.MP4"]);
+        let mk = |clip: &str, role: &str, tin: f64, out: f64| Pick { shot: "s".into(), clip: clip.into(), tin, out, role: role.into(), reason: String::new() };
+        let picks = Picks {
+            version: 1,
+            flight: "f".into(),
+            source: "heuristic".into(),
+            picks: vec![mk("DJI_0001_D", "establish", 10.0, 13.0), mk("DJI_0001_D", "orbit", 30.0, 33.5), mk("DJI_0002_D", "hero", 20.0, 24.0), mk("DJI_0002_D", "detail", 12.0, 15.0), mk("DJI_0001_D", "reveal", 50.0, 53.0), mk("DJI_0002_D", "closer", 5.0, 8.0)],
+            stills: vec![],
+            captions: Default::default(),
+        };
+        let plain = plan_from_picks_with(&picks, d.path(), plan::GBP30, Some("Example Aerials"), Some("example.com"), &|_| None).unwrap();
+        let short = plan::total_secs(&plain);
+        assert!(short < 25.0, "{short}");
+        // clips have plenty of footage: the cut now lands close to 30 s, never over
+        let filled = plan_from_picks_with(&picks, d.path(), plan::GBP30, Some("Example Aerials"), Some("example.com"), &|_| Some(60.0)).unwrap();
+        let t = plan::total_secs(&filled);
+        assert!(t > 29.0 && t <= 30.0 + 1e-6, "{t}");
+        assert!(filled.clips.iter().all(|c| c.tin >= 0.0 && c.out <= 60.0 && c.out - c.tin <= MAX_PIECE + 0.11));
+        // a clip that ends right after the pick cannot be stretched past its end
+        let tight = plan_from_picks_with(&picks, d.path(), plan::GBP30, Some("Example Aerials"), Some("example.com"), &|p| Some(if p.ends_with("DJI_0002_D.MP4") { 25.0 } else { 60.0 })).unwrap();
+        assert!(tight.clips.iter().filter(|c| c.src.ends_with("DJI_0002_D.MP4")).all(|c| c.out <= 25.0 + 1e-9));
+        assert!(plan::total_secs(&tight) <= 30.0 + 1e-6);
     }
 }

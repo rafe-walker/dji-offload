@@ -59,7 +59,9 @@ pub fn score(s: &Shot, max_sharp: f64) -> f64 {
         (Some(x), true) => (x / max_sharp).clamp(0.0, 1.0),
         _ => 0.5,
     };
-    0.30 * s.confidence.clamp(0.0, 1.0) + 0.20 * s.smoothness.unwrap_or(0.5) + 0.15 * sharp + 0.20 * light_score(s.light) + 0.15 * s.on_target.unwrap_or(0.5)
+    let base = 0.30 * s.confidence.clamp(0.0, 1.0) + 0.20 * s.smoothness.unwrap_or(0.5) + 0.15 * sharp + 0.20 * light_score(s.light) + 0.15 * s.on_target.unwrap_or(0.5);
+    // Looking into the sun (disc, flare, washed-out frame): up to 80% off.
+    base * (1.0 - 0.8 * s.sun_in_frame.unwrap_or(0.0).clamp(0.0, 1.0))
 }
 
 fn role_of(m: Move) -> &'static str {
@@ -126,7 +128,7 @@ pub fn heuristic(idx: &ShotIndex, flight: &str, n_picks: usize) -> PicksFile {
         .map(|(i, (s, sc))| {
             let role = roles[i];
             let (a, b) = window(s);
-            let r = format!("{} in {}, score {:.2}{}", s.kind.label(), s.light.map(|l| l.label()).unwrap_or("unknown light"), sc, s.on_target.map(|t| format!(", {:.0}% on target", t * 100.0)).unwrap_or_default());
+            let r = format!("{} in {}, score {:.2}{}", s.kind.label(), s.light.map(|l| l.label()).unwrap_or("unknown light"), sc, s.on_target.map(|t| format!(", {:.0}% on target", t * 100.0)).unwrap_or_default()) + if s.faces_sun() { ", faces the sun" } else { "" };
             let order = ROLES.iter().position(|x| *x == role).unwrap_or(3);
             (order, PickedShot { shot: s.id.clone(), clip: stem(&s.clip), tin: round1(a), out: round1(b), role: role.into(), reason: r })
         })

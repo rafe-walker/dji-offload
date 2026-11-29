@@ -269,6 +269,7 @@ mod tests {
             on_parcel: Some(target),
             sharpness: Some(300.0),
             orbit: None,
+            sun_in_frame: None,
         }
     }
 
