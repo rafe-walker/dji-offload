@@ -18,6 +18,7 @@ const HELP_HTML: &str = include_str!("../../assets/ui/help.html");
 const ABOUT_HTML: &str = include_str!("../../assets/ui/about.html");
 
 /// Sections every page must have, in this order.
+#[cfg_attr(not(test), allow(dead_code))] // checked by the tests
 pub const REQUIRED_SECTIONS: [&str; 3] = ["How to do it", "What you'll see", "If something goes wrong"];
 
 /// Links the About window can open. The web view sends only the key; the
@@ -29,6 +30,7 @@ pub fn link_url(which: &str) -> Option<&'static str> {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(not(test), allow(dead_code))] // `commands` and `menu` are read by the tests
 pub struct Page {
     pub id: String,
     pub title: String,

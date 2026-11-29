@@ -32,6 +32,7 @@ pub const SWEEP: &str = "sweep";
 
 /// Every kind of actionable tray menu item. A per-drive item is listed by its
 /// action name alone (`mirror`, `sweep`).
+#[cfg_attr(not(test), allow(dead_code))] // read by the help tests
 pub const MENU_IDS: &[&str] = &[
     STATUS,
     SHOW_PANEL,
