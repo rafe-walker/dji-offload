@@ -1,9 +1,8 @@
 //! The app is a binary crate with no library target, so the fuzz crate
-//! compiles the app's own source files as modules of a library. This reads
-//! `../src/main.rs`, and for every `mod name;` (except the macOS-only window
-//! code and test helpers) emits `#[path = ".../src/name.rs"] mod name;`.
-//! It also writes the help-page table and version hash the app's build.rs
-//! would, because `help` includes them.
+//! compiles the app's own `src/main.rs` as the body of a library, with every
+//! `mod name;` pointed at its file in `../src`. It also writes the help-page
+//! table and version hash the app's build.rs would, because `help` includes
+//! them.
 
 use std::env;
 use std::fs;
@@ -15,30 +14,27 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let main_rs = fs::read_to_string(root.join("src/main.rs")).expect("../src/main.rs");
 
+    // main.rs itself becomes the library's body: every `mod name;` gets an
+    // explicit path, and everything else (the `Cli`, `ShotEnv` and other items
+    // some modules reach for as `crate::...`) is copied as it is. Modules for
+    // the macOS windows and tests keep their `cfg` attributes, so they are
+    // simply not compiled here.
     let mut app = String::new();
-    let mut attrs: Vec<String> = Vec::new();
     for line in main_rs.lines() {
         let t = line.trim();
-        if t.starts_with("#[") {
-            attrs.push(t.to_string());
-        } else if let Some(name) = t.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) {
-            let skip = attrs.iter().any(|a| a.contains("cfg(test)") || a.contains("target_os = \"macos\"") && !a.contains("not("));
-            if !skip {
-                let file = ["", "/mod"]
-                    .iter()
-                    .map(|s| root.join(format!("src/{name}{s}.rs")))
-                    .find(|p| p.exists())
-                    .unwrap_or_else(|| panic!("no source file for module {name}"));
-                for a in attrs.iter().filter(|a| !a.contains("cfg(")) {
-                    app.push_str(a);
-                    app.push('\n');
-                }
-                app.push_str(&format!("#[path = {:?}]\nmod {name};\n", file.display().to_string()));
-            }
-            attrs.clear();
-        } else if !t.starts_with("//") {
-            attrs.clear();
+        if t.starts_with("//!") {
+            continue;
         }
+        if let Some(name) = t.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) {
+            let file = ["", "/mod"]
+                .iter()
+                .map(|s| root.join(format!("src/{name}{s}.rs")))
+                .find(|p| p.exists())
+                .unwrap_or_else(|| root.join(format!("src/{name}.rs")));
+            app.push_str(&format!("#[path = {:?}]\n", file.display().to_string()));
+        }
+        app.push_str(line);
+        app.push('\n');
     }
     fs::write(out.join("app.rs"), app).unwrap();
 
