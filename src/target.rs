@@ -325,6 +325,32 @@ impl<'a> Aim<'a> {
         };
         (frame * (0.4 + 0.6 * near) * self.range_factor(s) * parcel * confidence).clamp(0.0, 1.0)
     }
+
+    /// Where the target falls in `s`'s frame, as (x, y) from the top-left
+    /// corner, each 0 to 1. `None` when the heading is unknown, the target is
+    /// behind the camera or outside the frame.
+    pub fn frame_position(&self, s: &Shot) -> Option<(f64, f64)> {
+        let pitch = s.gimbal_pitch.filter(|p| p.is_finite());
+        let yaw = s.gimbal_yaw.filter(|y| y.is_finite()).or_else(|| pitch.is_some_and(|p| p <= -75.0).then_some(0.0))?;
+        let p = pitch.unwrap_or(ASSUMED_PITCH);
+        let h = s.rel_alt_m.filter(|a| a.is_finite()).unwrap_or(ASSUMED_ALT_M).max(0.0);
+        let (cx, cy) = self.proj.xy(s.lon, s.lat);
+        let (sy, cyaw) = yaw.to_radians().sin_cos();
+        let (sp, cp) = p.to_radians().sin_cos();
+        let f = (sy * cp, cyaw * cp, sp);
+        let r = (cyaw, -sy, 0.0);
+        let u = cross(r, f);
+        let d = (-cx, -cy, -h);
+        let ahead = dot(d, f);
+        if ahead <= 0.0 {
+            return None;
+        }
+        let (across, along) = footprint_size(1.0, s.focal_35mm, s.width, s.height);
+        let nx = dot(d, r) / ahead / (across / 2.0);
+        let ny = dot(d, u) / ahead / (along / 2.0);
+        let (x, y) = (0.5 + nx / 2.0, 0.5 - ny / 2.0);
+        ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then_some((x, y))
+    }
 }
 
 #[cfg(test)]
@@ -470,5 +496,20 @@ mod tests {
         assert_eq!(r("0043").unwrap(), "DJI_20260428182707_0043_D.JPG");
         assert_eq!(r("42").unwrap(), "DJI_20260428182706_0042_D.JPG");
         assert!(r("0099").is_err() && r("nope.jpg").is_err());
+    }
+
+    #[test]
+    fn frame_position_follows_the_target() {
+        let aim = Aim::new(LAT, LON, true, None);
+        // 100 m south of the target, 50 m up, looking north and down
+        let south = LAT - 100.0 / 111_195.0;
+        let pitch = -(50.0f64 / 100.0).atan().to_degrees();
+        let (x, y) = aim.frame_position(&shot(south, LON, 50.0, pitch, 0.0)).unwrap();
+        assert!((x - 0.5).abs() < 0.02 && (y - 0.5).abs() < 0.02, "{x} {y}");
+        // turned 10 degrees to the left, the target sits right of centre
+        let (x, _) = aim.frame_position(&shot(south, LON, 50.0, pitch, -10.0)).unwrap();
+        assert!(x > 0.6, "{x}");
+        // looking away: not in frame
+        assert!(aim.frame_position(&shot(south, LON, 50.0, pitch, 180.0)).is_none());
     }
 }

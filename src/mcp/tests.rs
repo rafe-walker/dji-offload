@@ -551,7 +551,9 @@ fn share_set_needs_confirm_and_then_writes_a_clean_set() {
     let manifest: Value = serde_json::from_slice(&std::fs::read(share.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["gps_kept"], false);
     let decided = manifest["auto_approved"].as_array().unwrap().len() + manifest["needs_review"].as_array().unwrap().len();
-    assert_eq!(decided, 1, "the one picture is either approved or held for review");
+    // the one picture and its social crops are each either approved or held for review
+    assert_eq!(decided, manifest["items"].as_array().unwrap().len());
+    assert!(decided > 4);
     if !cfg!(target_os = "macos") {
         assert!(!manifest["needs_review"].as_array().unwrap().is_empty(), "no people check on this machine, so it is held for review");
     }

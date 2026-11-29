@@ -10,7 +10,7 @@ menu: []
 
 You took a great picture and want to hand it out: on the free-aerials page, on Google, in a post. But a photo straight from the drone quietly says **which drone took it, its serial number and exactly where you were standing**. This makes a copy that is safe to give away, like photocopying a page and blacking out the private bits first.
 
-Each picture comes out twice (1600 px wide for the web, 2400 px for downloads). Everything the camera wrote into the file is removed. Only this is added: your company name as the photographer, the copyright line with the licence (CC BY 4.0), the link to the free-aerials page, and your caption if you have one. The GPS position is **not** kept unless you ask for it.
+Each picture comes out twice (1600 px wide for the web, 2400 px for downloads), plus four social sizes: square, portrait, story and a link-preview card. They are cropped around the main target if the flight has one (otherwise the middle), are never stretched bigger than the original, and have a thin gold strip with the credit along the bottom. Everything the camera wrote into the file is removed. Only this is added: your company name as the photographer, the copyright line with the licence (CC BY 4.0), the link to the free-aerials page, and your caption if you have one. The GPS position is **not** kept unless you ask for it.
 
 It also looks for **faces, people and what might be number plates** using the Mac's own picture recognition. Anything it spots is marked "needs review" and is left off the approved list. This is a helper to point your eyes at the risky pictures. It is **not a guarantee**, so look at every picture yourself before you publish. It never blurs anything for you.
 
@@ -36,6 +36,8 @@ Useful extras:
 - `--clips`: also make short clips (at most 16 seconds, 1080p, no sound) with a poster picture. Give it a clip file and, if you like, `--clip-start 30 --clip-secs 12`. For a flight folder it cuts the moments chosen in the picks file.
 - `--keep-gps`: keep the position in the pictures (off by default).
 - `--out FOLDER`: put the set somewhere else.
+- `--set open|partner|area`: who may use the pictures. `open` (the default) is CC BY 4.0, free for anyone with credit. `partner --to "Name"` is free with credit for that one partner only, and they may not pass the files on. `area` is free with credit, only to promote local businesses and places (it says Cochise County, Arizona unless you give `--to "Other place"`). A `LICENSE.txt` in plain English goes in the folder, and the same terms are written inside every picture. They are our own simple terms, not legal advice.
+- `--client-ok`: a flight done for a client belongs to the client, so it is **refused** by default. Add this only if the client said yes.
 
 ## What you'll see
 
@@ -44,13 +46,26 @@ A folder `Share/<date>/` inside the flight folder:
 - `stills/`: the pictures, named `aerial-01-1600.jpg`, `aerial-01-2400.jpg` and so on (the camera's file names are not used, because they name the maker).
 - `clips/`: the clips and their posters, if you asked for clips.
 - `manifest.json`: for every file, its size, checksum, caption, credit, licence, and whether it is **approved** or **needs review** and why.
-- `CREDIT.txt`: the credit line and licence link to copy.
+- `social/`: the square, portrait, story and link-preview pictures.
+- `CREDIT.txt` and `LICENSE.txt`: the credit line to copy and the terms in plain English.
+- `public.json`: a tidy list of only the **approved** pictures (names, sizes, caption, description for screen readers, credit, licence, checksum) for the website to read later.
 
 The terminal prints how many are approved and lists the ones to review. Clips always need review, because only one frame of each is checked.
 
 Which camera file became which picture is written to `.dji-offload/share-<date>.json` in the flight folder, outside the shareable folder.
 
+## Check a set later
+
+```
+dji-offload share --check-credits ~/Drone/2026-11-28/Flight-1_1541/Share/2026-11-28
+```
+
+It looks at every picture in the folder and confirms the credit, the licence and the terms are still inside, and that no drone maker or GPS position has crept in (for example after someone re-saved the pictures in another program). If anything is wrong it lists each one and finishes with an error, so you can use it in a script.
+
 ## If something goes wrong
+
+- **"this flight is a client job".** The flight is tagged for a client. Their pictures are theirs, so no free set is made. Use `--client-ok` only if they agreed.
+- **"--set partner needs --to".** Say who the partner is: `--set partner --to "Example Ranch Co"`.
 
 - **Everything says "needs review: not scanned".** The face check only works on a Mac with Swift (`xcode-select --install`). Without it, look at every picture yourself.
 - **"refusing to write a picture that is not clean".** The safety check found something it did not expect in the finished file (for example the maker's name in a caption). Nothing was written for that picture. Change the caption and run again.

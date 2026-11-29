@@ -366,7 +366,7 @@ enum Cmd {
     /// `share ~/Drone/2026-11-28/Flight-1_1541`, `share a.jpg b.jpg --clips`.
     Share {
         /// A flight folder, or JPEGs / clips from one.
-        #[arg(required = true, num_args = 1..)]
+        #[arg(required_unless_present = "check_credits", num_args = 1..)]
         targets: Vec<PathBuf>,
         /// Where to write the set (default: Share/<date> in the flight folder).
         #[arg(long)]
@@ -386,6 +386,20 @@ enum Cmd {
         /// Keep the GPS position in the stills (it is removed by default).
         #[arg(long)]
         keep_gps: bool,
+        /// Licence of the set: open (CC BY 4.0, default), partner (one named
+        /// partner, needs --to) or area (local-area promotion only).
+        #[arg(long = "set", default_value = "open")]
+        licence_set: String,
+        /// Partner name (--set partner) or area name (--set area).
+        #[arg(long)]
+        to: Option<String>,
+        /// Make a set from a client's flight anyway.
+        #[arg(long)]
+        client_ok: bool,
+        /// Instead of making a set, check an existing set folder still has
+        /// the credit and licence and no maker or GPS data.
+        #[arg(long, value_name = "DIR", conflicts_with_all = ["targets", "clips"])]
+        check_credits: Option<PathBuf>,
     },
     /// Check whether the drone, the controller or DJI Fly needs a firmware
     /// update (looks at DJI's release notes at most once a week).
@@ -993,10 +1007,21 @@ fn main() -> Result<()> {
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())
         }
-        Cmd::Share { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps } => {
+        Cmd::Share { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps, licence_set, to, client_ok, check_credits } => {
+            if let Some(dir) = check_credits {
+                let bad = share::check_credits(&dir)?;
+                if bad.is_empty() {
+                    println!("{}: credit, licence and clean metadata on every picture", dir.display());
+                    return Ok(());
+                }
+                for b in &bad {
+                    eprintln!("  {b}");
+                }
+                bail!("{} problem(s) in {}", bad.len(), dir.display());
+            }
             let detector = share::default_detector();
             let env = share::env_for_machine(detector.as_ref());
-            let o = share::Opts { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps };
+            let o = share::Opts { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps, set: share::SetKind::parse(&licence_set)?, to, client_ok };
             let r = share::run(&o, &env, &|l| eprintln!("note: {l}"))?;
             println!("{}", r.out_dir.display());
             println!("{} approved, {} need review (people and plate check: {})", r.manifest.auto_approved.len(), r.manifest.needs_review.len(), r.manifest.detector);

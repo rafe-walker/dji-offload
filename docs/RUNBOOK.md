@@ -1013,3 +1013,30 @@ votes), `src/gui/morning.rs` (the window), `macos.rs` (the LaunchAgent).
   installer for a GitHub Actions runner on the Mac and a workflow template for
   a PRIVATE ops repo that runs `dji-offload nightly` on a schedule. Never
   register it against a public repo; the installer refuses.
+
+### Free set variants, social sizes and checks (`dji-offload share`, part 2)
+
+- **`--set open|partner|area`.** `open` (default) is CC BY 4.0 with the licence
+  URL in `cc:license`. `partner` needs `--to "Name"`: free to use with credit by
+  that partner only, no redistribution. `area` is free with credit for promoting
+  the local area only (`--to` names it, default Cochise County, Arizona). The
+  copyright line, XMP UsageTerms and WebStatement carry the matching terms
+  (no `cc:license` for the two non-CC sets), and `LICENSE.txt` plus `CREDIT.txt`
+  say the same in plain English, marked as Stronghold Precision Aerials' own
+  terms and not legal advice. `manifest.json` records `set` and `to`.
+- **Social sizes** in `social/aerial-NN-<name>.jpg`: square 1080x1080, portrait
+  1080x1350, story 1080x1920 and card 1200x630. The crop is the biggest window of
+  that shape, centred on the flight's target (`choices.json`) projected into the
+  frame with `Aim::frame_position` using the photo's own pointing data, else the
+  image centre. A window smaller than the nominal size is kept as is (never
+  upscaled). Each gets a thin brand-gold strip with the credit, drawn with
+  `imaging::draw_text`. Review status follows the scanned still.
+- **`public.json`** (`free-set-public/1`): the auto-approved stills and social
+  copies only, grouped by picture (slug, caption, alt text, credit, licence,
+  files with variant, size, bytes, sha256). Clips and posters are not listed.
+- **Client guard.** The flight's job comes from the ledger (matched by folder
+  name and date). A flight with a client is refused unless `--client-ok`.
+- **`share --check-credits DIR`.** Every JPEG under DIR must still have the
+  credit (Artist), a copyright line, XMP UsageTerms and WebStatement, and no
+  maker word, unexpected EXIF tag or GPS; `LICENSE.txt` and `CREDIT.txt` must
+  exist. Problems are listed and the exit status is non-zero.
