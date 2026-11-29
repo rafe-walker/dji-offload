@@ -551,6 +551,12 @@ impl App {
         let flights_before = self.prog.flights.len();
         for s in &batch {
             self.prog.apply(&s.msg);
+            // The panel may be behind other windows: always say when the
+            // drone has been cleared (or could not be fully cleared).
+            if let Msg::Ev { e: Event::WipeDone { deleted, bytes, kept, errors } } = &s.msg {
+                let text = wipe_done_text(*deleted, *bytes, *kept, errors.len());
+                std::thread::spawn(move || macos::notify("Drone cleared", &text));
+            }
         }
         self.broadcast(&batch);
         self.history.extend(batch);
@@ -1294,4 +1300,17 @@ mod tests {
         let names: Vec<(&str, bool, bool)> = v.iter().map(|v| (v.name.as_str(), v.source, v.mirror)).collect();
         assert_eq!(names, vec![("T7", false, true), ("Untitled", true, false)]);
     }
+}
+
+/// Notification text after clearing the drone.
+fn wipe_done_text(deleted: usize, bytes: u64, kept: usize, errors: usize) -> String {
+    let gb = bytes as f64 / 1e9;
+    let mut t = format!("Deleted {deleted} checked file{} ({gb:.1} GB) from the drone.", if deleted == 1 { "" } else { "s" });
+    if kept > 0 {
+        t += &format!(" {kept} not yet checked everywhere stay on it.");
+    }
+    if errors > 0 {
+        t += &format!(" {errors} could not be deleted.");
+    }
+    t
 }

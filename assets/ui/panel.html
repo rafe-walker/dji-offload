@@ -99,7 +99,10 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
   function view(S) {
     if (!S.started) return 'idle';
     if (S.wipeQ) return 'wipe';
-    if (S.nothingNew && !S.copyDone) return 'nothing';
+    // Clearing shows its progress and its result even when nothing new was
+    // copied first (the drone held only files already saved).
+    if (S.wipe && !S.wipeDone && !S.end) return 'copy';
+    if (S.nothingNew && !S.copyDone && !S.wipeDone) return 'nothing';
     if (S.jobsQ || S.jobsAnswered || S.finished || S.end) return 'done';
     return 'copy';
   }
@@ -132,7 +135,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
       const q = S.wipeQ, clean = !q.kept.length && !S.failed.length;
       const took = S.copyDone ? ` in ${dj.dur(S.copyDone.seconds)}` : '';
       return [mark('app', 22),
-        h('div', { class: 'grow' }, h('div', { class: 't' }, 'Copy finished'), h('div', { class: 's' }, `${dj.num(q.files)} files${took}`)),
+        h('div', { class: 'grow' }, h('div', { class: 't' }, S.nothingNew && !S.copyDone ? 'Already saved' : 'Copy finished'), h('div', { class: 's' }, S.nothingNew && !S.copyDone ? `${dj.num(q.files)} files on the drone are already on the Mac` : `${dj.num(q.files)} files${took}`)),
         h('span', { class: `badge ${clean ? 'green' : 'amber'}` }, clean ? 'ALL CHECKED' : 'CHECK'), close()];
     }
     if (v === 'done') return doneHead(S);
@@ -287,9 +290,16 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     const cd = S.copyDone;
     const endAt = (S.finished && S.finished.at) || (S.end && S.end.at) || Date.now();
     const tile = (b, s) => h('div', { class: 'card tile' }, h('b', null, b), h('span', null, s));
-    const out = [h('div', { class: 'tiles' },
-      tile(dj.num(cd ? cd.copied : 0), 'files saved'), tile(dj.gb(cd ? cd.bytes : 0), 'GB'),
-      tile(String(S.flights.length), S.flights.length === 1 ? 'flight' : 'flights'), tile(dj.mmss((endAt - S.started) / 1000), 'total time'))];
+    const wd = S.wipeDone;
+    // Nothing new was copied, the drone was only cleared: say what was cleared.
+    const out = [!cd && wd
+      ? h('div', { class: 'tiles' },
+        tile(dj.num(wd.deleted), 'files cleared'), tile(dj.gb(wd.bytes), 'GB freed'),
+        tile(dj.num(wd.kept), 'kept on drone'), tile(dj.mmss((endAt - S.started) / 1000), 'total time'))
+      : h('div', { class: 'tiles' },
+        tile(dj.num(cd ? cd.copied : 0), 'files saved'), tile(dj.gb(cd ? cd.bytes : 0), 'GB'),
+        tile(String(S.flights.length), S.flights.length === 1 ? 'flight' : 'flights'), tile(dj.mmss((endAt - S.started) / 1000), 'total time'))];
+    if (wd && wd.errors && wd.errors.length) out.push(h('div', { class: 'notice warn' }, `${wd.errors.length} file${wd.errors.length === 1 ? '' : 's'} could not be deleted and stay on the drone.`));
     if (!S.jobsQ && S.flights.length) {
       out.push(h('div', { class: 'flights' }, h('div', { class: 'cap' }, S.jobsAnswered ? 'SAVED · BUILDING DELIVERIES' : 'FLIGHTS'),
         S.flights.map((f, i) => flightCard(S, f, i))));
