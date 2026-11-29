@@ -429,10 +429,10 @@ fn capping_shrinks_big_pictures_and_base64_round_trips() {
     assert!(out.len() <= IMAGE_CAP_FOR_TEST);
     let im = image::load_from_memory(&out).unwrap();
     assert!(im.width().max(im.height()) <= 1568);
-    for s in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar"] {
+    for s in [&b""[..], b"a", b"ab", b"abc", b"abcd", b"abcde", b"abcdef"] {
         assert_eq!(unb64(&base64(s)), s);
     }
-    assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    assert_eq!(base64(b"abcdef"), "YWJjZGVm");
 }
 
 #[test]
@@ -498,6 +498,10 @@ fn render_cut_needs_confirm_and_then_renders() {
     let f = fixture();
     let clip = f.flight.join("DJI_20261128154400_0004_D.MP4");
     let real = ffmpeg_clip(&clip, 3);
+    if !real {
+        // the dry run only checks the file exists; no real video is needed
+        write_clip(&f.flight, "DJI_20261128154400_0004_D", 3);
+    }
     let plan = small_plan(&f.flight, "DJI_20261128154400_0004_D.MP4");
     let out_rel = "Cuts/test.mp4";
     let dry = call(ctx_for(&f), "render_cut", json!({"flight": NAME, "plan": plan, "out": out_rel}));
@@ -541,12 +545,16 @@ fn share_set_needs_confirm_and_then_writes_a_clean_set() {
     assert!(!f.flight.join("Share").exists(), "nothing written without confirm");
     let done = call(ctx_for(&f), "share_set", json!({"flight": NAME, "targets": ["DJI_20261128154135_0003_D.JPG"], "confirm": true}));
     let t = ok_text(&done);
-    assert!(t.contains("need review"), "no people check on this machine, so the picture is held for review: {t}");
+    assert!(t.contains("approved") && t.contains("need review"), "{t}");
     let share = std::fs::read_dir(f.flight.join("Share")).unwrap().next().unwrap().unwrap().path();
     assert!(share.join("CREDIT.txt").is_file());
     let manifest: Value = serde_json::from_slice(&std::fs::read(share.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["gps_kept"], false);
-    assert!(!manifest["needs_review"].as_array().unwrap().is_empty());
+    let decided = manifest["auto_approved"].as_array().unwrap().len() + manifest["needs_review"].as_array().unwrap().len();
+    assert_eq!(decided, 1, "the one picture is either approved or held for review");
+    if !cfg!(target_os = "macos") {
+        assert!(!manifest["needs_review"].as_array().unwrap().is_empty(), "no people check on this machine, so it is held for review");
+    }
     // nothing to share
     let empty = call(ctx_for(&f), "share_set", json!({}));
     assert!(is_error(&empty));
