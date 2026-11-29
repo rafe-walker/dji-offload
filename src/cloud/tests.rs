@@ -290,7 +290,12 @@ fn ok(results: Value) -> (u16, String) {
 
 #[test]
 fn first_sync_creates_table_and_upserts_in_a_batch() {
-    let (base, seen) = mock(vec![ok(json!([])), ok(json!([])), ok(json!([]))]);
+    let (base, seen) = mock(vec![
+        ok(json!([])),
+        ok(table_info(&all_columns())),
+        ok(json!([])),
+        ok(json!([])),
+    ]);
     let rep = sync_csv(&d1(&base), &sample_csv(), false, "2026-11-29T00:00:00Z").unwrap();
     assert_eq!(
         (rep.plan.add, rep.plan.update, rep.plan.delete.len()),
@@ -298,7 +303,7 @@ fn first_sync_creates_table_and_upserts_in_a_batch() {
     );
     assert!(rep.line().starts_with("Cloud: 2 added"));
     let s = seen.lock().unwrap();
-    assert_eq!(s.len(), 3);
+    assert_eq!(s.len(), 4, "an up-to-date table gets no ALTER");
     assert!(s.iter().all(|r| r.path
         == format!("/client/v4/accounts/{ACCT}/d1/database/{DB}/query")
         && r.auth == format!("Bearer {TOKEN}")));
@@ -308,16 +313,140 @@ fn first_sync_creates_table_and_upserts_in_a_batch() {
             .unwrap()
             .starts_with("CREATE TABLE IF NOT EXISTS flights")
     );
+    assert_eq!(s[1].body["sql"], "PRAGMA table_info(flights)");
     assert!(
-        s[1].body["sql"]
+        s[2].body["sql"]
             .as_str()
             .unwrap()
             .starts_with("SELECT pk, row_hash")
     );
-    let batch = s[2].body["batch"].as_array().unwrap();
+    let batch = s[3].body["batch"].as_array().unwrap();
     assert_eq!(batch.len(), 2);
     assert_eq!(batch[0]["params"][0], "2026-11-28-1");
-    assert_eq!(batch[0]["params"].as_array().unwrap().len(), 39);
+    assert_eq!(batch[0]["params"].as_array().unwrap().len(), 40);
+    assert!(batch[0]["sql"].as_str().unwrap().contains("\"log_part\""));
+}
+
+fn all_columns() -> Vec<&'static str> {
+    let mut v = vec!["pk"];
+    v.extend(COLUMNS.iter().map(|c| c.0));
+    v.extend(["row_hash", "synced_at"]);
+    v
+}
+
+/// What `PRAGMA table_info(flights)` answers for a table with these columns.
+fn table_info(cols: &[&str]) -> Value {
+    Value::Array(
+        cols.iter()
+            .enumerate()
+            .map(|(i, n)| json!({"cid": i, "name": n, "type": "TEXT", "notnull": 0, "dflt_value": null, "pk": 0}))
+            .collect(),
+    )
+}
+
+#[test]
+fn old_table_gets_log_part_added_once() {
+    let old: Vec<&str> = all_columns()
+        .into_iter()
+        .filter(|c| *c != "log_part")
+        .collect();
+    let rows = rows_from_csv(&sample_csv()).unwrap();
+    let remote = json!([
+        {"pk": rows[0].pk, "row_hash": rows[0].hash},
+        {"pk": rows[1].pk, "row_hash": rows[1].hash},
+    ]);
+    let (base, seen) = mock(vec![
+        ok(json!([])),
+        ok(table_info(&old)),
+        ok(json!([])),
+        ok(remote.clone()),
+    ]);
+    let rep = sync_csv(&d1(&base), &sample_csv(), false, "t").unwrap();
+    assert_eq!(rep.plan.unchanged, 2);
+    let s = seen.lock().unwrap();
+    assert_eq!(s.len(), 4);
+    assert_eq!(
+        s[2].body["sql"],
+        "ALTER TABLE flights ADD COLUMN \"log_part\" TEXT"
+    );
+    drop(s);
+
+    // Next sync: the column is there, so no ALTER.
+    let (base, seen) = mock(vec![
+        ok(json!([])),
+        ok(table_info(&all_columns())),
+        ok(remote),
+    ]);
+    sync_csv(&d1(&base), &sample_csv(), false, "t").unwrap();
+    let s = seen.lock().unwrap();
+    assert_eq!(s.len(), 3);
+    assert!(
+        s.iter()
+            .all(|r| !r.body["sql"].as_str().unwrap_or("").starts_with("ALTER"))
+    );
+    drop(s);
+
+    // Another sync raced us and added it first: not an error.
+    let dup = (200, json!({"success": false, "errors": [{"code": 7500, "message": "duplicate column name: log_part"}], "result": []}).to_string());
+    let (base, _) = mock(vec![ok(table_info(&old)), dup]);
+    assert!(d1(&base).add_missing_columns().unwrap().is_empty());
+    let (base, _) = mock(vec![ok(table_info(&old)), ok(json!([]))]);
+    assert_eq!(d1(&base).add_missing_columns().unwrap(), vec!["log_part"]);
+}
+
+#[test]
+fn old_csv_without_log_part_still_syncs() {
+    let old_cols: Vec<&str> = COLUMNS
+        .iter()
+        .map(|c| c.0)
+        .filter(|c| *c != "log_part")
+        .collect();
+    let old = format!(
+        "{}\n2026-11-28,1{}\n",
+        old_cols.join(","),
+        ",".repeat(old_cols.len() - 2)
+    );
+    let rows = rows_from_csv(&old).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].values.len(), COLUMNS.len());
+    assert_eq!(rows[0].values.last().unwrap(), "");
+    // Same flight in the new format with an empty log_part: same hash, so an
+    // upgrade does not rewrite every row in the cloud.
+    let new = format!(
+        "{}\n{}\n",
+        header_line(),
+        line(&[("date", "2026-11-28"), ("flight", "1")])
+    );
+    assert_eq!(rows_from_csv(&new).unwrap()[0].hash, rows[0].hash);
+}
+
+#[test]
+fn log_part_is_sent_and_changes_the_hash() {
+    let csv = |part: &str| {
+        format!(
+            "{}\n{}\n",
+            header_line(),
+            line(&[
+                ("date", "2026-11-28"),
+                ("flight", "2"),
+                ("minutes", "20"),
+                ("folder", "/x/Flight-2_1600"),
+                ("log_part", part)
+            ])
+        )
+    };
+    let one = &rows_from_csv(&csv("part 1 of 2")).unwrap()[0];
+    let two = &rows_from_csv(&csv("part 2 of 2")).unwrap()[0];
+    let none = &rows_from_csv(&csv("")).unwrap()[0];
+    assert_eq!(one.values[35], "Flight-2_1600");
+    assert_eq!(one.values[36], "part 1 of 2");
+    assert!(one.hash != two.hash && one.hash != none.hash && two.hash != none.hash);
+    let s = upsert_stmt(one, "t");
+    assert_eq!(s.params[1 + 36], "part 1 of 2");
+    assert!(s.sql.contains("\"log_part\"=excluded.\"log_part\""));
+    let mut remote = BTreeMap::new();
+    remote.insert(none.pk.clone(), none.hash.clone());
+    assert_eq!(plan(std::slice::from_ref(one), &remote).update, 1);
 }
 
 #[test]
@@ -327,7 +456,11 @@ fn repeat_sync_writes_nothing_and_stale_rows_are_deleted() {
         {"pk": rows[0].pk, "row_hash": rows[0].hash},
         {"pk": rows[1].pk, "row_hash": rows[1].hash},
     ]);
-    let (base, seen) = mock(vec![ok(json!([])), ok(remote.clone())]);
+    let (base, seen) = mock(vec![
+        ok(json!([])),
+        ok(table_info(&all_columns())),
+        ok(remote.clone()),
+    ]);
     let rep = sync_csv(&d1(&base), &sample_csv(), false, "t").unwrap();
     assert_eq!(
         (rep.plan.add, rep.plan.update, rep.plan.unchanged),
@@ -335,7 +468,7 @@ fn repeat_sync_writes_nothing_and_stale_rows_are_deleted() {
     );
     assert_eq!(
         seen.lock().unwrap().len(),
-        2,
+        3,
         "no write request when nothing changed"
     );
 
@@ -343,6 +476,7 @@ fn repeat_sync_writes_nothing_and_stale_rows_are_deleted() {
     with_old.push(json!({"pk": "2020-01-01-9", "row_hash": "x"}));
     let (base, seen) = mock(vec![
         ok(json!([])),
+        ok(table_info(&all_columns())),
         ok(Value::Array(with_old)),
         ok(json!([])),
     ]);
@@ -350,12 +484,12 @@ fn repeat_sync_writes_nothing_and_stale_rows_are_deleted() {
     assert_eq!(rep.plan.delete, vec!["2020-01-01-9".to_string()]);
     let s = seen.lock().unwrap();
     assert!(
-        s[2].body["batch"][0]["sql"]
+        s[3].body["batch"][0]["sql"]
             .as_str()
             .unwrap()
             .starts_with("DELETE FROM flights WHERE pk IN")
     );
-    assert_eq!(s[2].body["batch"][0]["params"][0], "2020-01-01-9");
+    assert_eq!(s[3].body["batch"][0]["params"][0], "2020-01-01-9");
 }
 
 #[test]
