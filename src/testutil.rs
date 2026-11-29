@@ -9,6 +9,10 @@ use crate::detect::Source;
 use crate::events::{Event, JobChoice, JobQuestion, Ui, WipeAnswer, WipeQuestion};
 use crate::geo::Lookup;
 
+/// Tests that point `DJI_OFFLOAD_HOME` at their own folder hold this, so they
+/// do not trample each other's setting.
+pub static HOME_LOCK: Mutex<()> = Mutex::new(());
+
 /// Records events; answers the wipe question with `wipe_answer` and every
 /// job question with `job_answer`.
 pub struct RecordingUi {

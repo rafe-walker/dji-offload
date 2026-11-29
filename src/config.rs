@@ -234,7 +234,11 @@ impl Config {
                 }
             }
             "low-space" => {
-                self.low_space_warn_gb = value.parse().context("low-space is a number of GB")?;
+                let gb: f64 = value.parse().context("low-space is a number of GB")?;
+                if !gb.is_finite() || gb < 0.0 {
+                    anyhow::bail!("low-space must be 0 or more GB");
+                }
+                self.low_space_warn_gb = gb;
                 format!("Low-space warning under {} GB", self.low_space_warn_gb)
             }
             "eject" => {
@@ -434,6 +438,7 @@ mod tests {
 
     #[test]
     fn upgrade_fills_in_new_settings() {
+        let _guard = crate::testutil::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var("DJI_OFFLOAD_HOME", d.path()) };
         fs::write(d.path().join("config.toml"), "destination = \"/tmp/x\"\nflight_gap_minutes = 12\n").unwrap();

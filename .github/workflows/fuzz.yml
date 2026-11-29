@@ -1,0 +1,54 @@
+name: fuzz
+
+# Not on every PR: a weekly run (and on demand) of each cargo-fuzz target for
+# 60 seconds on nightly. A PR that touches fuzz/ (or this file) only gets a
+# 10 second run per target, to prove the targets still build and start. The targets are in fuzz/ and cover the parsers that
+# take outside input (SRT, MP4 header, parcel geometry, flight-log CSV, config,
+# KML, flight grouping).
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  pull_request:
+    paths:
+      - "fuzz/**"
+      - ".github/workflows/fuzz.yml"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds to run each target
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [srt, mp4_moov, parcels, log_csv, config_set, kml, flights]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            fuzz/target
+          key: fuzz-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'fuzz/Cargo.toml', 'fuzz/build.rs') }}
+          restore-keys: fuzz-${{ runner.os }}-
+      - name: Keep fuzz/Cargo.toml in step with the app's dependencies
+        run: python3 fuzz/sync_deps.py
+      - name: Fuzz ${{ matrix.target }}
+        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ inputs.seconds || (github.event_name == 'pull_request' && '10' || '60') }} -rss_limit_mb=2048
+      - name: Keep the crashing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore

@@ -12,6 +12,8 @@ use crate::video::SrtFrame;
 
 /// Samples per second.
 pub const HZ: f64 = 10.0;
+/// Longest clip a series is built for (4 hours; a battery lasts well under one).
+pub const MAX_CLIP_SECS: f64 = 4.0 * 3600.0;
 /// Half-window (samples) for velocities and smoothed rates: ±0.5 s.
 const HALF: usize = 5;
 /// Half-window (samples) of the trend that jitter is measured against: ±1 s.
@@ -120,7 +122,8 @@ fn median_filter(v: &[Option<f64>], half: usize) -> Vec<Option<f64>> {
 /// Build the series of a clip. `frames` in time order; `secs` the clip
 /// length when known (else the SRT's end).
 pub fn build(frames: &[SrtFrame], secs: Option<f64>, logs: Option<&LogLookup>) -> Series {
-    let secs = secs.filter(|s| s.is_finite() && *s > 0.0).or_else(|| frames.last().map(|f| f.end_ms as f64 / 1000.0)).unwrap_or(0.0);
+    // A corrupt header or SRT must not ask for an hours-long series.
+    let secs = secs.filter(|s| s.is_finite() && *s > 0.0).or_else(|| frames.last().map(|f| f.end_ms as f64 / 1000.0)).unwrap_or(0.0).min(MAX_CLIP_SECS);
     let n = (secs * HZ).floor() as usize + 1;
     let mut s = Series {
         secs,

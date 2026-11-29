@@ -52,6 +52,8 @@ mod stills;
 mod target;
 mod term_ui;
 #[cfg(test)]
+mod proptests;
+#[cfg(test)]
 mod testutil;
 mod video;
 mod share;

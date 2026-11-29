@@ -1,3 +1,7 @@
 /target
 .DS_Store
 *.partial
+/tests/ui/node_modules
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts

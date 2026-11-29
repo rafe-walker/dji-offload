@@ -115,6 +115,10 @@ pub fn ask(files: usize, bytes: u64) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
+    if crate::jobs::noninteractive() {
+        eprintln!("Not asking to wipe the drone (DJI_OFFLOAD_NONINTERACTIVE is set): files stay on the drone.");
+        return false;
+    }
     let script = format!(
         "display dialog \"All {files} files ({}) are verified on your Mac. Delete them from the drone?\" \
          with title \"Drone offload\" buttons {{\"Keep on drone\", \"Wipe drone\"}} \
