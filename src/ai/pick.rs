@@ -59,7 +59,9 @@ pub fn score(s: &Shot, max_sharp: f64) -> f64 {
         (Some(x), true) => (x / max_sharp).clamp(0.0, 1.0),
         _ => 0.5,
     };
-    0.30 * s.confidence.clamp(0.0, 1.0) + 0.20 * s.smoothness.unwrap_or(0.5) + 0.15 * sharp + 0.20 * light_score(s.light) + 0.15 * s.on_target.unwrap_or(0.5)
+    let base = 0.30 * s.confidence.clamp(0.0, 1.0) + 0.20 * s.smoothness.unwrap_or(0.5) + 0.15 * sharp + 0.20 * light_score(s.light) + 0.15 * s.on_target.unwrap_or(0.5);
+    // Looking into the sun (disc, flare, washed-out frame): up to 80% off.
+    base * (1.0 - 0.8 * s.sun_in_frame.unwrap_or(0.0).clamp(0.0, 1.0))
 }
 
 fn role_of(m: Move) -> &'static str {
@@ -91,17 +93,57 @@ fn window(s: &Shot) -> (f64, f64) {
     }
 }
 
-/// Pick from the shot index by score, with variety, no ground moves.
+/// Enough picks to fill the longest preset (yt60); `cut` trims per preset.
+pub const FILL_SECS: f64 = 60.0;
+/// Most picks the filling picker returns.
+const MAX_FILL_PICKS: usize = 16;
+
+/// Pick from the shot index by score, with variety, no ground moves, at most
+/// `n_picks` shots.
+#[cfg(test)]
 pub fn heuristic(idx: &ShotIndex, flight: &str, n_picks: usize) -> PicksFile {
-    let all: Vec<&Shot> = idx.shots().filter(|s| usable(s)).collect();
-    let max_sharp = all.iter().filter_map(|s| s.sharpness).fold(0.0, f64::max);
-    let mut left: Vec<(&Shot, f64)> = all.iter().map(|s| (*s, score(s, max_sharp))).collect();
+    heuristic_with(idx, flight, n_picks, f64::INFINITY)
+}
+
+/// Like `heuristic`, but keeps picking until the windows add up to about
+/// `secs` of footage (or the footage runs out), so a short preset can drop
+/// the weakest picks and a long one has enough to use.
+pub fn heuristic_for_secs(idx: &ShotIndex, flight: &str, secs: f64) -> PicksFile {
+    heuristic_with(idx, flight, MAX_FILL_PICKS, secs)
+}
+
+/// Shots to choose from, with a score multiplier. Good shots first; when they
+/// add up to very little (a short flight, or mostly transit), steadier
+/// transit and short shots come in, and as a last resort take-off/landing.
+fn candidates(idx: &ShotIndex) -> Vec<(&Shot, f64)> {
+    let all: Vec<&Shot> = idx.shots().collect();
+    let secs = |v: &[(&Shot, f64)]| v.iter().map(|(s, _)| window(s).1 - window(s).0).sum::<f64>();
+    let mut out: Vec<(&Shot, f64)> = all.iter().filter(|s| usable(s)).map(|s| (*s, 1.0)).collect();
+    if secs(&out) < 15.0 {
+        let have: HashSet<&str> = out.iter().map(|(s, _)| s.id.as_str()).collect();
+        out.extend(all.iter().filter(|s| !have.contains(s.id.as_str()) && !matches!(s.kind, Move::Takeoff | Move::Landing) && s.dur_s >= 2.0).map(|s| (*s, 0.6)));
+    }
+    if secs(&out) < 8.0 {
+        let have: HashSet<&str> = out.iter().map(|(s, _)| s.id.as_str()).collect();
+        out.extend(all.iter().filter(|s| !have.contains(s.id.as_str()) && s.dur_s >= 3.0).map(|s| (*s, 0.4)));
+    }
+    out
+}
+
+fn heuristic_with(idx: &ShotIndex, flight: &str, n_picks: usize, fill_secs: f64) -> PicksFile {
+    let all = candidates(idx);
+    let max_sharp = all.iter().filter_map(|(s, _)| s.sharpness).fold(0.0, f64::max);
+    let mut left: Vec<(&Shot, f64)> = all.iter().map(|(s, m)| (*s, score(s, max_sharp) * m)).collect();
     let mut chosen: Vec<(&Shot, f64)> = Vec::new();
+    let mut have_secs = 0.0;
     // Greedy: each pick of an already-used move is worth 25% less.
-    while chosen.len() < n_picks && !left.is_empty() {
+    while chosen.len() < n_picks && have_secs < fill_secs && !left.is_empty() {
         let adj = |(s, sc): &(&Shot, f64)| sc * 0.75f64.powi(chosen.iter().filter(|(c, _)| c.kind == s.kind).count() as i32);
         let i = (0..left.len()).max_by(|a, b| adj(&left[*a]).total_cmp(&adj(&left[*b])).then(left[*b].0.id.cmp(&left[*a].0.id))).unwrap();
-        chosen.push(left.remove(i));
+        let c = left.remove(i);
+        let (a, b) = window(c.0);
+        have_secs += b - a;
+        chosen.push(c);
     }
     let best = chosen.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i);
     let mut roles: Vec<&str> = chosen.iter().map(|(s, _)| role_of(s.kind)).collect();
@@ -126,7 +168,7 @@ pub fn heuristic(idx: &ShotIndex, flight: &str, n_picks: usize) -> PicksFile {
         .map(|(i, (s, sc))| {
             let role = roles[i];
             let (a, b) = window(s);
-            let r = format!("{} in {}, score {:.2}{}", s.kind.label(), s.light.map(|l| l.label()).unwrap_or("unknown light"), sc, s.on_target.map(|t| format!(", {:.0}% on target", t * 100.0)).unwrap_or_default());
+            let r = format!("{} in {}, score {:.2}{}", s.kind.label(), s.light.map(|l| l.label()).unwrap_or("unknown light"), sc, s.on_target.map(|t| format!(", {:.0}% on target", t * 100.0)).unwrap_or_default()) + if s.faces_sun() { ", faces the sun" } else { "" };
             let order = ROLES.iter().position(|x| *x == role).unwrap_or(3);
             (order, PickedShot { shot: s.id.clone(), clip: stem(&s.clip), tin: round1(a), out: round1(b), role: role.into(), reason: r })
         })

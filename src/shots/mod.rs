@@ -27,7 +27,7 @@ use sun::{Light, Lit};
 pub const SHOTS_FILE: &str = ".dji-offload/shots.json";
 pub const SCHEMA: &str = "dji-offload/shots";
 /// Bump when the meaning or shape of the file changes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Shortest shot kept; shorter runs join a neighbour.
 const MIN_SHOT_S: f64 = 2.0;
@@ -170,7 +170,21 @@ pub struct Shot {
     /// Laplacian variance of sampled frames at 320 px (higher is sharper).
     pub sharpness: Option<f64>,
     pub orbit: Option<OrbitFit>,
+    /// Fraction of the shot (0–1) where the sun is in the frame or close
+    /// enough to flare it (added in version 2; absent in older indexes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun_in_frame: Option<f64>,
 }
+
+impl Shot {
+    /// The sun is in frame for a real part of this shot.
+    pub fn faces_sun(&self) -> bool {
+        self.sun_in_frame.is_some_and(|f| f >= SUN_FRAME_MIN)
+    }
+}
+
+/// Share of a shot with the sun in frame that counts as "sun!".
+pub const SUN_FRAME_MIN: f64 = 0.25;
 
 /// One clip's shots.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,7 +225,8 @@ impl ShotIndex {
     pub fn load(flight: &Path) -> Option<ShotIndex> {
         let b = fs::read(Self::path(flight)).ok()?;
         let i: ShotIndex = serde_json::from_slice(&b).ok()?;
-        (i.schema == SCHEMA && i.version == VERSION).then_some(i)
+        // older versions still read: new fields default to "unknown"
+        (i.schema == SCHEMA && (1..=VERSION).contains(&i.version)).then_some(i)
     }
 
     pub fn save(&self, flight: &Path) -> Result<PathBuf> {
@@ -675,6 +690,11 @@ pub fn make_shot(s: &Series, seg: &Segment, clip: &str, no: &str, idx: usize, ct
         (votes[best] > 0).then(|| [Lit::Backlit, Lit::SideLit, Lit::FrontLit][best])
     });
 
+    let sun_in_frame = sun.as_ref().and_then(|sp| {
+        let hits: Vec<bool> = v.iter().step_by(5).filter_map(|p| Some(sun::in_frame(p.cam_yaw?, p.pitch?, sp))).collect();
+        (!hits.is_empty()).then(|| round(hits.iter().filter(|h| **h).count() as f64 / hits.len() as f64, 2))
+    });
+
     let frac = |f: &dyn Fn(&Sample) -> Option<bool>| -> Option<f64> {
         let hits: Vec<bool> = v.iter().step_by(HZ as usize).filter_map(f).collect();
         (!hits.is_empty()).then(|| round(hits.iter().filter(|h| **h).count() as f64 / hits.len() as f64, 2))
@@ -721,6 +741,7 @@ pub fn make_shot(s: &Series, seg: &Segment, clip: &str, no: &str, idx: usize, ct
         on_parcel,
         sharpness: sharp(start_s, end_s).map(|x| round(x, 0)),
         orbit,
+        sun_in_frame,
     }
 }
 
@@ -940,7 +961,7 @@ pub fn table(shots: &[&Shot]) -> String {
             format!("{:.0} mph", mph(s.speed_ms)),
             s.smoothness.map(|x| format!("{x:.2}")).unwrap_or_else(|| "-".into()),
             s.light.map(|l| l.label()).unwrap_or("-"),
-            s.lit.map(|l| l.label()).unwrap_or("-"),
+            if s.faces_sun() { "sun!" } else { s.lit.map(|l| l.label()).unwrap_or("-") },
             pct(s.on_target),
             pct(s.on_parcel),
             s.sharpness.map(|x| format!("{x:.0}")).unwrap_or_else(|| "-".into()),
@@ -1184,6 +1205,22 @@ mod tests {
     }
 
     #[test]
+    fn sun_in_frame_from_heading_and_pitch() {
+        let ctx = Ctx { aim: None, utc_offset_min: -420, width: None, height: None };
+        // 22:41 UTC: sun in the south-west, ~16 deg up. Camera looking at it, nearly level.
+        let into = shots_of(&series(12.0, &|_| st(60.0, 60.0, 40.0, -5.0, 225.0)), "a", "0001", &ctx, &|_, _| None);
+        assert!(into[0].sun_in_frame.unwrap() > 0.9 && into[0].faces_sun(), "{:?}", into[0]);
+        assert!(table(&[&into[0]]).contains("sun!"));
+        // same heading but tilted well down: the sun is above the frame
+        let down = shots_of(&series(12.0, &|_| st(60.0, 60.0, 40.0, -50.0, 225.0)), "a", "0002", &ctx, &|_, _| None);
+        assert_eq!(down[0].sun_in_frame, Some(0.0));
+        assert!(!table(&[&down[0]]).contains("sun!"));
+        // looking away from the sun
+        let away = shots_of(&series(12.0, &|_| st(60.0, 60.0, 40.0, -5.0, 45.0)), "a", "0003", &ctx, &|_, _| None);
+        assert_eq!(away[0].sun_in_frame, Some(0.0));
+    }
+
+    #[test]
     fn shot_numbers_sun_light_and_target() {
         use crate::naming::Site;
         use crate::target::{Aim, Choices};
@@ -1256,8 +1293,10 @@ mod tests {
         assert!(back.is_current(std::slice::from_ref(&clip)));
         fs::write(&clip, b"changed size").unwrap();
         assert!(!back.is_current(std::slice::from_ref(&clip)));
-        // another version is not read
-        fs::write(&p, text.replace("\"version\": 1", "\"version\": 99")).unwrap();
+        // an older version still reads (new fields default to unknown); a newer one does not
+        fs::write(&p, text.replace("\"version\": 2", "\"version\": 1")).unwrap();
+        assert_eq!(ShotIndex::load(d.path()).unwrap().shots().next().unwrap().sun_in_frame, back.shots().next().unwrap().sun_in_frame);
+        fs::write(&p, text.replace("\"version\": 2", "\"version\": 99")).unwrap();
         assert!(ShotIndex::load(d.path()).is_none());
         // the table and summary
         let t = table(&back.shots().collect::<Vec<_>>());

@@ -199,3 +199,14 @@ fn real_ffmpeg_renders_gbp30_and_vertical15_when_available() {
     let e = render(bad, &d.path().join("x.mp4"), None, None, true, &tools).unwrap_err().to_string();
     assert!(e.contains("past the end"), "{e}");
 }
+
+#[test]
+fn urls_on_cards_are_bare_domains() {
+    assert_eq!(bare_url("https://strongholdprecisionaerials.com"), "strongholdprecisionaerials.com");
+    assert_eq!(bare_url(" HTTP://Example.com/ "), "Example.com");
+    assert_eq!(bare_url("https://example.com/free-aerials/"), "example.com/free-aerials");
+    assert_eq!(bare_url("example.com"), "example.com");
+    assert_eq!(bare_url("Example Aerials"), "Example Aerials");
+    // the card is drawn exactly as the bare text would be
+    assert_eq!(draw_card("https://example.com/", 640, 360), draw_card("example.com", 640, 360));
+}

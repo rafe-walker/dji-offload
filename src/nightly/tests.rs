@@ -46,6 +46,8 @@ struct Fake {
     /// Shot durations the fake `shots` step writes.
     shots: Vec<(&'static str, &'static str, f64)>,
     ai: bool,
+    /// Seconds the fake pick covers.
+    pick_secs: f64,
 }
 
 impl Fake {
@@ -58,6 +60,7 @@ impl Fake {
             notes: RefCell::new(Vec::new()),
             spend: Cell::new(0.0),
             shots: vec![("0001-01", "orbit", 40.0), ("0001-02", "reveal", 30.0)],
+            pick_secs: 45.0,
             ai: false,
         }
     }
@@ -105,7 +108,7 @@ impl Host for Fake {
                     version: 1,
                     flight: "f".into(),
                     source: if ai { "ai:claude-test".into() } else { "heuristic".into() },
-                    picks: vec![Pick { shot: "0001-01".into(), clip: "DJI_0001_D".into(), tin: 5.0, out: 11.0, role: "orbit".into(), reason: "nice".into() }],
+                    picks: vec![Pick { shot: "0001-01".into(), clip: "DJI_0001_D".into(), tin: 5.0, out: 5.0 + self.pick_secs, role: "orbit".into(), reason: "nice".into() }],
                     stills: vec![StillPick { clip: "DJI_0001_D".into(), t: 18.44, reason: "golden light".into() }, StillPick { clip: "DJI_9999".into(), t: 1.0, reason: "no such clip".into() }],
                     captions: Captions { gbp_post: "Aerial view <b>today</b>".into(), ..Default::default() },
                 };
@@ -260,6 +263,23 @@ fn a_short_flight_gets_no_yt60() {
     let sum = run(&host, &env(&x, vec![f], NOW)).unwrap();
     assert_eq!(sum.flights[0].drafts.len(), 2);
     assert_eq!(host.count(|s| matches!(s, Step::Cut { preset, .. } if preset == "yt60")), 0);
+}
+
+#[test]
+fn yt60_is_skipped_when_the_picks_cannot_make_it_longer_than_gbp30() {
+    let x = dirs();
+    let f = flight(&x.dest, "2026-11-28", "Flight-1_1827");
+    // plenty of footage, but the picks only add up to 12 s
+    let host = Fake { shots: vec![("0001-01", "orbit", 70.0)], pick_secs: 12.0, ..Fake::new() };
+    let sum = run(&host, &env(&x, vec![f], NOW)).unwrap();
+    assert_eq!(host.count(|s| matches!(s, Step::Cut { preset, .. } if preset == "yt60")), 0);
+    assert!(sum.flights[0].notes.iter().any(|n| n.contains("no yt60")), "{:?}", sum.flights[0].notes);
+    // long enough picks: yt60 is drafted
+    let x = dirs();
+    let f = flight(&x.dest, "2026-11-28", "Flight-1_1827");
+    let host = Fake { shots: vec![("0001-01", "orbit", 70.0)], pick_secs: 45.0, ..Fake::new() };
+    run(&host, &env(&x, vec![f], NOW)).unwrap();
+    assert_eq!(host.count(|s| matches!(s, Step::Cut { preset, .. } if preset == "yt60")), 1);
 }
 
 #[test]

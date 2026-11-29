@@ -20,7 +20,7 @@ Each shot gets a name for the camera move:
 - **hover**, **climb**, **descend**, **transit** (just getting somewhere).
 - **takeoff** and **landing**: always cut from an edit.
 
-It also notes the height, the speed, how **smooth** it is (0 to 1; jerky turns score low), where the **sun** was (golden hour, blue hour, daylight, harsh midday; and backlit, side-lit or front-lit), and how much of the shot shows your **target** or the parcel.
+It also notes the height, the speed, how **smooth** it is (0 to 1; jerky turns score low), where the **sun** was (golden hour, blue hour, daylight, harsh midday; and backlit, side-lit or front-lit), whether the camera was **looking into the sun** (sun in the picture, lens flare), and how much of the shot shows your **target** or the parcel.
 
 ## How to do it
 
@@ -43,9 +43,9 @@ Camera direction comes from the controller's flight logs, so run `dji-offload lo
 
 ## What you'll see
 
-A table with one line per shot: its number (clip and shot, like `0042-03`), start time, length, move, how sure it is, height in feet, speed in mph, smoothness, light, sun direction, and how much shows the target and the parcel. With ffmpeg installed, a sharpness number too.
+A table with one line per shot: its number (clip and shot, like `0042-03`), start time, length, move, how sure it is, height in feet, speed in mph, smoothness, light, sun direction (it says **sun!** when the camera faced the sun for a good part of the shot), and how much shows the target and the parcel. With ffmpeg installed, a sharpness number too.
 
-The list is saved in the flight folder as `.dji-offload/shots.json`, so `find` is instant next time.
+The list is saved in the flight folder as `.dji-offload/shots.json`, so `find` is instant next time. Lists made by older versions still work; they just do not know about **sun!** until you run `dji-offload shots` again. The automatic picker marks shots that face the sun way down, so they are chosen last.
 
 ## If something goes wrong
 
