@@ -234,7 +234,8 @@ pub fn lawnmower(area: &Area, angle_deg: f64, line_gap: f64, step: f64, inset: f
             }
         }
         hits.sort_by(f64::total_cmp);
-        for pair in hits.chunks_exact(2) {
+        for k in 0..hits.len() / 2 {
+            let pair = [hits[2 * k], hits[2 * k + 1]];
             let (mut sa, mut sb) = (pair[0] + inset, pair[1] - inset);
             if sb < sa {
                 if pair[1] - pair[0] < 1.0 {
