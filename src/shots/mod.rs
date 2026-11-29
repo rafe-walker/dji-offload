@@ -11,6 +11,7 @@
 pub mod find;
 pub mod series;
 pub mod sun;
+pub mod windows;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ use sun::{Light, Lit};
 pub const SHOTS_FILE: &str = ".dji-offload/shots.json";
 pub const SCHEMA: &str = "dji-offload/shots";
 /// Bump when the meaning or shape of the file changes.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Shortest shot kept; shorter runs join a neighbour.
 const MIN_SHOT_S: f64 = 2.0;
@@ -179,6 +180,10 @@ pub struct Shot {
     /// enough to flare it (added in version 2; absent in older indexes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sun_in_frame: Option<f64>,
+    /// The usable stretches of the shot (steady flying, no spin or tilt
+    /// sweep), best first (added in version 3; empty when none qualify).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wins: Vec<windows::Window>,
 }
 
 impl Shot {
@@ -249,7 +254,8 @@ impl ShotIndex {
 
     /// Still matches the clips in the folder (same names and sizes).
     pub fn is_current(&self, clips: &[PathBuf]) -> bool {
-        self.clips.len() == clips.len()
+        self.version == VERSION
+            && self.clips.len() == clips.len()
             && self.clips.iter().zip(clips).all(|(c, p)| {
                 p.file_name().is_some_and(|n| n.to_string_lossy() == c.clip) && fs::metadata(p).map(|m| m.len()).ok() == Some(c.size)
             })
@@ -747,6 +753,7 @@ pub fn make_shot(s: &Series, seg: &Segment, clip: &str, no: &str, idx: usize, ct
         sharpness: sharp(start_s, end_s).map(|x| round(x, 0)),
         orbit,
         sun_in_frame,
+        wins: if seg.kind.is_ground() { Vec::new() } else { windows::best(v) },
     }
 }
 
@@ -1326,10 +1333,15 @@ mod tests {
         assert!(back.is_current(std::slice::from_ref(&clip)));
         fs::write(&clip, b"changed size").unwrap();
         assert!(!back.is_current(std::slice::from_ref(&clip)));
-        // an older version still reads (new fields default to unknown); a newer one does not
-        fs::write(&p, text.replace("\"version\": 2", "\"version\": 1")).unwrap();
-        assert_eq!(ShotIndex::load(d.path()).unwrap().shots().next().unwrap().sun_in_frame, back.shots().next().unwrap().sun_in_frame);
-        fs::write(&p, text.replace("\"version\": 2", "\"version\": 99")).unwrap();
+        // an older version still reads (new fields default to unknown) but is
+        // not current, so it gets rebuilt; a newer one does not read
+        let cur = format!("\"version\": {VERSION}");
+        fs::write(&p, text.replace(&cur, "\"version\": 1")).unwrap();
+        let old = ShotIndex::load(d.path()).unwrap();
+        assert_eq!(old.shots().next().unwrap().sun_in_frame, back.shots().next().unwrap().sun_in_frame);
+        fs::write(&clip, b"x".repeat(10)).unwrap();
+        assert!(back.is_current(std::slice::from_ref(&clip)) && !old.is_current(std::slice::from_ref(&clip)));
+        fs::write(&p, text.replace(&cur, "\"version\": 99")).unwrap();
         assert!(ShotIndex::load(d.path()).is_none());
         // the table and summary
         let t = table(&back.shots().collect::<Vec<_>>());

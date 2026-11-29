@@ -13,6 +13,7 @@ use super::cmd::{self, PickJob};
 use super::pick::{self, PicksFile};
 use crate::config::Config;
 use crate::shots::sun::{Light, Lit};
+use crate::shots::windows::Window;
 use crate::shots::{ClipShots, Move, OrbitFit, Shot, ShotIndex};
 
 const KEY: &str = "sk-ant-api03-TESTKEYTESTKEYTESTKEY0123456789";
@@ -132,7 +133,18 @@ fn shot(clip: &str, no: usize, start: f64, dur: f64, kind: Move, conf: f64, ligh
         sharpness: Some(100.0),
         orbit: (kind == Move::Orbit).then_some(OrbitFit { lat: 31.91, lon: -110.01, radius_m: 30.0, arc_deg: 300.0, aim_off_deg: Some(2.0) }),
         sun_in_frame: None,
+        wins: test_wins(kind, start, dur),
     }
+}
+
+/// One steady flying window over the body of a moving shot; none for
+/// hovering, panning or the ground moves (as the real index does).
+fn test_wins(kind: Move, start: f64, dur: f64) -> Vec<Window> {
+    if matches!(kind, Move::Hover | Move::Pan | Move::Takeoff | Move::Landing) || dur < 6.0 {
+        return Vec::new();
+    }
+    let (a, b) = (start + 0.5, (start + 8.5).min(start + dur - 0.5));
+    vec![Window { t_in: a, t_out: b, score: 0.8, speed_ms: 5.0, yaw_dps: 0.5, tilt_dps: 0.0 }]
 }
 
 const CLIP1: &str = "DJI_20261128154130_0001_D.MP4";
@@ -231,7 +243,7 @@ fn success_parses_structured_output_and_logs_usage() {
     assert!(raw["picks"][0].get("in").is_some() && raw["picks"][0].get("out").is_some() && raw["captions"].get("gbp_post").is_some());
     assert_eq!(f.picks.len(), 3, "unknown shot and too-short pick dropped: {:?}", f.picks);
     assert_eq!(f.picks[0].clip, "DJI_20261128154130_0001_D");
-    assert_eq!((f.picks[1].tin, f.picks[1].out), (26.0, 30.0), "clamped into the shot");
+    assert_eq!((f.picks[1].tin, f.picks[1].out), (26.5, 33.5), "snapped to the shot's window");
     assert_eq!(f.picks[2].role, "detail");
     assert_eq!(f.stills.len(), 1);
     assert_eq!(f.captions.youtube_description, "", "caption naming the drone is dropped");
@@ -469,31 +481,58 @@ fn heuristic_penalises_shots_that_face_the_sun() {
 }
 
 #[test]
-fn heuristic_avoids_ground_and_transit_and_prefers_good_light() {
+fn heuristic_avoids_ground_and_prefers_good_light() {
     let idx = index();
     let f = pick::heuristic(&idx, "Flight-1_1541", 6);
     assert_eq!(f.source, "heuristic");
     assert_eq!(f.version, 1);
     let ids: Vec<&str> = f.picks.iter().map(|p| p.shot.as_str()).collect();
-    for banned in ["0001-01", "0001-04", "0002-03"] {
+    for banned in ["0001-01", "0002-03"] {
         assert!(!ids.contains(&banned), "{banned} in {ids:?}");
     }
     assert!(ids.contains(&"0001-02"), "{ids:?}");
+    // steady flying (transit) is footage worth using
+    assert!(ids.contains(&"0001-04"), "{ids:?}");
     // golden-hour reveal beats the harsh midday top-down when only 2 are wanted
     let two = pick::heuristic(&idx, "f", 2);
     assert!(two.picks.iter().all(|p| p.shot != "0002-01"), "{:?}", two.picks);
-    // exactly one hero when 3+ picks, roles in play order, windows inside the shot
+    // exactly one hero when 3+ picks, roles in play order, picks are windows
     assert_eq!(f.picks.iter().filter(|p| p.role == "hero").count(), 1);
     let order: Vec<usize> = f.picks.iter().map(|p| pick::ROLES.iter().position(|r| *r == p.role).unwrap()).collect();
     assert!(order.windows(2).all(|w| w[0] <= w[1]), "{order:?}");
     for p in &f.picks {
         let s = idx.shots().find(|s| s.id == p.shot).unwrap();
-        assert!(p.tin >= s.start_s - 0.05 && p.out <= s.end_s + 0.05 && p.out > p.tin, "{p:?}");
-        assert!(p.out - p.tin <= 6.1);
+        assert!(s.wins.iter().any(|w| (w.t_in, w.t_out) == (p.tin, p.out)), "{p:?} is not a window of {:?}", s.wins);
     }
     assert!(!f.stills.is_empty() && f.stills.len() <= 4);
     assert!(f.stills.iter().all(|s| s.clip.starts_with("DJI_") && !s.clip.ends_with(".MP4")));
     assert!(f.captions.gbp_post.is_empty());
+}
+
+#[test]
+fn hovering_and_spinning_are_never_picked_even_in_perfect_light() {
+    let mut idx = index();
+    for c in &mut idx.clips {
+        c.shots.clear();
+    }
+    // golden light, all on target, long: but no flying windows
+    idx.clips[0].shots.push(shot(CLIP1, 1, 0.0, 20.0, Move::Hover, 1.0, Light::GoldenHour, Some(1.0)));
+    idx.clips[0].shots.push(shot(CLIP1, 2, 20.0, 20.0, Move::Pan, 1.0, Light::GoldenHour, Some(1.0)));
+    let f = pick::heuristic(&idx, "f", 6);
+    assert!(f.picks.is_empty(), "{:?}", f.picks);
+    // and a plain midday pass is still taken over them
+    idx.clips[0].shots.push(shot(CLIP1, 3, 40.0, 20.0, Move::Transit, 0.6, Light::MiddayHarsh, Some(0.0)));
+    let f = pick::heuristic(&idx, "f", 6);
+    assert_eq!(f.picks.iter().map(|p| p.shot.as_str()).collect::<Vec<_>>(), ["0001-03"]);
+    // the AI can't sneak a hover in either
+    let v = json!({"picks": [
+        {"shot": "0001-01", "in": 2.0, "out": 9.0, "role": "hero", "reason": "pretty hover"},
+        {"shot": "0001-03", "in": 40.0, "out": 49.0, "role": "establish", "reason": "pass"}
+    ], "stills": [], "captions": {}});
+    let (p, warn) = pick::validate(&v, &idx, "f", "ai:test").unwrap();
+    assert_eq!(p.picks.len(), 1);
+    assert_eq!((p.picks[0].tin, p.picks[0].out), (40.5, 48.5));
+    assert!(warn.iter().any(|w| w.contains("0001-01") && w.contains("not a steady flying window")), "{warn:?}");
 }
 
 #[test]
