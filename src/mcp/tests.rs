@@ -260,7 +260,7 @@ fn tools_list_has_valid_schemas() {
     let out = session(ctx, &lines);
     let tools = out[1]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for want in ["list_flights", "index_flight", "find_shots", "see", "grab_still", "render_cut", "pick_shots", "share_set", "plan_mission", "firmware_status"] {
+    for want in ["list_flights", "index_flight", "find_shots", "see", "grab_still", "render_cut", "pick_shots", "share_set", "plan_mission", "firmware_status", "morning_drafts"] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
     let mut sorted = names.clone();
@@ -692,4 +692,30 @@ fn print_config_gives_pasteable_json_and_command() {
     assert!(with_root.contains("--root '/Volumes/T7/Drone'"), "{with_root}");
     assert!(with_root.contains(r"'/opt/it'\''s/dji-offload'"), "{with_root}");
     assert!(with_root.contains(r#""--root""#));
+}
+
+#[test]
+fn morning_drafts_reports_the_latest_review_read_only() {
+    let f = fixture();
+    let none = ok_text(&call(ctx_for(&f), "morning_drafts", json!({})));
+    assert!(none.contains("no morning review yet"), "{none}");
+    let day = f.dest.path().join("Drafts").join("2026-11-29");
+    std::fs::create_dir_all(&day).unwrap();
+    let mut r = crate::nightly::review::Review::new("2026-11-29", "2026-11-29 02:40:00");
+    r.upsert(crate::nightly::review::FlightReview {
+        name: NAME.into(),
+        source: "heuristic".into(),
+        ai_cost_usd: 0.0,
+        overview: None,
+        drafts: vec![crate::nightly::review::Draft { preset: "gbp30".into(), file: "a/gbp30.mp4".into(), secs: Some(28.0), picks: vec!["orbit 0001-03".into()] }],
+        stills: vec![],
+        captions: Default::default(),
+        notes: vec![],
+    });
+    r.save(&day).unwrap();
+    let t = ok_text(&call(ctx_for(&f), "morning_drafts", json!({})));
+    let v: Value = serde_json::from_str(&t).unwrap();
+    assert_eq!(v["date"], "2026-11-29");
+    assert_eq!(v["flights"][0]["drafts"][0]["preset"], "gbp30");
+    assert!(v["flights"][0]["drafts"][0]["file"].as_str().unwrap().ends_with("2026-11-29/a/gbp30.mp4"));
 }

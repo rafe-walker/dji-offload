@@ -125,6 +125,9 @@ pub struct Config {
     /// "weekly" checks DJI's release notes at most once a week after an
     /// offload; "off" never checks by itself (`dji-offload firmware` still can).
     pub firmware_check: String,
+    /// Where `nightly` writes the morning review and its drafts. Empty = a
+    /// `Drafts` folder inside `destination` (`~/Drone/Drafts` by default).
+    pub drafts_dir: String,
 }
 
 impl Default for Config {
@@ -162,6 +165,7 @@ impl Default for Config {
             ai_monthly_budget: 150.0,
             ai_per_run_budget: 2.0,
             firmware_check: "weekly".into(),
+            drafts_dir: String::new(),
         }
     }
 }
@@ -180,7 +184,20 @@ pub fn config_path() -> Result<PathBuf> {
     Ok(state_dir()?.join("config.toml"))
 }
 
+/// `~/x` -> `<home>/x`.
+fn expand_home(v: &str) -> PathBuf {
+    match v.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
+        None => PathBuf::from(v),
+    }
+}
+
 impl Config {
+    /// The folder for morning reviews (`drafts-dir`, else `<destination>/Drafts`).
+    pub fn drafts_root(&self) -> PathBuf {
+        if self.drafts_dir.trim().is_empty() { self.destination.join("Drafts") } else { expand_home(self.drafts_dir.trim()) }
+    }
+
     pub fn save(&self) -> Result<()> {
         fs::write(config_path()?, toml::to_string_pretty(self)?)?;
         Ok(())
@@ -372,7 +389,17 @@ impl Config {
                 self.ai_per_run_budget = v;
                 format!("AI per-run limit: ${v:.2}")
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget or ai-per-run-budget"),
+            "drafts-dir" => {
+                let v = value.trim();
+                if v.is_empty() || v.eq_ignore_ascii_case("default") {
+                    self.drafts_dir = String::new();
+                    format!("Drafts go to {}", self.drafts_root().display())
+                } else {
+                    self.drafts_dir = expand_home(v).display().to_string();
+                    format!("Drafts go to {}", self.drafts_dir)
+                }
+            }
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget or drafts-dir"),
         };
         self.save()?;
         Ok(msg)

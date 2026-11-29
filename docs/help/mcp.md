@@ -26,7 +26,7 @@ dji-offload mcp --print-config
 3. **Claude Code:** run the `claude mcp add dji-offload -- ... mcp` line it printed, once.
 4. Ask Claude: "List my recent drone flights."
 
-Claude can only open folders **inside your drone destination folder** (the one in `dji-offload status`). To allow one more folder, such as a drive with old flights, add it when you set things up: `dji-offload mcp --root /Volumes/T7/Drone --print-config` prints a setup that includes it.
+Claude can only open folders **inside your drone destination folder** (the one in `dji-offload status`) and your Drafts folder. To allow one more folder, such as a drive with old flights, add it when you set things up: `dji-offload mcp --root /Volumes/T7/Drone --print-config` prints a setup that includes it.
 
 ## What each tool does
 
@@ -39,6 +39,7 @@ Claude can only open folders **inside your drone destination folder** (the one i
 - **render_cut**: makes a video from a plan or from the picks (30 s, 60 s or vertical). Takes a few minutes.
 - **share_set**: makes the public-safe picture set for your website and posts, with camera details removed. Pictures with people, faces or plates are marked "needs review".
 - **plan_mission**: plans a waypoint mission and shows the route as a picture. It is a **dry run**: it never writes a mission file and never touches the controller.
+- **morning_drafts**: what the overnight `nightly` job made: the newest morning review (draft videos, stills, captions) with file paths, and whether each night worked. Look only; it changes nothing.
 - **firmware_status**: whether the drone, controller or app needs an update, from the last check.
 
 ## The safety covers

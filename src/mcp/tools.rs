@@ -32,7 +32,7 @@ impl Ctx {
 
     /// The allowed folders, resolved (symlinks followed).
     fn roots(&self, cfg: &Config) -> Vec<PathBuf> {
-        std::iter::once(&cfg.destination).chain(self.extra_roots.iter()).filter_map(|p| p.canonicalize().ok()).collect()
+        std::iter::once(cfg.destination.clone()).chain(std::iter::once(cfg.drafts_root())).chain(self.extra_roots.iter().cloned()).filter_map(|p| p.canonicalize().ok()).collect()
     }
 
     /// A path from an argument, checked: no `..`, and once symlinks are
@@ -256,6 +256,15 @@ fn all() -> Vec<Tool> {
             required: &["parcel", "kind"],
             read_only: true,
             run: plan_mission,
+        },
+        Tool {
+            name: "morning_drafts",
+            title: "Morning drafts and overnight status",
+            description: "Read-only: the newest morning review made by the overnight `nightly` job (per flight: overview picture, draft videos, stills, how the shots were picked, captions, notes) with the full paths of the files, plus the overnight job's state (last success, per-flight ok/error). Use see or grab_still to look closer; render_cut to make more.",
+            props: || json!({}),
+            required: &[],
+            read_only: true,
+            run: morning_drafts,
         },
         Tool {
             name: "firmware_status",
@@ -782,4 +791,29 @@ fn firmware_status(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
     let refresh = flag(a, "refresh");
     Ok(vec![text(firmware::command_with(&cfg, refresh, refresh))])
+}
+
+fn morning_drafts(ctx: &Ctx, _a: &Value, _p: &Progress) -> Result<Vec<Value>> {
+    let cfg = ctx.config()?;
+    let root = cfg.drafts_root();
+    let state = state_dir().map(|h| crate::nightly::State::load(&h)).unwrap_or_default();
+    let state_json = json!({"last_success": state.last_success, "flights": state.flights.iter().map(|(k, f)| json!({"flight": k, "status": f.status, "at": f.at, "attempts": f.attempts, "error": f.error})).collect::<Vec<_>>()});
+    let Some((dir, review)) = crate::nightly::review::latest(&root) else {
+        return Ok(vec![text(serde_json::to_string_pretty(&json!({"drafts_folder": root.display().to_string(), "review": null, "note": "no morning review yet (run `dji-offload nightly`)", "nightly": state_json}))?)]);
+    };
+    let at = |rel: &str| dir.join(rel).display().to_string();
+    let flights: Vec<Value> = review
+        .flights
+        .iter()
+        .map(|f| {
+            json!({
+                "flight": f.name, "source": f.source, "ai_cost_usd": f.ai_cost_usd,
+                "overview": f.overview.as_deref().map(at),
+                "drafts": f.drafts.iter().map(|d| json!({"preset": d.preset, "file": at(&d.file), "secs": d.secs, "picks": d.picks})).collect::<Vec<_>>(),
+                "stills": f.stills.iter().map(|s| json!({"file": at(&s.file), "clip": s.clip, "t": s.t, "reason": s.reason})).collect::<Vec<_>>(),
+                "captions": f.captions, "notes": f.notes,
+            })
+        })
+        .collect();
+    Ok(vec![text(serde_json::to_string_pretty(&json!({"drafts_folder": root.display().to_string(), "date": review.date, "generated": review.generated, "flights": flights, "nightly": state_json}))?)])
 }
