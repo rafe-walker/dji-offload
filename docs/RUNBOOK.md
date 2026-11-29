@@ -822,3 +822,28 @@ builds a universal (arm64 + x86_64) macOS binary, attaches it to the release
 and records signed build provenance.
 
 Test fixtures use fictional APNs, addresses and coordinates only.
+
+## 8. Waypoint missions (`dji-offload mission`)
+
+`mission plan` writes a DJI Fly waypoint mission (KMZ with `wpmz/template.kml`
+and `wpmz/waylines.wpml`), a GeoJSON and a PNG map. Phase 1 stops there: the
+file reaches the controller by hand. Pushing over USB (`mission push`, design
+in `src/mission/mod.rs`) needs the controller plugged in and is not built.
+
+- **Delivery.** DJI Fly has no import. Make a placeholder mission in DJI Fly,
+  copy `Android/data/dji.go.v5/files/waypoint/<GUID>/<GUID>.kmz` off the
+  controller (Android File Transfer, or microSD), replace the KMZ keeping the
+  exact name, reopen the mission. Never touch `kmzTemp`.
+- **Header.** `droneInfo`, `payloadInfo` and the `wpml` namespace version are
+  copied from a KMZ DJI Fly wrote (`--template`, else the newest KMZ under
+  `rc-waypoint/` in the data folder). The Mavic 4 Pro values are not published,
+  so without a template they are left out and the plan warns.
+- **Safety.** Refuses (override: `--i-understand`) above 400 ft, outside the
+  parcel (points and legs), above 25 mph, or when the estimate exceeds 60 % of
+  `--battery-min`. Not overridable: over 200 points, speed outside 0.1 to 15 m/s,
+  a non-finite number. Heights are above take-off, not ground.
+- **Format notes.** One action per waypoint; camera tilt is a per-waypoint
+  parameter; headings are always numeric and a literal 0 is written as 1.
+- **Not yet confirmed on a real controller:** tag set accepted by DJI Fly, the
+  smooth-curve turn mode, `waypointGimbalHeadingParam`, `towardPOI` (`--poi-heading`).
+  Diff a written KMZ against one DJI Fly wrote before the first flight.

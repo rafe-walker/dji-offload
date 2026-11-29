@@ -28,6 +28,7 @@ mod logs;
 mod macos;
 mod media;
 mod menu_ids;
+mod mission;
 mod naming;
 mod offload;
 mod outputs;
@@ -325,6 +326,11 @@ enum Cmd {
     /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
     /// `set destination /Volumes/T7/Drone`.
     Set { key: String, value: String },
+    /// Waypoint missions for DJI Fly: plan one over a parcel, list or inspect mission files.
+    Mission {
+        #[command(subcommand)]
+        cmd: mission::MissionCmd,
+    },
 }
 
 #[derive(Subcommand)]
@@ -858,6 +864,7 @@ fn main() -> Result<()> {
             println!("Drones now:    {}", if s.is_empty() { "none".into() } else { s.iter().map(|s| format!("{} at {}", s.model, s.mount.display())).collect::<Vec<_>>().join(", ") });
             Ok(())
         }
+        Cmd::Mission { cmd } => mission::run_cmd(&Config::load()?, cmd),
     }
 }
 
