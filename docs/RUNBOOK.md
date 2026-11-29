@@ -80,7 +80,9 @@ and each file's assignment are stored in the ledger, so:
 - a backup drive plugged in later gets the same folder names.
 
 A folder name is fixed when the flight is first seen:
-`Flight-<n>_<HHMM>[_APN-<apn>]`. If a later download changes which parcel has
+`Flight-<n>_<HHMM>[_APN-<apn>]`, or for a flight with no county parcel
+`Flight-<n>_<HHMM>[_<land>][_<T-R-S>]` such as `Flight-1_1536_State-Trust_T16S-R21E-S12`
+or `..._BLM_T16S-R21E-S12`. If a later download changes which parcel has
 most files, `shoot-info.txt` is updated but the folder name is not.
 
 ### Parcel and city tagging
@@ -99,6 +101,38 @@ most files, `shoot-info.txt` is updated but the folder name is not.
 
 The county's `city` field in the parcel layer is the **owner's mailing city**,
 not the parcel's location, so it is deliberately not used.
+
+### Public land and legal location
+The county layer holds taxable parcels only, so State Trust and federal land
+would come out "no parcel". `parcels update` therefore also downloads four
+public layers, only for Cochise County plus a margin, into the same
+`parcels.db` (each with its own R-tree, about 6 MB in total):
+
+| Layer | Service | Used for |
+| --- | --- | --- |
+| State Trust surface parcels | `gisdata.azland.gov` `ASLD/Arizona_State_Trust_Land_Parcels` layer 0 | lease or parcel number |
+| BLM Surface Management Agency (AZ) | `gis.blm.gov/azarcgis` `lands/BLM_AZ_SMA` layer 0 | who manages the land (BLM, USFS, NPS, DoD, BOR, FWS, tribal, state, private) |
+| BLM field offices | `gis.blm.gov/arcgis` `admin_boundaries/BLM_Natl_AdminUnit_Generalized` layer 3 | "BLM (Tucson Field Office)" |
+| BLM PLSS sections (AZ) | `gis.blm.gov/azarcgis` `cadastral/BLM_AZ_PLSS` layer 2 | `T16S R21E Sec 12` |
+
+- **Lookup order**, per GPS fix: county parcel; if none, State Trust; if none,
+  SMA. The flight's land manager is the one most fixes landed on. PLSS is read
+  at the flight centre. A flight that has a county parcel is named as before.
+- **Where it shows:** `shoot-info.txt` ("Land manager", "Legal location"),
+  `flight-log.csv` (`land_manager`, `plss`), the Aerial Report facts and
+  `parcels lookup LAT LON`.
+- **Robust download:** pages are retried; a layer that fails keeps its rows from
+  the previous `parcels.db` and the update still succeeds. A failure of the county
+  or city layers keeps the whole old copy, as before. An older database without
+  these tables still works (no land manager, no PLSS) until the next update.
+- The State Trust layer also carries lessee names and billing addresses; the
+  downloader never requests those fields.
+- Not included yet: USGS PAD-US designations (no simple queryable service).
+
+> **Flying note (reminder, not written to client files):** State Trust land is
+> not open to everyone: recreational use generally needs a permit, and trust
+> land can be leased (grazing, farming). Federal land can carry its own drone
+> rules (national parks, wilderness, military airspace). Check before you fly.
 
 ### Copy safety
 - The file streams through a BLAKE3 hasher into `.<name>.partial`, then `fsync`.
@@ -255,7 +289,7 @@ Rebuilt from the ledger after every offload and tag, so they always match:
 | --- | --- |
 | `~/Library/Application Support/dji-offload/config.toml` | Settings (below) |
 | `…/dji-offload/ledger.db` | Copied files, flights, file → flight map |
-| `…/dji-offload/parcels.db` | Offline parcels + city limits (≈ 50–100 MB) |
+| `…/dji-offload/parcels.db` | Offline parcels, city limits and public-land layers (≈ 50–100 MB) |
 | `…/dji-offload/bin/dji-offload` | Binary used by the agent |
 | `~/Library/LaunchAgents/io.github.rafe-walker.dji-offload.plist` | Auto-run agent |
 | `~/Library/Logs/dji-offload.log` | Output of every automatic run |
