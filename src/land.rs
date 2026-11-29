@@ -335,7 +335,7 @@ const LAYERS: [Layer; 4] = [
 fn area_query(offset: f64) -> String {
     let (x0, y0, x1, y1) = AREA;
     format!(
-        "&geometry={x0},{y0},{x1},{y1}&geometryType=esriGeometryEnvelope&inSR=4326\\
+        "&geometry={x0},{y0},{x1},{y1}&geometryType=esriGeometryEnvelope&inSR=4326\
          &spatialRel=esriSpatialRelIntersects&maxAllowableOffset={offset}"
     )
 }
@@ -480,6 +480,13 @@ impl Lookup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn area_query_is_a_clean_url_fragment() {
+        let q = area_query(0.00003);
+        assert!(!q.contains(char::is_whitespace) && !q.contains('\\'), "{q}");
+        assert!(q.contains("inSR=4326&spatialRel="));
+    }
     use crate::flights::Flight;
     use crate::geo::{Parcel, Place, insert_parcels};
     use chrono::NaiveDateTime;
