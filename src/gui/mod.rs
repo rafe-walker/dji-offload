@@ -36,7 +36,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use wry::{WebView, WebViewBuilder};
 
 use crate::config::{self, Brand, Config, state_dir};
-use crate::events::{Event, FlightInfo, JobChoice, WipeAnswer};
+use crate::events::{Event, FlightInfo, JobChoice, Ui, WipeAnswer};
 use crate::{backup, detect, editcopy, geo, ledger, logs, macos, pipeline, term_ui};
 use feed::{Ask, GuiUi, Msg, Stamped};
 
