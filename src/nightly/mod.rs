@@ -37,6 +37,9 @@ pub const MAX_ATTEMPTS: u32 = 3;
 const MAX_STILLS: usize = 6;
 /// A yt60 draft needs this much usable footage.
 pub const YT60_MIN_SECS: f64 = 60.0;
+/// ...and picks adding up to at least this much, or the yt60 would barely
+/// differ from the gbp30 (30 s) draft.
+pub const YT60_MIN_PICK_SECS: f64 = 40.0;
 const KEEP_RUN_FILES: usize = 30;
 
 // ---------- state ----------
@@ -419,8 +422,11 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
     // 4. drafts
     let usable = idx.as_ref().map(usable_secs).unwrap_or(0.0);
     let mut presets = vec!["gbp30", "vertical15"];
-    if usable >= YT60_MIN_SECS {
+    let pick_secs: f64 = picks.picks.iter().map(|p| p.out - p.tin).sum();
+    if usable >= YT60_MIN_SECS && pick_secs >= YT60_MIN_PICK_SECS {
         presets.push("yt60");
+    } else if usable >= YT60_MIN_SECS {
+        notes.push(format!("no yt60 draft: the picks add up to only {pick_secs:.0} s, not much more than the 30 s draft"));
     }
     let pick_text: Vec<String> = picks.picks.iter().map(|p| describe_pick(idx.as_ref(), &p.shot, &p.role)).collect();
     let mut drafts = Vec::new();

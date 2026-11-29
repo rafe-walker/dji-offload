@@ -591,9 +591,30 @@ impl FrameSource {
     /// The frame at `t`, `width` wide.
     pub fn frame(&self, t: f64, width: u32) -> Option<RgbImage> {
         let args = crate::grab::ffmpeg::preview_args(&self.input, t, width, self.lut.as_deref());
+        // 6K originals: hardware decode on a Mac (a proxy is small, so no need);
+        // if that fails the same frame is read in software.
+        if self.hw_decode()
+            && let Some(hw) = hw_args(&args)
+            && let Ok(b) = crate::grab::ffmpeg::run_output(&self.ffmpeg, &hw)
+            && let Ok(i) = image::load_from_memory(&b)
+        {
+            return Some(i.to_rgb8());
+        }
         let b = crate::grab::ffmpeg::run_output(&self.ffmpeg, &args).ok()?;
         image::load_from_memory(&b).ok().map(|i| i.to_rgb8())
     }
+
+    fn hw_decode(&self) -> bool {
+        cfg!(target_os = "macos") && self.label != "proxy"
+    }
+}
+
+/// The same ffmpeg arguments with VideoToolbox decoding, before the input's `-ss`.
+fn hw_args(args: &[String]) -> Option<Vec<String>> {
+    let i = args.iter().position(|a| a == "-ss")?;
+    let mut v = args.to_vec();
+    v.splice(i..i, ["-hwaccel".to_string(), "videotoolbox".to_string()]);
+    Some(v)
 }
 
 /// Sharpness of a frame, measured like the photo checks (luma at 320 px).
@@ -868,6 +889,13 @@ mod tests {
         assert_eq!(sidecar_path(Path::new("/a/b.png")), PathBuf::from("/a/b.see.json"));
         let text = std::fs::read_to_string(&side).unwrap().to_lowercase();
         assert!(!text.contains("mavic") && !text.contains("hasselblad"));
+    }
+
+    #[test]
+    fn hardware_decode_goes_before_the_seek() {
+        let a: Vec<String> = ["-hide_banner", "-nostdin", "-ss", "3.5", "-i", "/c/a.MP4"].iter().map(|x| x.to_string()).collect();
+        let h = hw_args(&a).unwrap();
+        assert_eq!(h.join(" "), "-hide_banner -nostdin -hwaccel videotoolbox -ss 3.5 -i /c/a.MP4");
     }
 
     #[test]
