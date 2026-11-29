@@ -330,16 +330,48 @@ fn contains_ci(hay: &[u8], needle: &str) -> bool {
     hay.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
+/// The parts of a file that can hold metadata: a JPEG's header segments, an
+/// MP4's boxes except `mdat`. Compressed picture data is skipped on purpose:
+/// it is random-looking and would match a short word by chance.
+fn metadata_parts(bytes: &[u8]) -> Vec<&[u8]> {
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        return match jpeg_segments(bytes) {
+            Ok((_, scan)) => vec![&bytes[..bytes.len() - scan.len()]],
+            Err(_) => vec![bytes],
+        };
+    }
+    if bytes.len() > 8 && &bytes[4..8] == b"ftyp" {
+        let mut parts = Vec::new();
+        let mut pos = 0usize;
+        while pos + 8 <= bytes.len() {
+            let size = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+            let (hdr, total) = match size {
+                0 => (8, bytes.len() - pos),
+                1 if pos + 16 <= bytes.len() => (16, u64::from_be_bytes(bytes[pos + 8..pos + 16].try_into().unwrap()) as usize),
+                _ => (8, size),
+            };
+            if total < hdr || pos + total > bytes.len() {
+                return vec![bytes];
+            }
+            if &bytes[pos + 4..pos + 8] != b"mdat" {
+                parts.push(&bytes[pos..pos + total]);
+            }
+            pos += total;
+        }
+        return parts;
+    }
+    vec![bytes]
+}
+
 /// Problems that make a file unsafe to publish (empty = clean).
 pub fn leak_check(bytes: &[u8], keep_gps: bool) -> Vec<String> {
     let mut bad = Vec::new();
-    for w in MAKER_WORDS {
-        if contains_ci(bytes, w) {
-            bad.push("the file still mentions the aircraft maker".to_string());
-            break;
-        }
+    let parts = metadata_parts(bytes);
+    let any = |w: &str| parts.iter().any(|p| contains_ci(p, w));
+    if MAKER_WORDS.iter().any(|w| any(w)) {
+        bad.push("the file still mentions the aircraft maker".to_string());
     }
-    if !keep_gps && (contains_ci(bytes, "GPSLatitude") || contains_ci(bytes, "exif:GPS")) {
+    if !keep_gps && (any("GPSLatitude") || any("exif:GPS")) {
         bad.push("XMP position data present".into());
     }
     if bytes.starts_with(&[0xff, 0xd8])
@@ -1048,6 +1080,19 @@ mod tests {
     }
 
     #[test]
+    fn picture_data_is_not_scanned_for_words() {
+        let jpeg = imaging::encode_jpeg(&RgbImage::new(16, 16), 85).unwrap();
+        let mut noisy = jpeg[..jpeg.len() - 2].to_vec();
+        noisy.extend(b"DJIdjiMavic");
+        noisy.extend([0xff, 0xd9]);
+        assert!(leak_check(&noisy, false).is_empty());
+        let mut head = vec![0xff, 0xd8];
+        head.extend(app_segment(0xe1, b"Exif\0\0DJI"));
+        head.extend(&jpeg[2..]);
+        assert!(!leak_check(&head, false).is_empty());
+    }
+
+    #[test]
     fn gps_only_when_asked() {
         let jpeg = imaging::encode_jpeg(&RgbImage::new(16, 16), 85).unwrap();
         let with = embed_native(&jpeg, &Meta::new(2026, None, Some((31.91, -110.01)))).unwrap();
@@ -1074,7 +1119,7 @@ mod tests {
         for it in &r.manifest.items {
             let b = fs::read(r.out_dir.join(&it.file)).unwrap();
             assert!(leak_check(&b, false).is_empty());
-            assert!(!contains_ci(&b, "dji") && !contains_ci(&b, "FC9999"));
+            assert!(!contains_ci(&b, "FC9999"));
             assert_eq!(it.sha256, sha256_hex(&b));
             assert_eq!(it.bytes, b.len() as u64);
             assert!(!it.file.to_lowercase().contains("dji"));
@@ -1249,23 +1294,13 @@ mod tests {
         o.clips = true;
         o.clip_secs = 30.0;
         o.out = Some(d.path().join("o"));
-        let r = match run(&o, &env(&det, None, Some(ff.clone())), &|_| {}) {
-            Ok(r) => r,
-            Err(e) => {
-                let tmp = d.path().join("diag.mp4");
-                let _ = Command::new(&ff).args(clip_args(&d.path().join("DJI_0042.MP4"), 0.0, 12.0, &tmp)).output();
-                let b = fs::read(&tmp).unwrap_or_default();
-                let at = b.windows(3).position(|w| w.eq_ignore_ascii_case(b"dji")).unwrap_or(0);
-                let ctx = String::from_utf8_lossy(&b[at.saturating_sub(40)..(at + 60).min(b.len())]).to_string();
-                panic!("{e}: context {ctx:?}");
-            }
-        };
+        let r = run(&o, &env(&det, None, Some(ff.clone())), &|_| {}).unwrap();
         let clip = r.manifest.items.iter().find(|i| i.kind == "clip").unwrap();
         assert!(r.manifest.items.iter().any(|i| i.kind == "poster"));
         assert_eq!(clip.review, "needs_review");
         let path = r.out_dir.join(&clip.file);
         let b = fs::read(&path).unwrap();
-        assert!(!contains_ci(&b, "dji"));
+        assert!(leak_check(&b, false).is_empty());
         let secs = crate::video::probe(&path).secs.unwrap();
         assert!(secs <= 16.5 && secs > 10.0, "{secs}");
         let info = Command::new(&ff).args(["-hide_banner", "-i"]).arg(&path).output().unwrap();
