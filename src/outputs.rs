@@ -419,6 +419,10 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
             crate::kml::write_kml(&out.join(format!("{} - Map.kml", safe(&name))), &name, &shots, &kml_parcels, cov)?;
         }
 
+        if job.overlay {
+            notes.push(parcel_lines(&out, &described, parcels.first(), cfg, &file_name));
+        }
+
         let report = build_report(ctx, &name, &described, &parcels, &file_name);
         imaging_report(&out.join(format!("{} - Aerial Report.pdf", safe(&name))), &report)?;
         let skipped = if bad.is_empty() { String::new() } else { format!(" ({} left out)", plural(bad.len(), "flagged photo", "flagged photos")) };
@@ -447,6 +451,45 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
         notes.push(plural(picks.len(), "watermarked library sample", "watermarked library samples"));
     }
     Ok(notes)
+}
+
+/// Subfolder of a client delivery that holds the parcel-line copies.
+const PARCEL_LINES_DIR: &str = "Parcel lines";
+
+/// Write `Parcel lines/<name>_parcel.jpg` for every delivered photo that
+/// shows the main parcel. Photos without pose data, or where the parcel is not
+/// in frame, are skipped. Never fails the build: problems become the note.
+fn parcel_lines(out: &Path, described: &[Described], main: Option<&(crate::geo::Parcel, Vec<crate::geo::Ring>)>, cfg: &Config, file_name: &(dyn Fn(&Described) -> String + Sync)) -> String {
+    let Some((parcel, rings)) = main.filter(|(_, r)| !r.is_empty()) else {
+        return "parcel lines skipped: no parcel outline on file".into();
+    };
+    let dir = out.join(PARCEL_LINES_DIR);
+    let stem = |d: &Described| -> String {
+        let n = file_name(d);
+        Path::new(&n).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(n)
+    };
+    let want: std::collections::BTreeSet<String> = described.iter().map(|d| format!("{}_parcel.jpg", stem(d))).collect();
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            if !want.contains(&e.file_name().to_string_lossy().to_string()) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    let accent = crate::config::hex_rgb(&cfg.brand.accent).unwrap_or([0xB0, 0x8D, 0x57]);
+    let results = imaging::par_map(described, |d| -> bool {
+        let dst = dir.join(format!("{}_parcel.jpg", stem(d)));
+        if dst.exists() {
+            return true;
+        }
+        crate::overlay::render(&d.path, &dst, cfg.delivery_long_edge, rings, &parcel.apn, accent).unwrap_or(false)
+    });
+    let made = results.iter().filter(|r| **r).count();
+    if made == 0 {
+        let _ = fs::remove_dir(&dir);
+        return "parcel lines: the parcel is not visible in any photo".into();
+    }
+    format!("parcel lines drawn on {} of {}", made, plural(described.len(), "photo", "photos"))
 }
 
 fn imaging_report(dst: &Path, r: &report_pdf::Report) -> Result<()> {

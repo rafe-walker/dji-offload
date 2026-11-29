@@ -10,6 +10,8 @@ pub struct Job {
     pub client: Option<String>,
     pub library: bool,
     pub promo: bool,
+    /// Also write `Parcel lines/` copies in the client delivery.
+    pub overlay: bool,
     /// Optional package name, e.g. "Land parcel" or "Aerial Photo + Video".
     pub package: Option<String>,
 }
@@ -34,6 +36,9 @@ impl Job {
         }
         if self.promo {
             parts.push("Promo".into());
+        }
+        if self.overlay {
+            parts.push("Parcel lines".into());
         }
         if let Some(p) = &self.package {
             parts.push(format!("Package: {p}"));

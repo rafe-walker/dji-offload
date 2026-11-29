@@ -312,7 +312,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
   let picks = [];
   function jobsSection(S) {
     const qs = S.jobsQ;
-    picks = qs.map((q) => ({ client: q.preset.client || '', useClient: !!q.preset.client, library: q.preset.library, promo: q.preset.promo }));
+    picks = qs.map((q) => ({ client: q.preset.client || '', useClient: !!q.preset.client, library: q.preset.library, promo: q.preset.promo, overlay: !!q.preset.overlay }));
     const list = h('datalist', { id: 'recent' }, (qs[0] ? qs[0].recent_clients : []).map((c) => h('option', { value: c })));
     return [h('div', { class: 'cap', style: 'margin-top:2px' }, 'WHAT WERE THESE FLIGHTS FOR?'), list, qs.map((q, i) => {
       const f = q.flight, p = picks[i];
@@ -327,14 +327,14 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
       const facts = [`Flight ${f.num}`, dj.counts(f)];
       return h('div', { class: 'card job' },
         h('div', { class: 'q' }, h('span', { style: 'font-weight:600' }, dj.title(f)), h('span', { class: 'muted' }, ` · ${facts.join(' · ')}`)),
-        h('div', { class: 'opts' }, toggle('client', 'Client'), toggle('library', 'Library'), toggle('promo', 'Promo')), input);
+        h('div', { class: 'opts' }, toggle('client', 'Client'), toggle('library', 'Library'), toggle('promo', 'Promo'), toggle('overlay', 'Parcel lines')), input);
     })];
   }
 
   function submitJobs() {
     const choices = picks.map((p) => {
       const client = p.useClient && p.client.trim() ? p.client.trim() : null;
-      return client || p.library || p.promo ? { client, library: p.library, promo: p.promo } : null;
+      return client || p.library || p.promo ? { client, library: p.library, promo: p.promo, overlay: p.overlay } : null;
     });
     for (const b of document.querySelectorAll('#foot button')) b.disabled = true;
     dj.post({ t: 'jobs', choices });
