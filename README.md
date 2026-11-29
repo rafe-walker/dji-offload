@@ -200,6 +200,11 @@ back, `uninstall` removes both.
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
 | `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |
+| `dji-offload set anthropic-key [--remove]` | Store an Anthropic API key in the login Keychain (reads stdin, no echo; `ANTHROPIC_API_KEY` overrides) |
+| `dji-offload ai status` | Key present (never shown), models, this month's estimated spend vs budget |
+| `dji-offload ai pick FLIGHT [--model M] [--dry-run] [--heuristic] [--batch]` | Claude looks at the `see` sheets and shot table and writes `.dji-offload/picks.json` (shots, stills, captions); heuristic fallback with no key or over budget. Frames, never GPS/parcels, are sent |
+| `dji-offload ai batch-status FLIGHT` / `batch-collect FLIGHT` | Check and fetch a half-price Batch API pick |
+| `dji-offload see CLIP\|FLIGHT --ask "question"` | Send the sheet(s) to Claude and print the answer |
 
 Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.

@@ -111,6 +111,17 @@ pub struct Config {
     /// After an offload, make a colour-corrected "Ready to edit" copy of each
     /// D-Log M clip (needs `dlogm_lut` and ffmpeg).
     pub edit_copies: bool,
+    /// Let Claude (Anthropic API) pick shots and write captions: "on", "off",
+    /// or "auto" (on only when an API key is set).
+    pub ai: String,
+    /// Model for quick questions (`see --ask`).
+    pub ai_model_fast: String,
+    /// Model for picking shots and writing captions.
+    pub ai_model_smart: String,
+    /// Stop calling the API when this month's estimated spend (USD) would pass this.
+    pub ai_monthly_budget: f64,
+    /// Refuse a single request estimated above this many USD.
+    pub ai_per_run_budget: f64,
 }
 
 impl Default for Config {
@@ -142,6 +153,11 @@ impl Default for Config {
             rc_cache_warn_gb: 1.5,
             dlogm_lut: String::new(),
             edit_copies: true,
+            ai: "auto".into(),
+            ai_model_fast: crate::ai::DEFAULT_FAST.into(),
+            ai_model_smart: crate::ai::DEFAULT_SMART.into(),
+            ai_monthly_budget: 150.0,
+            ai_per_run_budget: 2.0,
         }
     }
 }
@@ -312,7 +328,39 @@ impl Config {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies or destination"),
+            "ai" => {
+                let v = value.to_lowercase();
+                if !matches!(v.as_str(), "on" | "off" | "auto") {
+                    anyhow::bail!("ai must be on, off or auto (auto = on when an API key is set)");
+                }
+                self.ai = v.clone();
+                format!("AI helper: {v}")
+            }
+            "ai-model-fast" => {
+                self.ai_model_fast = crate::ai::normalise_model_setting(value)?;
+                format!("Fast AI model: {}", self.ai_model_fast)
+            }
+            "ai-model-smart" => {
+                self.ai_model_smart = crate::ai::normalise_model_setting(value)?;
+                format!("Smart AI model: {}", self.ai_model_smart)
+            }
+            "ai-monthly-budget" => {
+                let v: f64 = value.parse().context("ai-monthly-budget is a number of US dollars, e.g. 150")?;
+                if !v.is_finite() || v < 0.0 {
+                    anyhow::bail!("ai-monthly-budget must be 0 or more dollars");
+                }
+                self.ai_monthly_budget = v;
+                format!("AI monthly budget: ${v:.2}")
+            }
+            "ai-per-run-budget" => {
+                let v: f64 = value.parse().context("ai-per-run-budget is a number of US dollars, e.g. 2")?;
+                if !v.is_finite() || v <= 0.0 {
+                    anyhow::bail!("ai-per-run-budget must be more than 0 dollars");
+                }
+                self.ai_per_run_budget = v;
+                format!("AI per-run limit: ${v:.2}")
+            }
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, ai, ai-model-fast, ai-model-smart, ai-monthly-budget or ai-per-run-budget"),
         };
         self.save()?;
         Ok(msg)
