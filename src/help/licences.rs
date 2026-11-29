@@ -21,6 +21,7 @@ pub const THIRD_PARTY: &[(&str, &str)] = &[
     ("rusqlite", "MIT"),
     ("serde", "MIT OR Apache-2.0"),
     ("serde_json", "MIT OR Apache-2.0"),
+    ("sha2", "MIT OR Apache-2.0"),
     ("tao", "Apache-2.0"),
     ("toml", "MIT OR Apache-2.0"),
     ("tray-icon", "MIT OR Apache-2.0"),
