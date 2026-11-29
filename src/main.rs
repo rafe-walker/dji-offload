@@ -3,6 +3,7 @@
 //! they were shot over.
 
 mod backup;
+mod bundle;
 mod config;
 mod copy;
 mod coverage;
@@ -23,13 +24,16 @@ mod media;
 mod naming;
 mod offload;
 mod outputs;
+mod overlay;
 #[allow(dead_code)] // a small general-purpose PDF toolkit; not every primitive is used yet
 mod pdfkit;
 mod pipeline;
+mod pointing;
 mod records;
 mod report;
 mod report_pdf;
 mod space;
+mod stills;
 mod target;
 mod term_ui;
 #[cfg(test)]
@@ -131,6 +135,9 @@ enum Cmd {
         /// Mark for your own marketing.
         #[arg(long)]
         promo: bool,
+        /// Also write parcel-boundary copies of the client photos.
+        #[arg(long)]
+        overlay: bool,
         #[arg(long)]
         package: Option<String>,
         /// Remove all tags first.
@@ -192,10 +199,24 @@ enum Cmd {
         #[command(subcommand)]
         cmd: logs::LogsCmd,
     },
+    /// Pull full-resolution frames out of a video clip (needs ffmpeg; exiftool
+    /// adds GPS and heading): `stills DJI_0042_D.MP4 --at 0:12.4,1:03`.
+    Stills {
+        clip: PathBuf,
+        /// Times into the clip: seconds (12.4), M:SS (1:03) or H:MM:SS; comma-separated.
+        #[arg(long, required = true, value_delimiter = ',')]
+        at: Vec<String>,
+        /// Where to write the JPEGs (default: a Stills folder beside the clip).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// D-Log M to Rec.709 .cube LUT (default: the `dlogm-lut` setting).
+        #[arg(long)]
+        lut: Option<PathBuf>,
+    },
     /// Show settings, destinations and parcel database age.
     Status,
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
-    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`,
+    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`,
     /// `set destination /Volumes/T7/Drone`.
     Set { key: String, value: String },
 }
@@ -398,11 +419,11 @@ fn main() -> Result<()> {
             println!("The menu-bar app is macOS-only. Use `dji-offload run` here.");
             Ok(())
         }
-        Cmd::Tag { folder, client, library, promo, package, clear, ask } => {
+        Cmd::Tag { folder, client, library, promo, overlay, package, clear, ask } => {
             let cfg = Config::load()?;
             let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
             let (flight, place, dir) = find_flight(&cfg, &ledger, &folder)?;
-            let mut job = if clear { jobs::Job::default() } else { ledger.job(flight.date, flight.num)?.unwrap_or_default() };
+            let mut job = if clear { jobs::Job::default() } else { ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job { overlay: cfg.overlay, ..jobs::Job::default() }) };
             if ask {
                 let label = format!("Flight {} on {}", flight.num, flight.date);
                 job = jobs::ask(&label, &ledger.recent_clients(8)?, &job).context("cancelled")?;
@@ -412,6 +433,7 @@ fn main() -> Result<()> {
             }
             job.library |= library;
             job.promo |= promo;
+            job.overlay |= overlay;
             if package.is_some() {
                 job.package = package;
             }
@@ -505,7 +527,7 @@ fn main() -> Result<()> {
             if let Some(n) = ch.exclude.iter().find(|n| ch.is_cover(n) || ch.is_featured(n)) {
                 bail!("{n} is both left out and chosen as the cover or a feature; drop it from one");
             }
-            let mut job = ledger.job(flight.date, flight.num)?.unwrap_or_default();
+            let mut job = ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job { overlay: cfg.overlay, ..jobs::Job::default() });
             if let Some(c) = client.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
                 job.client = Some(c);
                 ledger.set_job(flight.date, flight.num, &job)?;
@@ -535,6 +557,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Logs { cmd } => logs::run_cmd(cmd),
+        Cmd::Stills { clip, at, out, lut } => stills::run(&stills::Opts { clip, at, out, lut }, &Config::load()?),
         Cmd::Set { key, value } => {
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())
@@ -562,6 +585,7 @@ fn main() -> Result<()> {
             println!("Flight gap:    {} min", cfg.flight_gap_minutes);
             println!("Flight split:  {}", if cfg.flight_split_meters == 0 { "off".into() } else { format!("{} m", cfg.flight_split_meters) });
             println!("Wipe drone:    {}", cfg.wipe_after_offload);
+            println!("Parcel lines:  {} by default", if cfg.overlay { "on" } else { "off" });
             match open_lookup(&cfg) {
                 Some(l) => println!("Parcels:       local copy from {}", l.updated().unwrap_or_default()),
                 None => println!("Parcels:       not downloaded (dji-offload parcels update)"),

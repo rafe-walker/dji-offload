@@ -129,6 +129,14 @@ fn exif_altitude(ex: &exif::Exif) -> Option<f64> {
     alt.is_finite().then_some(if below { -alt } else { alt })
 }
 
+/// Gimbal roll in degrees from a photo's XMP (`GimbalRollDegree`), if written.
+pub(crate) fn read_gimbal_roll(path: &Path) -> Option<f64> {
+    let mut head = Vec::new();
+    File::open(path).ok()?.take(XMP_SCAN_BYTES).read_to_end(&mut head).ok()?;
+    let xmp = String::from_utf8_lossy(xmp_packet(&head)?).into_owned();
+    xmp_number(&xmp, "drone-dji:GimbalRollDegree").filter(|v| v.is_finite())
+}
+
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
@@ -359,7 +367,7 @@ const SECTOR_NAMES: [[&str; 3]; 3] = [
 
 /// Equirectangular projection to metres around a reference point. x east, y north.
 #[derive(Clone, Copy)]
-struct Proj {
+pub(crate) struct Proj {
     lon0: f64,
     lat0: f64,
     kx: f64,
@@ -367,11 +375,11 @@ struct Proj {
 }
 
 impl Proj {
-    fn new(lon0: f64, lat0: f64) -> Self {
+    pub(crate) fn new(lon0: f64, lat0: f64) -> Self {
         let ky = R_EARTH * std::f64::consts::PI / 180.0;
         Proj { lon0, lat0, kx: ky * lat0.to_radians().cos(), ky }
     }
-    fn xy(&self, lon: f64, lat: f64) -> (f64, f64) {
+    pub(crate) fn xy(&self, lon: f64, lat: f64) -> (f64, f64) {
         ((lon - self.lon0) * self.kx, (lat - self.lat0) * self.ky)
     }
 }
@@ -730,6 +738,9 @@ pub struct TrackPoint {
     pub yaw: Option<f64>,
     pub pitch: Option<f64>,
     pub rel_alt_m: Option<f64>,
+    /// Camera local clock time of the sample (the `.SRT` timestamp line), used
+    /// to join it to the controller flight log.
+    pub time: Option<chrono::NaiveDateTime>,
 }
 
 /// A side needs at least this many samples (seconds of footage) to count as filmed.

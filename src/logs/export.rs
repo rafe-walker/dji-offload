@@ -284,7 +284,7 @@ mod tests {
                 land: None,
                 plss: None,
             },
-            job: Job { client: Some("Example Realty, LLC".into()), library: true, promo: false, package: None },
+            job: Job { client: Some("Example Realty, LLC".into()), library: true, promo: false, overlay: false, package: None },
             folder: "/Users/x/Drone/2026-04-28/Flight-1_1827".into(),
         }
     }

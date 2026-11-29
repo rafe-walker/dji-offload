@@ -82,6 +82,9 @@ impl OpenLog for Opened {
                 warn: !f.app.warn.is_empty(),
                 rth,
                 home,
+                gimbal_pitch: f.gimbal.pitch,
+                gimbal_yaw: f.gimbal.yaw,
+                heading: f.osd.yaw,
             });
         }
         Ok(out)

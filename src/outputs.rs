@@ -133,7 +133,7 @@ pub fn photos_in(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Blur/exposure, coverage and the KML map for one flight folder.
-pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Lookup>) -> Result<FieldReport> {
+pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Lookup>, logs: Option<&crate::pointing::LogLookup>) -> Result<FieldReport> {
     let photos = media_in(dir, &[".JPG", ".JPEG"]);
     let videos = media_in(dir, &[".MP4", ".MOV"]);
     let photo_shots: Vec<Shot> = photos.iter().filter_map(|p| coverage::read_shot(p)).collect();
@@ -151,7 +151,7 @@ pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Look
         }
     }
     let main_rings = parcels.first().map(|(_, _, rings)| rings.as_slice());
-    let video = (!videos.is_empty()).then(|| video::analyze(&videos, main_rings));
+    let video = (!videos.is_empty()).then(|| video::analyze(&videos, main_rings, logs));
     let mainly_video = video.as_ref().is_some_and(|v| v.clips.len() >= photos.len());
     // Photo coverage ignores clips, and is not asked of a flight that is mostly video.
     let cov = main_rings
@@ -493,6 +493,23 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
         }
         let web = out.join("Photos (web)");
         fs::create_dir_all(&web)?;
+        // A delivered name can pass to another photo when the picks change
+        // (numbers shift): drop copies made from a different original, so no
+        // web or parcel-line copy keeps showing a photo that was left out.
+        let previous: std::collections::BTreeMap<String, String> = fs::read_to_string(dir.join("delivery-names.csv"))
+            .unwrap_or_default()
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(','))
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        for d in described {
+            let n = file_name(d);
+            if previous.get(&n).is_some_and(|o| *o != file_of(&d.path)) {
+                let _ = fs::remove_file(web.join(&n));
+                let _ = fs::remove_file(out.join(PARCEL_LINES_DIR).join(parcel_copy_name(&n)));
+            }
+        }
         // Remove web copies from an earlier naming scheme.
         let want: std::collections::BTreeSet<String> = described.iter().map(file_name).collect();
         for e in fs::read_dir(&web)?.flatten() {
@@ -539,6 +556,14 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
         let cov = ctx.checks.and_then(|c| c.coverage.as_ref());
         if !shots.is_empty() {
             crate::kml::write_kml(&out.join(format!("{} - Map.kml", safe(name))), name, &shots, &kml_parcels, cov)?;
+        }
+
+        if job.overlay {
+            // Only the photos actually delivered (choices applied), drawn
+            // with the main parcel's outline.
+            let apn = ctx.place.main().map(|p| p.apn.as_str());
+            let main = parcels.iter().find(|(p, _)| Some(p.apn.as_str()) == apn);
+            notes.push(parcel_lines(&out, described, main, cfg, &file_name));
         }
 
         let report = build_report(ctx, &sel, &file_name);
@@ -659,6 +684,48 @@ pub fn write_chooser(ctx: &BuildCtx) -> Result<PathBuf> {
 }
 
 const CHOOSER_HTML: &str = include_str!("choose.html");
+
+
+/// Subfolder of a client delivery that holds the parcel-line copies.
+const PARCEL_LINES_DIR: &str = "Parcel lines";
+
+/// `<stem>_parcel.jpg`: the parcel-line copy of the delivered photo `delivered`.
+fn parcel_copy_name(delivered: &str) -> String {
+    let stem = Path::new(delivered).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| delivered.to_string());
+    format!("{stem}_parcel.jpg")
+}
+
+/// Write `Parcel lines/<name>_parcel.jpg` for every delivered photo that
+/// shows the main parcel. Photos without pose data, or where the parcel is not
+/// in frame, are skipped. Never fails the build: problems become the note.
+fn parcel_lines(out: &Path, described: &[Described], main: Option<&(crate::geo::Parcel, Vec<crate::geo::Ring>)>, cfg: &Config, file_name: &(dyn Fn(&Described) -> String + Sync)) -> String {
+    let Some((parcel, rings)) = main.filter(|(_, r)| !r.is_empty()) else {
+        return "parcel lines skipped: no parcel outline on file".into();
+    };
+    let dir = out.join(PARCEL_LINES_DIR);
+    let want: std::collections::BTreeSet<String> = described.iter().map(|d| parcel_copy_name(&file_name(d))).collect();
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            if !want.contains(&e.file_name().to_string_lossy().to_string()) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    let accent = crate::config::hex_rgb(&cfg.brand.accent).unwrap_or([0xB0, 0x8D, 0x57]);
+    let results = imaging::par_map(described, |d| -> bool {
+        let dst = dir.join(parcel_copy_name(&file_name(d)));
+        if dst.exists() {
+            return true;
+        }
+        crate::overlay::render(&d.path, &dst, cfg.delivery_long_edge, rings, &parcel.apn, accent).unwrap_or(false)
+    });
+    let made = results.iter().filter(|r| **r).count();
+    if made == 0 {
+        let _ = fs::remove_dir(&dir);
+        return "parcel lines: the parcel is not visible in any photo".into();
+    }
+    format!("parcel lines drawn on {} of {}", made, plural(described.len(), "photo", "photos"))
+}
 
 fn imaging_report(dst: &Path, r: &report_pdf::Report) -> Result<()> {
     report_pdf::write_report(dst, r)
@@ -1006,6 +1073,43 @@ mod tests {
     }
 
     #[test]
+    fn parcel_lines_follow_the_delivered_selection() {
+        let (d, lookup, names) = client_flight();
+        let dir = d.path().join("Flight-1_1827");
+        let place = lookup.place(&[(LAT, LON)]).unwrap();
+        let (flight, cfg) = (flight(), Config::default());
+        let job = Job { client: Some("Example Realty".into()), overlay: true, ..Job::default() };
+        let ctx = BuildCtx { dir: &dir, flight: &flight, place: &place, job: &job, cfg: &cfg, lookup: Some(&lookup), checks: None, fingerprint: None, parcel_date: None, videos: 0 };
+        let lines = dir.join("Delivery - 100 Example Rd - 2026-04-28").join(PARCEL_LINES_DIR);
+        // The originals that have a parcel-line copy, via the delivered names.
+        let with_lines = || -> std::collections::BTreeSet<String> {
+            let names = fs::read_to_string(dir.join("delivery-names.csv")).unwrap();
+            let copies: std::collections::BTreeSet<String> =
+                fs::read_dir(&lines).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+            let delivered: Vec<(String, String)> =
+                names.lines().skip(1).filter_map(|l| l.split_once(',')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+            for c in &copies {
+                assert!(delivered.iter().any(|(n, _)| parcel_copy_name(n) == *c), "stray copy {c}");
+            }
+            delivered.into_iter().filter(|(n, _)| copies.contains(&parcel_copy_name(n))).map(|(_, o)| o).collect()
+        };
+
+        let notes = build(&ctx).unwrap();
+        assert!(notes.iter().any(|n| n.starts_with("parcel lines drawn on")), "{notes:?}");
+        let before = with_lines();
+        let gone = names.iter().find(|n| before.contains(*n)).expect("some photo shows the parcel").clone();
+
+        // Leave that photo out: its parcel-line copy goes with it.
+        Choices { exclude: vec![gone.clone()], ..Choices::default() }.save(&dir).unwrap();
+        build(&ctx).unwrap();
+        let after = with_lines();
+        assert!(!after.contains(&gone), "{gone} left out but still has parcel lines");
+        let mut expect = before.clone();
+        expect.remove(&gone);
+        assert_eq!(after, expect);
+    }
+
+    #[test]
     fn chooser_page_is_offline_and_escapes_names() {
         let (d, lookup, names) = client_flight();
         let dir = d.path().join("Flight-1_1827");
@@ -1052,7 +1156,7 @@ mod tests {
         let d = video_dir(2, true);
         let lookup = parcel_db(d.path());
         let place = lookup.place(&[(31.91, -110.01)]).unwrap();
-        let r = field_checks(d.path(), "Flight 1", &place, Some(&lookup)).unwrap();
+        let r = field_checks(d.path(), "Flight 1", &place, Some(&lookup), None).unwrap();
         assert_eq!(r.headline(), "2 clips, 60 s, flew over the parcel");
         assert!(!r.needs_attention());
         let txt = fs::read_to_string(d.path().join("field-checks.txt")).unwrap();
@@ -1065,7 +1169,7 @@ mod tests {
         let d = video_dir(8, true);
         let lookup = parcel_db(d.path());
         let place = lookup.place(&[(31.91, -110.01)]).unwrap();
-        let mut r = field_checks(d.path(), "Flight 1", &place, Some(&lookup)).unwrap();
+        let mut r = field_checks(d.path(), "Flight 1", &place, Some(&lookup), None).unwrap();
         // Five photos next to eight clips: the photo-only message must not appear.
         r.photos = (1..=5).map(|k| PathBuf::from(format!("DJI_20260428182706_{k:04}_D.JPG"))).collect();
         assert!(r.mainly_video());
@@ -1077,13 +1181,13 @@ mod tests {
     #[test]
     fn missing_sidecars_are_flagged_and_photo_flights_unchanged() {
         let d = video_dir(1, false);
-        let r = field_checks(d.path(), "Flight 1", &Place::default(), None).unwrap();
+        let r = field_checks(d.path(), "Flight 1", &Place::default(), None, None).unwrap();
         assert!(r.needs_attention());
         assert_eq!(r.headline(), "1 clip, 30 s · 1 video note (0001 has no .SRT)");
 
         // No video: exactly the old photo headline.
         let e = tempfile::tempdir().unwrap();
-        let r = field_checks(e.path(), "Flight 1", &Place::default(), None).unwrap();
+        let r = field_checks(e.path(), "Flight 1", &Place::default(), None, None).unwrap();
         assert!(r.video.is_none());
         assert_eq!(r.headline(), "");
     }

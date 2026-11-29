@@ -92,6 +92,9 @@ pub struct Config {
     pub field_checks: bool,
     /// Rename delivered photos by what they show (no camera file names).
     pub rename_delivery: bool,
+    /// Offer parcel-boundary overlay copies of client photos (the default for
+    /// each flight; the panel's "Parcel lines" toggle can change it per flight).
+    pub overlay: bool,
     /// Most photos featured full-size in the client report (all are in its index).
     pub report_photos: usize,
     /// Your business, for client reports.
@@ -102,6 +105,9 @@ pub struct Config {
     /// Remind to clear DJI Fly's preview cache on the controller at this many
     /// GB or more (0 turns the reminder off).
     pub rc_cache_warn_gb: f64,
+    /// DJI's official D-Log M to Rec.709 `.cube` LUT, applied by `stills` to
+    /// D-Log M clips. Empty = not set.
+    pub dlogm_lut: String,
 }
 
 impl Default for Config {
@@ -126,10 +132,12 @@ impl Default for Config {
             library_sample_count: 6,
             field_checks: true,
             rename_delivery: true,
+            overlay: false,
             report_photos: 24,
             brand: Brand::default(),
             log_utc_offset_minutes: -420,
             rc_cache_warn_gb: 1.5,
+            dlogm_lut: String::new(),
         }
     }
 }
@@ -216,6 +224,10 @@ impl Config {
                 self.rename_delivery = yes(value)?;
                 format!("Rename delivered photos by content: {}", if self.rename_delivery { "on" } else { "off" })
             }
+            "overlay" => {
+                self.overlay = yes(value)?;
+                format!("Parcel lines on client photos: {}", if self.overlay { "on" } else { "off" })
+            }
             "report-photos" => {
                 self.report_photos = value.parse().context("report-photos is a number")?;
                 format!("Report features up to {} photos", self.report_photos)
@@ -271,11 +283,24 @@ impl Config {
                     format!("Remind to clear the controller's DJI Fly cache at {gb} GB or more")
                 }
             }
+            "dlogm-lut" => {
+                if value.eq_ignore_ascii_case("off") || value.eq_ignore_ascii_case("none") {
+                    self.dlogm_lut.clear();
+                    "D-Log M LUT cleared".to_string()
+                } else {
+                    let p = PathBuf::from(value);
+                    if !p.is_file() || !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cube")) {
+                        anyhow::bail!("{} is not a .cube file", p.display());
+                    }
+                    self.dlogm_lut = p.display().to_string();
+                    format!("Stills from D-Log M clips use {}", self.dlogm_lut)
+                }
+            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn or destination"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut or destination"),
         };
         self.save()?;
         Ok(msg)
@@ -329,6 +354,12 @@ mod tests {
         assert_eq!(c.flight_split_meters, 750);
         assert_eq!(c.rc_cache_warn_gb, 1.5);
         let mut c = c;
+        assert!(!c.overlay, "parcel lines are off by default");
+        c.set("overlay", "on").unwrap();
+        assert!(c.set("overlay", "maybe").is_err());
+        assert!(Config::load().unwrap().overlay);
+        c.set("overlay", "off").unwrap();
+        assert!(!Config::load().unwrap().overlay);
         c.set("rc-cache-warn", "0").unwrap();
         assert!(c.set("rc-cache-warn", "-2").is_err());
         assert!(c.set("rc-cache-warn", "lots").is_err());

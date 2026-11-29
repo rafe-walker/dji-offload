@@ -139,7 +139,9 @@ impl Ui for TermUi {
     }
 
     fn ask_jobs(&self, qs: &[JobQuestion]) -> Vec<Option<JobChoice>> {
-        let mut last = jobs::Job::default();
+        // The terminal dialog has no overlay choice: use the setting.
+        let overlay = qs.first().is_some_and(|q| q.preset.overlay);
+        let mut last = jobs::Job { overlay, ..jobs::Job::default() };
         qs.iter()
             .map(|q| {
                 let f = &q.flight;
@@ -149,11 +151,12 @@ impl Ui for TermUi {
                 let preset = if q.preset.is_later() {
                     last.clone()
                 } else {
-                    jobs::Job { client: q.preset.client.clone(), library: q.preset.library, promo: q.preset.promo, package: None }
+                    jobs::Job { client: q.preset.client.clone(), library: q.preset.library, promo: q.preset.promo, overlay, package: None }
                 };
-                let job = jobs::ask(&label, &q.recent_clients, &preset)?;
+                let mut job = jobs::ask(&label, &q.recent_clients, &preset)?;
+                job.overlay = overlay;
                 last = job.clone();
-                Some(JobChoice { client: job.client, library: job.library, promo: job.promo })
+                Some(JobChoice { client: job.client, library: job.library, promo: job.promo, overlay: job.overlay })
             })
             .collect()
     }

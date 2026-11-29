@@ -150,6 +150,9 @@ pub struct JobChoice {
     pub client: Option<String>,
     pub library: bool,
     pub promo: bool,
+    /// Also write parcel-boundary copies of the client photos.
+    #[serde(default)]
+    pub overlay: bool,
 }
 
 impl JobChoice {
@@ -181,5 +184,14 @@ mod tests {
         assert_eq!(back, e);
         let a = serde_json::to_string(&WipeAnswer::Clear { always: false }).unwrap();
         assert_eq!(a, r#"{"answer":"clear","always":false}"#);
+    }
+
+    #[test]
+    fn job_choice_overlay_is_optional_in_json() {
+        // Answers from older panels carry no `overlay`.
+        let c: JobChoice = serde_json::from_str(r#"{"client":"Example Realty","library":false,"promo":false}"#).unwrap();
+        assert!(!c.overlay && !c.is_later());
+        let c: JobChoice = serde_json::from_str(r#"{"client":null,"library":false,"promo":false,"overlay":true}"#).unwrap();
+        assert!(c.overlay && c.is_later(), "overlay alone is not a tag");
     }
 }

@@ -73,7 +73,10 @@ for any DJI drone anywhere.
     - web-sized photos **renamed by what they show**, e.g.
       `100-Example-Rd_014_aerial-from-sw_looking-ne_golden-hour.jpg`, with
       camera file names and device/location metadata removed;
-    - `Photo index.csv` and a Google Earth map.
+    - `Photo index.csv` and a Google Earth map;
+    - optionally (**Parcel lines** toggle, `set overlay on`), `Parcel lines/`
+      copies with the parcel boundary and APN drawn on each photo that shows
+      it.
   - *Library* → `Library Sample/` watermarked previews for prospective buyers,
     plus a row in `Library/catalog.csv` (APN, address, acres, jurisdiction,
     date, counts).
@@ -163,10 +166,10 @@ back, `uninstall` removes both.
 | Command | What it does |
 | --- | --- |
 | `dji-offload run` | Offload any connected drone now (`--dry-run` to preview) |
-| `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
+| `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--overlay] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
 | `dji-offload target FLIGHT [--at LAT,LON \| --photo FILE \| --centre] [--label NAME]` | Pick the flight's main target; shows how many photos show it (no option: show the current one) |
 | `dji-offload report FLIGHT [--cover FILE] [--feature F,...] [--exclude F,...] [--client NAME] [--reset] [--no-chooser]` | Rebuild the client delivery and report from the copied files with your picks, and write `choose.html` |
-| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `destination` |
+| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `overlay` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `dlogm-lut` (path to a .cube, `off` to clear), `destination` |
 | `dji-offload status` | Settings, destinations, parcel data age, connected drones |
 | `dji-offload parcels update` | Refresh the offline parcel, city-limits and public-land (State Trust, BLM, PLSS) data |
 | `dji-offload parcels lookup LAT LON` | Look up the parcel, land manager and legal location at a point |
@@ -178,6 +181,7 @@ back, `uninstall` removes both.
 | `dji-offload logs pull` / `import [DIR]` / `decode` / `match` / `export` / `status` | The same steps one at a time |
 | `dji-offload logs clear-controller [--yes]` | Free space on the controller: deletes only logs that are archived, hash-verified, mirrored to every mounted marked drive and decoded (plan only without `--yes`) |
 | `dji-offload logs set-key` | Store the DJI app key in the Keychain (reads stdin) |
+| `dji-offload stills CLIP --at 0:12.4,1:03 [--out DIR] [--lut FILE]` | Pull full-resolution JPEG frames out of a video clip (needs `brew install ffmpeg`; `exiftool` adds GPS, time and heading). D-Log M clips get DJI's official LUT (`set dlogm-lut FILE`) |
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
 | `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |

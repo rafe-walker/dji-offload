@@ -309,7 +309,7 @@ pub(crate) fn write_atomic(dst: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Refuse to overwrite the original.
-fn ensure_distinct(src: &Path, dst: &Path) -> Result<()> {
+pub(crate) fn ensure_distinct(src: &Path, dst: &Path) -> Result<()> {
     if let (Ok(a), Ok(b)) = (fs::canonicalize(src), fs::canonicalize(dst))
         && a == b
     {
@@ -490,6 +490,104 @@ fn stamp(img: &mut RgbImage, text: &str) {
 }
 
 // ---------------------------------------------------------------------------
+// Parcel lines
+// ---------------------------------------------------------------------------
+
+/// A line segment in pixel coordinates.
+pub(crate) type Seg = ((f64, f64), (f64, f64));
+
+const LINE_WIDTH: f64 = 0.003; // × long edge
+const LINE_OUTER: f64 = 0.0012; // dark outer stroke each side, × long edge
+const LINE_OUTER_ALPHA: f32 = 0.55;
+const LABEL_SIZE: f32 = 0.017; // × long edge
+
+/// Coverage mask (0-255) of anti-aliased round-capped lines of half-width
+/// `hw` pixels. Overlaps keep the maximum, so joints never double up.
+fn line_mask(w: usize, h: usize, segs: &[Seg], hw: f64) -> Vec<u8> {
+    let mut m = vec![0u8; w * h];
+    let reach = hw + 1.0;
+    for &((x0, y0), (x1, y1)) in segs {
+        if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let xa = ((x0.min(x1) - reach).floor().max(0.0)) as usize;
+        let ya = ((y0.min(y1) - reach).floor().max(0.0)) as usize;
+        let xb = ((x0.max(x1) + reach).ceil().min(w as f64)) as usize;
+        let yb = ((y0.max(y1) + reach).ceil().min(h as f64)) as usize;
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len2 = dx * dx + dy * dy;
+        for y in ya..yb {
+            for x in xa..xb {
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                let t = if len2 > 0.0 { (((px - x0) * dx + (py - y0) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                let d = (px - (x0 + t * dx)).hypot(py - (y0 + t * dy));
+                let c = (hw + 0.5 - d).clamp(0.0, 1.0);
+                if c > 0.0 {
+                    let v = (c * 255.0).round() as u8;
+                    let i = y * w + x;
+                    if v > m[i] {
+                        m[i] = v;
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Draw the parcel outline (`segs` in pixels) in `accent` with a thin dark
+/// outer stroke, and an optional small label just inside the visible top edge.
+pub(crate) fn draw_parcel_lines(img: &mut RgbImage, segs: &[Seg], accent: [u8; 3], label: Option<&str>) {
+    let (w, h) = img.dimensions();
+    let (wu, hu) = (w as usize, h as usize);
+    if wu == 0 || hu == 0 || segs.is_empty() {
+        return;
+    }
+    let long = w.max(h) as f64;
+    let half = (long * LINE_WIDTH / 2.0).max(0.75);
+    let outer = half + (long * LINE_OUTER).max(1.0);
+    let dark = line_mask(wu, hu, segs, outer);
+    let gold = line_mask(wu, hu, segs, half);
+    let acc = [accent[0] as f32, accent[1] as f32, accent[2] as f32];
+    for (i, p) in img.pixels_mut().enumerate() {
+        if dark[i] > 0 {
+            blend(p, [10.0, 10.0, 10.0], dark[i] as f32 / 255.0 * LINE_OUTER_ALPHA);
+        }
+        if gold[i] > 0 {
+            blend(p, acc, gold[i] as f32 / 255.0);
+        }
+    }
+
+    let Some(text) = label.map(str::trim).filter(|t| !t.is_empty()) else { return };
+    // Topmost visible point of the outline.
+    let top = segs
+        .iter()
+        .flat_map(|(a, b)| [*a, *b])
+        .filter(|p| p.0.is_finite() && p.1.is_finite())
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let Some((tx, ty)) = top else { return };
+    let font = FontRef::try_from_slice(FONT).expect("bundled font is valid");
+    let size = (long as f32 * LABEL_SIZE).max(11.0);
+    let mask = Mask::render(&font, text, size);
+    let pad = (size * 0.35).round() as i64;
+    let (bw, bh) = (mask.w as i64 + 2 * pad, mask.h as i64 + pad);
+    if bw >= w as i64 || bh >= h as i64 {
+        return;
+    }
+    let gap = (long * 0.012) as i64;
+    let x0 = ((tx as i64) - bw / 2).clamp(0, w as i64 - bw);
+    let y0 = ((ty as i64) + gap).clamp(0, h as i64 - bh);
+    for y in 0..bh {
+        for x in 0..bw {
+            let p = img.get_pixel_mut((x0 + x) as u32, (y0 + y) as u32);
+            blend(p, [12.0, 12.0, 12.0], 0.62);
+            let a = mask.sample((x - pad) as f32 + 0.5, (y - pad / 2) as f32 + 0.5);
+            blend(p, acc, a);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Parallel map
 // ---------------------------------------------------------------------------
 
@@ -529,6 +627,23 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parcel_lines_draw_accent_with_dark_edge_and_stay_in_bounds() {
+        let mut img = RgbImage::from_pixel(400, 300, Rgb([200, 200, 200]));
+        let before = img.clone();
+        let segs = [((50.0, 150.5), (350.0, 150.5)), ((200.5, -5.0), (200.5, 400.0)), ((f64::NAN, 0.0), (1.0, 1.0))];
+        draw_parcel_lines(&mut img, &segs, [176, 141, 87], Some("APN 999-12-345A"));
+        assert_ne!(img, before);
+        // Line centre is the accent colour, just outside it is darkened.
+        assert_eq!(img.get_pixel(100, 150).0, [176, 141, 87]);
+        assert!(img.get_pixel(100, 152).0[0] < 200, "dark outer stroke");
+        assert_eq!(img.get_pixel(100, 100).0, [200, 200, 200]);
+        // Empty input and tiny images are no-ops, not panics.
+        let mut tiny = RgbImage::from_pixel(5, 5, Rgb([1, 2, 3]));
+        draw_parcel_lines(&mut tiny, &[((0.0, 0.0), (5.0, 5.0))], [255, 0, 0], Some("APN 999-12-345A"));
+        draw_parcel_lines(&mut tiny, &[], [255, 0, 0], None);
+    }
     use image::Luma;
 
     fn save_jpeg(path: &Path, img: &RgbImage, q: u8) {

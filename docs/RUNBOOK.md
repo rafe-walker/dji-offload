@@ -248,6 +248,30 @@ changes it later, and rebuilds that flight's outputs. `--ask` shows the
 dialog; `--clear` starts over. Outputs are only ever added; originals are
 never changed.
 
+### Parcel lines (`overlay on`)
+Optional, off by default. When a client flight has **Parcel lines** switched
+on (the fourth toggle next to Client / Library / Promo in the panel, or
+`tag --overlay`; `set overlay on` makes it the starting choice for every
+flight), the delivery also gets `Parcel lines/<photo name>_parcel.jpg`: the
+same web-size photo with the main parcel's outline drawn in the brand accent
+colour (`brand-accent`, default `#B08D57`) with a thin dark edge, and a small
+`APN 999-12-345A` label just inside the top of the visible outline.
+
+How it is drawn: a pinhole camera from the photo's own position, height above
+take-off, gimbal yaw / pitch / roll and focal length; the ground is a flat
+plane at take-off height. Each outline edge is clipped at the camera's near
+plane, projected, then clipped to the frame.
+
+- Straight-down shots are accurate. Angled shots are close but can drift a
+  few metres on sloping ground and with GPS error (1-3 m).
+- A photo is skipped (no `_parcel` copy) when it has no height, heading or
+  gimbal data, or when the parcel is not in frame. A flight with no parcel
+  outline on file gets none. The overlay never fails or delays the rest of
+  the delivery; the log line says how many photos got lines.
+- Only the client delivery gets them; originals and `Photos (web)/` are never
+  changed. Without `Parcel lines` on the flight nothing is written, and a
+  terminal `run` takes its answer from `overlay`.
+
 ### Client photo names and captions (`rename on`)
 Each delivered photo is described from its own position data, so names
 mean something to the client and never reveal the camera or aircraft:
@@ -469,6 +493,46 @@ in a CSV) stay on your machines and marked drives. Do not commit or share
 `flight-logs/`: logs contain exact take-off locations. Test fixtures in this
 repository are synthetic.
 
+### Stills from video (`dji-offload stills`)
+
+```sh
+brew install ffmpeg exiftool        # once; dji-offload calls them, never bundles them
+dji-offload stills DJI_20261128154132_0001_D.MP4 --at 0:12.4,1:03
+```
+
+Times are seconds (`12.4`), `M:SS` or `H:MM:SS`, comma-separated. Each frame is
+decoded at the clip's full resolution (6K is about 20 MP) and written as a
+quality-2 JPEG to a `Stills/` folder beside the clip (or `--out DIR`), named
+`<clip>_t0012.4.jpg`. The program is found on `PATH`, then `/opt/homebrew/bin`
+and `/usr/local/bin`; without ffmpeg the command stops with the install hint,
+without exiftool the frames are still exported, just without metadata.
+
+- **Colour.** The clip's `color_md` comes from its `.SRT`. D-Log M clips get
+  DJI's official D-Log M to Rec.709 `.cube` (a free download from DJI, not
+  shipped here): `dji-offload set dlogm-lut /path/to/file.cube`, or `--lut`
+  for one run. Without a LUT the frame is exported flat, with a warning. HLG
+  and plain D-Log are exported as-is with a warning.
+- **Metadata (exiftool).** GPS latitude, longitude and altitude, capture time
+  (`DateTimeOriginal`, camera local clock) and `Software` ("frame from video")
+  from the `.SRT` block covering the moment; camera heading and gimbal pitch
+  from the matching controller flight log (below). No camera make or model is
+  written.
+- **A soft-shutter note** appears when the frame was shot slower than 1/100 s.
+
+#### Gimbal and heading from flight logs
+
+Mavic 4 Pro `.SRT` files have position, height, time and camera settings but
+no gimbal pitch or heading. The decoded controller logs do (10 Hz), so a
+video frame is joined to the log by time: the `.SRT` timestamp is camera local
+time, converted to UTC with `log-utc-offset`, then the log's gimbal pitch,
+gimbal yaw and aircraft heading are interpolated at that instant (nearest
+sample within 0.5 s, nothing if the log has a gap). The same join fills the
+video coverage check, so `field-checks.txt` says "camera heading from the
+controller flight log" instead of "position only". The decoded CSVs gained
+`utc,gimbal_pitch,gimbal_yaw,heading` columns for this; CSVs decoded before
+that have no angles and are ignored, so run `dji-offload logs decode --force`
+once to remake them (from cached keychains, offline).
+
 ### Spreadsheets
 Rebuilt from the ledger after every offload and tag, so they always match:
 - `flight-log.csv`: date, flight, start, end, minutes (first to last file),
@@ -511,6 +575,7 @@ watermark_text = "SAMPLE"
 library_sample_count = 6
 field_checks = true
 rename_delivery = true
+overlay = false                      # parcel lines on client photos (default per flight)
 report_photos = 24
 rc_cache_warn_gb = 1.5               # controller DJI Fly cache reminder, 0 = off
 
