@@ -22,11 +22,8 @@ pub fn api_key() -> Result<String> {
             return Ok(k);
         }
     }
-    let out = Command::new("security")
-        .args(["find-generic-password", "-s", SERVICE, "-w"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
+    let out =
+        Command::new("security").args(["find-generic-password", "-s", SERVICE, "-w"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
     if let Ok(o) = out
         && o.status.success()
     {
@@ -38,20 +35,41 @@ pub fn api_key() -> Result<String> {
     bail!(HELP)
 }
 
-/// Whether a key is available, without reading its value.
-pub fn key_present() -> bool {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KeyState {
+    Found,
+    /// The Keychain item exists but cannot be read here (login keychain locked, e.g. over SSH).
+    Locked,
+    Missing,
+}
+
+/// Whether a key is available. The value is read (so a locked keychain shows up)
+/// but its output is captured and dropped, never printed.
+pub fn key_state() -> KeyState {
     if std::env::var(ENV).map(|k| !k.trim().is_empty()).unwrap_or(false) {
-        return true;
+        return KeyState::Found;
     }
     // Without -w, `security` prints attributes only, never the password.
-    Command::new("security")
+    let exists = Command::new("security")
         .args(["find-generic-password", "-s", SERVICE])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if !exists {
+        return KeyState::Missing;
+    }
+    let readable = Command::new("security")
+        .args(["find-generic-password", "-s", SERVICE, "-w"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| o.status.success() && !o.stdout.iter().all(|b| b.is_ascii_whitespace()))
+        .unwrap_or(false);
+    if readable { KeyState::Found } else { KeyState::Locked }
 }
 
 /// Check a pasted key without ever echoing it back.

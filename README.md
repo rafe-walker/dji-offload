@@ -158,6 +158,7 @@ back, `uninstall` removes both.
 | `dji-offload wipe [--yes]` | Delete files from the drone that are verified on every destination |
 | `dji-offload logs run` | Pull from the controller if attached, import, decode, match to flights, rebuild `flights.csv` |
 | `dji-offload logs pull` / `import [DIR]` / `decode` / `match` / `export` / `status` | The same steps one at a time |
+| `dji-offload logs clear-controller [--yes]` | Free space on the controller: deletes only logs that are archived, hash-verified, mirrored to every mounted marked drive and decoded (plan only without `--yes`) |
 | `dji-offload logs set-key` | Store the DJI app key in the Keychain (reads stdin) |
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |

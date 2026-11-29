@@ -1,6 +1,6 @@
 //! Pulling logs off the DJI RC 2 over USB with the Homebrew `libmtp` command
-//! line tools. Read-only: the controller is only listed and read, never
-//! written to or cleaned.
+//! line tools. `pull` is read-only. The only write is `delete_file`, used by
+//! `logs clear-controller` for logs the archive has verified.
 //!
 //! Tools used (all from `brew install libmtp`):
 //! - `mtp-detect`: is an MTP device attached? Prints `Found N device(s):` or
@@ -9,6 +9,7 @@
 //! - `mtp-files`: every file as a block `File ID: n`, `Filename: f`,
 //!   `File size n (0x..) bytes`, `Parent ID: n`, `Storage ID: 0x..`.
 //! - `mtp-getfile <file id> <local path>`: download one file.
+//! - `mtp-delfile -n <file id>`: delete one file by numeric id (clearing only).
 
 use std::collections::HashSet;
 use std::io::Read;
@@ -24,6 +25,7 @@ pub const MISSING_HELP: &str = "The libmtp tools are not installed. Run `brew in
     FlightRecord files off the controller by hand with OpenMTP into ~/Drone/flight-logs/FlightRecord \
     and run `dji-offload logs import`.";
 
+const DELFILE: &str = "mtp-delfile";
 const TOOLS: [&str; 4] = ["mtp-detect", "mtp-folders", "mtp-files", "mtp-getfile"];
 
 /// Where to find the tools. `dir` overrides the search (used by tests).
@@ -47,6 +49,11 @@ impl Tools {
             }
         }
         dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+    }
+
+    /// Path of `mtp-delfile`, needed only for clearing the controller.
+    pub fn delfile(&self) -> Option<PathBuf> {
+        self.find(DELFILE)
     }
 
     /// Paths of all four tools, or the names of those missing.
@@ -98,7 +105,11 @@ fn run(bin: &Path, args: &[&str], limit: Duration) -> Result<String> {
     let stderr = t_err.join().unwrap_or_default();
     if !status.success() {
         let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
-        bail!("{} failed ({status}){}", bin.file_name().unwrap_or_default().to_string_lossy(), if tail.is_empty() { String::new() } else { format!(": {tail}") });
+        bail!(
+            "{} failed ({status}){}",
+            bin.file_name().unwrap_or_default().to_string_lossy(),
+            if tail.is_empty() { String::new() } else { format!(": {tail}") }
+        );
     }
     Ok(stdout)
 }
@@ -224,11 +235,11 @@ pub fn detect(tools: &Tools) -> Result<String, PullError> {
     }
 }
 
-/// List FlightRecord logs on the controller and download those not already
-/// known (`known(name, size)`) into `staging`.
-pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) -> Result<PullReport, PullError> {
+/// Device line and the FlightRecord logs on the controller, with retries
+/// (the RC 2's MTP listing is flaky).
+pub fn list_logs(tools: &Tools) -> Result<(String, Vec<RemoteFile>), PullError> {
     let device = detect(tools)?;
-    let [_, folders_bin, files_bin, get_bin] = tools.resolve().map_err(PullError::MissingTools)?;
+    let [_, folders_bin, files_bin, _] = tools.resolve().map_err(PullError::MissingTools)?;
     // The RC 2 sometimes answers the folder listing with nothing (more often
     // right after another tool let go of it): wait a moment and ask again.
     let mut fr = HashSet::new();
@@ -255,6 +266,27 @@ pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) ->
             break;
         }
     }
+    Ok((device, logs))
+}
+
+/// Delete one file from the controller by id (`mtp-delfile -n <id>`), one retry.
+pub fn delete_file(tools: &Tools, id: u32) -> Result<()> {
+    let Some(bin) = tools.delfile() else {
+        bail!("mtp-delfile is not installed (it ships with `brew install libmtp`)");
+    };
+    let id = id.to_string();
+    let del = || run(&bin, &["-n", &id], GET_LIMIT).map(|_| ());
+    del().or_else(|_| {
+        std::thread::sleep(RETRY_PAUSE * 2);
+        del()
+    })
+}
+
+/// List FlightRecord logs on the controller and download those not already
+/// known (`known(name, size)`) into `staging`.
+pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) -> Result<PullReport, PullError> {
+    let (device, logs) = list_logs(tools)?;
+    let [_, _, _, get_bin] = tools.resolve().map_err(PullError::MissingTools)?;
     let mut rep = PullReport { device, listed: logs.len(), downloaded: 0, skipped_known: 0, errors: vec![] };
     std::fs::create_dir_all(staging).map_err(|e| PullError::Other(e.into()))?;
     for f in logs {
@@ -263,7 +295,9 @@ pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) ->
             continue;
         }
         // File names come from the controller: only ever use the last component.
-        let Some(safe) = Path::new(&f.name).file_name().map(|n| n.to_owned()) else { continue };
+        let Some(safe) = Path::new(&f.name).file_name().map(|n| n.to_owned()) else {
+            continue;
+        };
         let dest = staging.join(&safe);
         let partial = staging.join(format!(".{}.partial", safe.to_string_lossy()));
         let _ = std::fs::remove_file(&partial);

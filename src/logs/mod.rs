@@ -5,6 +5,7 @@
 //! keychains once and caches them next to the archive.
 
 pub mod archive;
+pub mod clear;
 pub mod decode;
 pub mod export;
 pub mod keys;
@@ -38,6 +39,13 @@ pub enum LogsCmd {
     },
     /// Match decoded logs to offloaded flights by time, then rebuild flights.csv.
     Match,
+    /// Delete logs from the controller that are verifiably saved (archive hash, every mounted
+    /// marked drive, decoded). Without --yes it only prints the plan.
+    ClearController {
+        /// Actually delete the planned logs.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Pull (if a controller is attached), import, decode, match and export.
     Run,
     /// Rebuild ~/Drone/flights.csv from what is already decoded and matched.
@@ -59,10 +67,7 @@ pub struct Paths {
 impl Paths {
     pub fn from_config(cfg: &Config) -> Self {
         let dests = crate::offload::destinations(cfg);
-        Paths {
-            root: cfg.destination.join("flight-logs"),
-            mirrors: dests.iter().skip(1).map(|d| d.join("flight-logs")).collect(),
-        }
+        Paths { root: cfg.destination.join("flight-logs"), mirrors: dests.iter().skip(1).map(|d| d.join("flight-logs")).collect() }
     }
     /// Archived log files.
     pub fn records_dir(&self) -> PathBuf {
@@ -179,15 +184,82 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
         println!("Mirror:        {}", m.display());
     }
     println!("Decoded:       {} of {}", sums.len(), logs.len());
-    println!("Matched:       {} to a flight, {} unmatched", matches.iter().filter(|m| m.flight.is_some()).count(), matches.iter().filter(|m| m.flight.is_none()).count());
+    println!(
+        "Matched:       {} to a flight, {} unmatched",
+        matches.iter().filter(|m| m.flight.is_some()).count(),
+        matches.iter().filter(|m| m.flight.is_none()).count()
+    );
     println!("Undecoded:     {}", logs.len() - sums.len().min(logs.len()));
     println!("Local time:    UTC{:+} min (dji-offload set log-utc-offset N)", cfg.log_utc_offset_minutes);
-    println!("DJI app key:   {}", if keys::key_present() { "found" } else { "not set (dji-offload logs set-key)" });
+    println!(
+        "DJI app key:   {}",
+        match keys::key_state() {
+            keys::KeyState::Found => "found",
+            keys::KeyState::Locked => "found, but locked here (run from the Mac's own session)",
+            keys::KeyState::Missing => "not set (dji-offload logs set-key)",
+        }
+    );
     match mtp::Tools::default().resolve() {
         Ok(_) => println!("libmtp tools:  installed"),
         Err(m) => println!("libmtp tools:  missing {} (brew install libmtp)", m.join(", ")),
     }
+    // Only when a controller answers mtp-detect; no controller costs one quick call.
+    let tools = mtp::Tools::default();
+    if tools.resolve().is_ok() && mtp::detect(&tools).is_ok() {
+        match clear::plan_for_controller(store, paths, &tools) {
+            Ok((_, p)) => println!("On controller: {} logs, {} clearable", p.clearable.len() + p.kept.len(), p.clearable.len()),
+            Err(e) => println!("On controller: could not list ({e})"),
+        }
+    }
     Ok(())
+}
+
+fn do_clear(store: &Store, paths: &Paths, tools: &mtp::Tools, yes: bool) -> Result<()> {
+    let (device, plan) = match clear::plan_for_controller(store, paths, tools) {
+        Ok(r) => r,
+        Err(e) => bail!("{e}"),
+    };
+    println!("Controller: {device}.");
+    clear::print_plan(&plan);
+    if !yes {
+        if !plan.clearable.is_empty() {
+            println!("Nothing deleted. Run `dji-offload logs clear-controller --yes` to clear them.");
+        }
+        return Ok(());
+    }
+    if plan.clearable.is_empty() {
+        return Ok(());
+    }
+    if tools.delfile().is_none() {
+        bail!("mtp-delfile is not installed (it ships with `brew install libmtp`)");
+    }
+    let rep = match clear::execute(tools, &plan) {
+        Ok(r) => r,
+        Err(e) => bail!("{e}"),
+    };
+    for f in &rep.failed {
+        eprintln!("  error: {f}");
+    }
+    match rep.gone {
+        Some(g) => println!("Cleared: {g} of {} planned log(s) are gone from the controller.", plan.clearable.len()),
+        None => println!("Sent {} delete request(s); could not re-list the controller to confirm.", rep.attempted),
+    }
+    if rep.gone != Some(plan.clearable.len()) {
+        bail!("not every planned log was cleared");
+    }
+    Ok(())
+}
+
+/// One-line hint after `run` when logs on the attached controller are safe to clear.
+fn clear_hint(store: &Store, paths: &Paths, tools: &mtp::Tools) {
+    if let Ok((_, plan)) = clear::plan_for_controller(store, paths, tools)
+        && !plan.clearable.is_empty()
+    {
+        println!(
+            "{} logs are saved and checked; clear them off the controller with `dji-offload logs clear-controller --yes`.",
+            plan.clearable.len()
+        );
+    }
 }
 
 pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
@@ -214,16 +286,21 @@ pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
             do_export(&cfg, &ledger)
         }
         LogsCmd::Export => do_export(&cfg, &ledger),
+        LogsCmd::ClearController { yes } => do_clear(&store, &paths, &mtp::Tools::default(), yes),
         LogsCmd::Status => do_status(&cfg, &store, &paths),
         LogsCmd::Run => {
             // A missing controller is normal (logs may already be copied in by hand).
-            do_pull(&store, &paths, &mtp::Tools::default())?;
+            let pulled = do_pull(&store, &paths, &mtp::Tools::default())?;
             if paths.records_dir().is_dir() {
                 do_import(&store, &paths, &paths.records_dir())?;
             }
             do_decode(&store, &paths, false)?;
             do_match(&cfg, &ledger, &store)?;
-            do_export(&cfg, &ledger)
+            do_export(&cfg, &ledger)?;
+            if pulled {
+                clear_hint(&store, &paths, &mtp::Tools::default());
+            }
+            Ok(())
         }
         LogsCmd::SetKey => unreachable!(),
     }
@@ -258,7 +335,13 @@ mod tests {
         // 1_700_000_000 = 2023-11-14 22:13:20 UTC = 15:13:20 local (UTC-7)
         ledger
             .save_flight(
-                &Flight { date: t("2023-11-14 15:13:00").date(), num: 1, start: t("2023-11-14 15:13:30"), end: t("2023-11-14 15:13:50"), folder: Some("Flight-1_1513".into()) },
+                &Flight {
+                    date: t("2023-11-14 15:13:00").date(),
+                    num: 1,
+                    start: t("2023-11-14 15:13:30"),
+                    end: t("2023-11-14 15:13:50"),
+                    folder: Some("Flight-1_1513".into()),
+                },
                 &Place { centre: Some((31.9102, -110.01)), geotagged: 1, ..Default::default() },
             )
             .unwrap();

@@ -304,7 +304,8 @@ encrypted; decoding uses the `dji-log-parser` library (pinned in Cargo.toml).
 | import | `logs import [DIR]` | Registers logs by BLAKE3 hash and copies them into the archive and onto marked drives |
 | decode | `logs decode` | Fetches keychains (once per log), writes a 10 Hz CSV and a summary |
 | match | `logs match` | Matches each log to a flight and rebuilds `flights.csv` |
-| all | `logs run` | All of the above; a missing controller is not an error |
+| all | `logs run` | All of the above; a missing controller is not an error. Prints a hint when logs on the controller are safe to clear |
+| clear | `logs clear-controller [--yes]` | Deletes logs from the controller that are verifiably saved. Without `--yes` it only prints the plan |
 
 **Pulling over USB (read-only).** Needs `brew install libmtp`. Plug in the
 RC 2, unlock it, and pick file transfer (MTP) on its USB prompt. Close OpenMTP
@@ -316,6 +317,25 @@ kept only if its size matches the listing. Without libmtp, or without a
 controller, `logs pull` says so and `logs run` carries on. The manual route:
 copy the files off with OpenMTP into `~/Drone/flight-logs/FlightRecord/` and run
 `dji-offload logs import`.
+
+#### Clearing the controller (`logs clear-controller`)
+
+A log on the controller is cleared only if all of these hold: the ledger knows
+it by name and size; the archived file has that size and its BLAKE3 matches the
+recorded hash; every mounted marked drive holds a copy with the same hash (with
+no drive mounted only the Mac copy is checked, and the plan says so); and the log
+was decoded. Everything else is kept and listed with the reason. Only log files
+directly in `FlightRecord` folders are considered; `MCDatFlightRecords` and
+every other folder are never touched.
+
+`dji-offload logs clear-controller` prints the plan (clearable, kept with
+reasons, bytes freed) and deletes nothing. Add `--yes` to delete exactly the
+planned files with `mtp-delfile -n <id>` (one retry each), then it re-lists the
+controller and reports how many are gone. `mtp-delfile` ships with
+`brew install libmtp` and is needed only here. `logs status` also shows
+`On controller: N logs, M clearable` when a controller is attached.
+Because the controller copy is matched by name and size, not re-read, a log
+that was edited on the controller after archiving under the same size would not be noticed.
 
 **Where files go** (under the main destination, `~/Drone` by default):
 
