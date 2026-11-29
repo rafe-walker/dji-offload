@@ -7,6 +7,7 @@ mod bundle;
 mod config;
 mod copy;
 mod coverage;
+mod cut;
 mod detect;
 mod editcopy;
 mod events;
@@ -325,6 +326,33 @@ enum Cmd {
     /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
     /// `set destination /Volumes/T7/Drone`.
     Set { key: String, value: String },
+    /// Render an edit list (plan.json) to a video with ffmpeg, or build one
+    /// from picks: `cut plan.json -o out.mp4`, `cut --picks FILE --preset gbp30`,
+    /// `cut --auto FLIGHT --preset vertical15`.
+    Cut {
+        /// The edit list to render.
+        plan: Option<PathBuf>,
+        /// Build the edit list from a picks.json.
+        #[arg(long)]
+        picks: Option<PathBuf>,
+        /// Build it from a flight folder (picks shots by simple rules if there is no picks.json).
+        #[arg(long)]
+        auto: Option<PathBuf>,
+        /// gbp30, yt60 or vertical15.
+        #[arg(long)]
+        preset: Option<String>,
+        /// With yt60: 3840x2160 instead of 1920x1080.
+        #[arg(long = "4k")]
+        four_k: bool,
+        /// Where to write the video (or the plan, with --plan-only).
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Only write the edit list so you can change it first.
+        #[arg(long)]
+        plan_only: bool,
+        #[arg(long, hide = true)]
+        test_scale: Option<f64>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -857,6 +885,10 @@ fn main() -> Result<()> {
             let s = detect::sources(&cfg.volumes_root);
             println!("Drones now:    {}", if s.is_empty() { "none".into() } else { s.iter().map(|s| format!("{} at {}", s.model, s.mount.display())).collect::<Vec<_>>().join(", ") });
             Ok(())
+        }
+        Cmd::Cut { plan, picks, auto, preset, four_k, out, plan_only, test_scale } => {
+            let cfg = Config::load()?;
+            cut::run(cut::Args { plan, picks, auto, preset, four_k, out, plan_only, test_scale }, &cfg)
         }
     }
 }
