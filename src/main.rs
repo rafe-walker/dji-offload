@@ -28,10 +28,12 @@ mod overlay;
 #[allow(dead_code)] // a small general-purpose PDF toolkit; not every primitive is used yet
 mod pdfkit;
 mod pipeline;
+mod pointing;
 mod records;
 mod report;
 mod report_pdf;
 mod space;
+mod stills;
 mod term_ui;
 #[cfg(test)]
 mod testutil;
@@ -148,6 +150,20 @@ enum Cmd {
     Logs {
         #[command(subcommand)]
         cmd: logs::LogsCmd,
+    },
+    /// Pull full-resolution frames out of a video clip (needs ffmpeg; exiftool
+    /// adds GPS and heading): `stills DJI_0042_D.MP4 --at 0:12.4,1:03`.
+    Stills {
+        clip: PathBuf,
+        /// Times into the clip: seconds (12.4), M:SS (1:03) or H:MM:SS; comma-separated.
+        #[arg(long, required = true, value_delimiter = ',')]
+        at: Vec<String>,
+        /// Where to write the JPEGs (default: a Stills folder beside the clip).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// D-Log M to Rec.709 .cube LUT (default: the `dlogm-lut` setting).
+        #[arg(long)]
+        lut: Option<PathBuf>,
     },
     /// Show settings, destinations and parcel database age.
     Status,
@@ -346,6 +362,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Logs { cmd } => logs::run_cmd(cmd),
+        Cmd::Stills { clip, at, out, lut } => stills::run(&stills::Opts { clip, at, out, lut }, &Config::load()?),
         Cmd::Set { key, value } => {
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())

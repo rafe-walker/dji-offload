@@ -127,7 +127,7 @@ fn media_in(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
 }
 
 /// Blur/exposure, coverage and the KML map for one flight folder.
-pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Lookup>) -> Result<FieldReport> {
+pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Lookup>, logs: Option<&crate::pointing::LogLookup>) -> Result<FieldReport> {
     let photos = media_in(dir, &[".JPG", ".JPEG"]);
     let videos = media_in(dir, &[".MP4", ".MOV"]);
     let photo_shots: Vec<Shot> = photos.iter().filter_map(|p| coverage::read_shot(p)).collect();
@@ -145,7 +145,7 @@ pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Look
         }
     }
     let main_rings = parcels.first().map(|(_, _, rings)| rings.as_slice());
-    let video = (!videos.is_empty()).then(|| video::analyze(&videos, main_rings));
+    let video = (!videos.is_empty()).then(|| video::analyze(&videos, main_rings, logs));
     let mainly_video = video.as_ref().is_some_and(|v| v.clips.len() >= photos.len());
     // Photo coverage ignores clips, and is not asked of a flight that is mostly video.
     let cov = main_rings
@@ -701,7 +701,7 @@ mod tests {
         let d = video_dir(2, true);
         let lookup = parcel_db(d.path());
         let place = lookup.place(&[(31.91, -110.01)]).unwrap();
-        let r = field_checks(d.path(), "Flight 1", &place, Some(&lookup)).unwrap();
+        let r = field_checks(d.path(), "Flight 1", &place, Some(&lookup), None).unwrap();
         assert_eq!(r.headline(), "2 clips, 60 s, flew over the parcel");
         assert!(!r.needs_attention());
         let txt = fs::read_to_string(d.path().join("field-checks.txt")).unwrap();
@@ -714,7 +714,7 @@ mod tests {
         let d = video_dir(8, true);
         let lookup = parcel_db(d.path());
         let place = lookup.place(&[(31.91, -110.01)]).unwrap();
-        let mut r = field_checks(d.path(), "Flight 1", &place, Some(&lookup)).unwrap();
+        let mut r = field_checks(d.path(), "Flight 1", &place, Some(&lookup), None).unwrap();
         // Five photos next to eight clips: the photo-only message must not appear.
         r.photos = (1..=5).map(|k| PathBuf::from(format!("DJI_20260428182706_{k:04}_D.JPG"))).collect();
         assert!(r.mainly_video());
@@ -726,13 +726,13 @@ mod tests {
     #[test]
     fn missing_sidecars_are_flagged_and_photo_flights_unchanged() {
         let d = video_dir(1, false);
-        let r = field_checks(d.path(), "Flight 1", &Place::default(), None).unwrap();
+        let r = field_checks(d.path(), "Flight 1", &Place::default(), None, None).unwrap();
         assert!(r.needs_attention());
         assert_eq!(r.headline(), "1 clip, 30 s · 1 video note (0001 has no .SRT)");
 
         // No video: exactly the old photo headline.
         let e = tempfile::tempdir().unwrap();
-        let r = field_checks(e.path(), "Flight 1", &Place::default(), None).unwrap();
+        let r = field_checks(e.path(), "Flight 1", &Place::default(), None, None).unwrap();
         assert!(r.video.is_none());
         assert_eq!(r.headline(), "");
     }

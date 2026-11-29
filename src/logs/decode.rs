@@ -28,6 +28,12 @@ pub struct Sample {
     pub rth: bool,
     /// Home point as the log reports it at this sample.
     pub home: Option<(f64, f64)>,
+    /// Gimbal pitch in degrees (-90 is straight down).
+    pub gimbal_pitch: f32,
+    /// Gimbal yaw in degrees, as the log reports it.
+    pub gimbal_yaw: f32,
+    /// Aircraft heading (yaw) in degrees, as the log reports it.
+    pub heading: f32,
 }
 
 /// What a log says about itself without decrypting any records.
@@ -192,12 +198,17 @@ pub fn summarize(hash: &str, name: &str, meta: &LogMeta, dec: &Decoded) -> Resul
     })
 }
 
-/// The per-log CSV (no serial numbers in it).
-pub fn frames_csv(samples: &[Sample]) -> String {
-    let mut out = String::from("t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth\n");
+/// The per-log CSV (no serial numbers in it). `utc` is the sample's UTC unix
+/// time (log start + `t_s`), left empty when the log records no start time.
+/// The last four columns were added for matching video frames to gimbal
+/// angles (`pointing`); older CSVs without them are re-made by
+/// `logs decode --force`.
+pub fn frames_csv(start_utc: Option<i64>, samples: &[Sample]) -> String {
+    let mut out = String::from("t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n");
     for x in samples {
+        let utc = start_utc.map(|s| format!("{:.2}", s as f64 + x.t as f64)).unwrap_or_default();
         out.push_str(&format!(
-            "{:.1},{:.7},{:.7},{:.1},{:.2},{},{},{},{},{}\n",
+            "{:.1},{:.7},{:.7},{:.1},{:.2},{},{},{},{},{},{},{:.1},{:.1},{:.1}\n",
             x.t,
             x.lat,
             x.lon,
@@ -207,7 +218,11 @@ pub fn frames_csv(samples: &[Sample]) -> String {
             x.is_photo as u8,
             x.is_video as u8,
             x.warn as u8,
-            x.rth as u8
+            x.rth as u8,
+            utc,
+            x.gimbal_pitch,
+            x.gimbal_yaw,
+            x.heading
         ));
     }
     out
@@ -327,8 +342,9 @@ fn decode_one(
 
     let dec = log.decode(keychains.as_deref())?;
     let summary = summarize(&row.hash, &row.name, &meta, &dec)?;
+    let start_ts = summary.start_utc;
     let stem = Path::new(&row.archived).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| row.hash.clone());
-    write_text(&paths.decoded_dir().join(format!("{stem}.csv")), &frames_csv(&dec.samples))?;
+    write_text(&paths.decoded_dir().join(format!("{stem}.csv")), &frames_csv(Some(start_ts), &dec.samples))?;
     store.save_summary(&summary)?;
     Ok(())
 }
@@ -406,6 +422,9 @@ pub(crate) mod fake {
                 warn: (40..42).contains(&i),
                 rth: i >= 45,
                 home: Some((31.91, -110.01)),
+                gimbal_pitch: -30.0,
+                gimbal_yaw: 90.0,
+                heading: 90.0,
             });
         }
         v
@@ -463,9 +482,12 @@ mod tests {
 
     #[test]
     fn csv_has_no_serials_and_one_row_per_sample() {
-        let csv = frames_csv(&track());
+        let csv = frames_csv(Some(1_700_000_000), &track());
         assert_eq!(csv.lines().count(), 51);
         assert!(csv.starts_with("t_s,lat,lon,"));
+        assert!(csv.lines().next().unwrap().ends_with(",utc,gimbal_pitch,gimbal_yaw,heading"));
+        let row: Vec<&str> = csv.lines().nth(11).unwrap().split(',').collect();
+        assert_eq!(&row[10..], ["1700000001.00", "-30.0", "90.0", "90.0"]);
         assert!(!csv.contains("FAKE"));
     }
 
