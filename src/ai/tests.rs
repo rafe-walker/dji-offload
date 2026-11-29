@@ -239,13 +239,15 @@ fn success_parses_structured_output_and_logs_usage() {
     let o = out.lock().unwrap().clone();
     assert!(o.contains("unknown shot 9999-01") && o.contains("named the drone"), "{o}");
 
-    // the request: image blocks, cached system prompt, forced tool, key header
+    // the request: image blocks, cached system prompt, tool + call instruction, key header
     let s = seen.lock().unwrap();
     assert_eq!((s[0].method.as_str(), s[0].path.as_str(), s[0].key.as_str()), ("POST", "/v1/messages", KEY));
     let req: Value = serde_json::from_str(&s[0].body).unwrap();
     assert_eq!(req["model"], "claude-sonnet-5-5");
     assert_eq!(req["system"][0]["cache_control"]["type"], "ephemeral");
-    assert_eq!(req["tool_choice"]["name"], "submit_picks");
+    assert_eq!(req["tool_choice"]["type"], "auto");
+    assert_eq!(req["tools"][0]["name"], "submit_picks");
+    assert!(req["messages"][0]["content"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap().contains("`submit_picks` tool"));
     assert_eq!(req["tools"][0]["input_schema"]["required"][0], "picks");
     let content = req["messages"][0]["content"].as_array().unwrap();
     assert_eq!(content.iter().filter(|b| b["type"] == "image").count(), 2);
@@ -420,7 +422,8 @@ fn batch_submit_status_collect() {
     assert_eq!(s[0].path, "/v1/messages/batches");
     let b: Value = serde_json::from_str(&s[0].body).unwrap();
     assert_eq!(b["requests"][0]["custom_id"], "pick");
-    assert_eq!(b["requests"][0]["params"]["tool_choice"]["name"], "submit_picks");
+    assert_eq!(b["requests"][0]["params"]["tool_choice"]["type"], "auto");
+    assert_eq!(b["requests"][0]["params"]["tools"][0]["name"], "submit_picks");
     assert_eq!(s[4].path, "/v1/messages/batches/msgbatch_01ABC/results");
     assert!(s.iter().all(|x| x.key == KEY));
 }

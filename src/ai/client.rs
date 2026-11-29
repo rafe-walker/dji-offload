@@ -1,5 +1,5 @@
 //! A small Messages API client on `ureq`: image blocks, a cached system
-//! prompt, a forced tool call for structured JSON, retries, plain errors.
+//! prompt, a requested tool call for structured JSON, retries, plain errors.
 
 use std::io::Read;
 use std::time::Duration;
@@ -34,7 +34,7 @@ pub struct Req {
     /// Stable instructions; marked for prompt caching.
     pub system: String,
     pub blocks: Vec<Block>,
-    /// With a tool, the model must call it and its `input` is the JSON answer.
+    /// With a tool, the model is asked to call it and its `input` is the JSON answer.
     pub tool: Option<Tool>,
 }
 
@@ -56,8 +56,14 @@ impl Req {
             "messages": [{"role": "user", "content": content}],
         });
         if let Some(t) = &self.tool {
+            // Current models reject a forced `tool_choice` ("tool"/"any"), so
+            // let the model choose and ask for the call in the prompt instead.
             v["tools"] = json!([{"name": t.name, "description": t.description, "input_schema": t.schema}]);
-            v["tool_choice"] = json!({"type": "tool", "name": t.name});
+            v["tool_choice"] = json!({"type": "auto"});
+            let ask = format!("Answer only by calling the `{}` tool exactly once. Do not reply in plain text.", t.name);
+            if let Some(c) = v["messages"][0]["content"].as_array_mut() {
+                c.push(json!({"type": "text", "text": ask}));
+            }
         }
         v
     }
@@ -87,7 +93,7 @@ impl Req {
 /// The parts of a reply the toolkit uses.
 #[derive(Debug, Clone)]
 pub struct Reply {
-    /// The forced tool call's `input`, when a tool was used.
+    /// The tool call's `input`, when the model called the tool.
     pub json: Option<Value>,
     /// All text blocks, joined.
     pub text: String,
