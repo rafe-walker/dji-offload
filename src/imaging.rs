@@ -102,6 +102,15 @@ pub fn assess(paths: &[PathBuf]) -> Vec<Flagged> {
     out
 }
 
+/// Sharpness (variance of the 4-neighbour Laplacian) of a `w` x `h` luma
+/// frame, the same measure the photo checks use.
+pub fn laplacian_variance(y: &[u8], w: usize, h: usize) -> f64 {
+    if y.len() < w * h {
+        return 0.0;
+    }
+    measure(&y[..w * h], w, h).sharpness
+}
+
 fn reasons(q: &Quality, soft_below: f64) -> Vec<String> {
     let mut r = Vec::new();
     if q.sharpness < soft_below {
