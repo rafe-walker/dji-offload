@@ -135,6 +135,12 @@ pub struct Config {
     pub cloudflare_account: String,
     /// Cloudflare D1 database id (a UUID; not a secret).
     pub cloudflare_d1: String,
+    /// R2 bucket for the website's clips (`dji-offload clips`). Empty = off.
+    pub r2_bucket: String,
+    /// Refuse an upload that would take the bucket past this many GB (at most 9.5).
+    pub r2_cap_gb: f64,
+    /// Refuse R2 Class A requests past this many a month (at most 900,000).
+    pub r2_ops_cap: u64,
 }
 
 impl Default for Config {
@@ -176,6 +182,9 @@ impl Default for Config {
             cloudflare_account: String::new(),
             cloudflare_d1: String::new(),
             controller_auto_pull: true,
+            r2_bucket: String::new(),
+            r2_cap_gb: crate::clips::DEFAULT_CAP_GB,
+            r2_ops_cap: crate::clips::DEFAULT_OPS_CAP,
         }
     }
 }
@@ -437,7 +446,25 @@ impl Config {
                     "Cloudflare D1 database saved (see `dji-offload cloud status`)".to_string()
                 }
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1, cloudflare-token or controller-auto-pull"),
+            "r2-bucket" => {
+                let v = value.trim();
+                if v.is_empty() || v.eq_ignore_ascii_case("off") {
+                    self.r2_bucket = String::new();
+                    "R2 bucket cleared; clips are off".to_string()
+                } else {
+                    self.r2_bucket = crate::clips::valid_bucket(v)?;
+                    format!("Clips go to the R2 bucket {} (see `dji-offload clips status`)", self.r2_bucket)
+                }
+            }
+            "r2-cap-gb" => {
+                self.r2_cap_gb = crate::clips::parse_cap_gb(value)?;
+                format!("Clip uploads stop before the bucket passes {} GB", self.r2_cap_gb)
+            }
+            "r2-ops-cap" => {
+                self.r2_ops_cap = crate::clips::parse_ops_cap(value)?;
+                format!("R2 Class A requests stop at {} a month", self.r2_ops_cap)
+            }
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1, cloudflare-token, r2-bucket, r2-cap-gb, r2-ops-cap, r2-credentials or controller-auto-pull"),
         };
         self.save()?;
         Ok(msg)
