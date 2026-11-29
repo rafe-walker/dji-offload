@@ -34,6 +34,14 @@ Choose where it goes with `--out ~/Desktop/clip.png`. Use `--no-frames` for the 
 
 If the Still Grabber has already made a small copy of the clip, the frames come from that copy, which is much faster. Colour-flat "D-Log M" clips get the colour fix you set with `dji-offload set dlogm-lut`.
 
+To have Claude look at it and answer a question, add `--ask`:
+
+```
+dji-offload see ~/Drone/2026-11-28/Flight-1_1541/DJI_0042_D.MP4 --ask "Which frames are too soft to use?"
+```
+
+This sends the picture to the Anthropic API and prints the answer. It needs an API key (see the `ai` page: `dji-offload how ai`) and costs a fraction of a cent to a few cents. `--model smart` uses the bigger model; the default is the fast one.
+
 ## What you'll see
 
 A JPEG 1600 pixels wide, in the flight folder under `.dji-offload/see/`. Next to it is a `.see.json` file with the same numbers, for programs.

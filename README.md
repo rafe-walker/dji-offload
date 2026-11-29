@@ -207,6 +207,11 @@ back, `uninstall` removes both.
 | `dji-offload mission plan APN\|FILE --kind orbit\|perimeter\|grid\|reveal [--alt-ft 200] [--speed-mph N] [--target LAT,LON] [--out FILE.kmz] [--template FLY.kmz] [--i-understand]` | Plan a DJI Fly waypoint mission over a parcel (APN or KML/KMZ/GeoJSON polygon): writes the KMZ plus a GeoJSON and PNG preview after safety checks (400 ft, stay inside the parcel, speed, battery); the header is copied from a mission DJI Fly wrote, never guessed |
 | `dji-offload mission list [--from DIR]` / `mission inspect FILE.kmz` | List the missions in a staged copy of the controller's waypoint folder; print a mission's waypoints |
 | `dji-offload cut PLAN.json [-o FILE]` / `cut --picks FILE\|--auto FLIGHT --preset gbp30\|yt60\|vertical15 [--4k] [--plan-only]` | Render an edit list (plan.json) with ffmpeg: trims, speed, D-Log M LUT, crossfades, gold title/end cards, optional music, tall 9:16 pan-crop; presets gbp30 (30 s, 75 MB), yt60, vertical15; H.264, no camera metadata; output in `<flight>/Cuts/` |
+| `dji-offload set anthropic-key [--remove]` | Store an Anthropic API key in the login Keychain (reads stdin, no echo; `ANTHROPIC_API_KEY` overrides) |
+| `dji-offload ai status` | Key present (never shown), models, this month's estimated spend vs budget |
+| `dji-offload ai pick FLIGHT [--model M] [--dry-run] [--heuristic] [--batch]` | Claude looks at the `see` sheets and shot table and writes `.dji-offload/picks.json` (shots, stills, captions); heuristic fallback with no key or over budget. Frames, never GPS/parcels, are sent |
+| `dji-offload ai batch-status FLIGHT` / `batch-collect FLIGHT` | Check and fetch a half-price Batch API pick |
+| `dji-offload see CLIP\|FLIGHT --ask "question"` | Send the sheet(s) to Claude and print the answer |
 
 Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.

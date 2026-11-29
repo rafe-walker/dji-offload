@@ -2,6 +2,7 @@
 //! verified and sorted into dated, per-flight folders tagged with the parcel
 //! they were shot over.
 
+mod ai;
 mod backup;
 mod bundle;
 mod config;
@@ -314,6 +315,13 @@ enum Cmd {
         /// Don't read any frames (telemetry strips only).
         #[arg(long)]
         no_frames: bool,
+        /// Send the picture(s) to Claude with this question and print the answer
+        /// (needs an API key; see `how ai`).
+        #[arg(long)]
+        ask: Option<String>,
+        /// Model for --ask: fast, smart, haiku, sonnet, opus or a model id.
+        #[arg(long, requires = "ask")]
+        model: Option<String>,
     },
     /// Show settings, destinations and parcel database age.
     Status,
@@ -327,8 +335,14 @@ enum Cmd {
     },
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
     /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
-    /// `set destination /Volumes/T7/Drone`.
-    Set { key: String, value: String },
+    /// `set destination /Volumes/T7/Drone`. `set anthropic-key` reads an API
+    /// key from the keyboard into the Keychain (`--remove` deletes it).
+    Set {
+        key: String,
+        value: Option<String>,
+        #[arg(long)]
+        remove: bool,
+    },
     /// Make a public-safe "free set" for the website, Google Business
     /// Profile and social posts: 1600 and 2400 px JPEGs with all camera
     /// metadata removed (only credit, licence and caption written), optional
@@ -397,6 +411,38 @@ enum Cmd {
         #[arg(long, hide = true)]
         test_scale: Option<f64>,
     },
+    /// Claude in the loop: pick shots and write captions (see `how ai`).
+    Ai {
+        #[command(subcommand)]
+        cmd: AiCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum AiCmd {
+    /// Is a key set, which models, and this month's estimated spend.
+    Status,
+    /// Pick shots, stills and captions for a flight into .dji-offload/picks.json.
+    Pick {
+        /// A flight folder (or just its name).
+        flight: PathBuf,
+        /// fast, smart, haiku, sonnet, opus or a model id (default: the smart model).
+        #[arg(long)]
+        model: Option<String>,
+        /// Show the request size and estimated cost; send nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Pick by score only, no AI.
+        #[arg(long)]
+        heuristic: bool,
+        /// Use the Batch API (half price, ready within an hour or so).
+        #[arg(long)]
+        batch: bool,
+    },
+    /// Is this flight's batch finished?
+    BatchStatus { flight: PathBuf },
+    /// Fetch a finished batch and write picks.json.
+    BatchCollect { flight: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -871,7 +917,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::See { target: what, out, no_frames } => {
+        Cmd::See { target: what, out, no_frames, ask, model } => {
             let cfg = Config::load()?;
             let flight = if what.is_file() { what.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")) } else { what.clone() };
             let env = ShotEnv::new(&cfg, &flight)?;
@@ -879,12 +925,21 @@ fn main() -> Result<()> {
             let aim = env.aim();
             let target = if what.is_file() { what.clone() } else { env.dir.clone() };
             let o = see::Opts { target, out, index: env.opts(aim.as_ref(), no_frames) };
-            for p in see::run(&o, &|l| eprintln!("{l}"))? {
+            let written = see::run(&o, &|l| eprintln!("{l}"))?;
+            for p in &written {
                 println!("{}", p.display());
+            }
+            if let Some(q) = ask {
+                ai::cmd::run_ask(&written, &q, model.as_deref())?;
             }
             Ok(())
         }
-        Cmd::Set { key, value } => {
+        Cmd::Set { key, value, remove } => {
+            if key == "anthropic-key" {
+                println!("{}", ai::cmd::set_key(remove)?);
+                return Ok(());
+            }
+            let Some(value) = value else { bail!("`set {key}` needs a value") };
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())
         }
@@ -952,6 +1007,12 @@ fn main() -> Result<()> {
             let cfg = Config::load()?;
             cut::run(cut::Args { plan, picks, auto, preset, four_k, out, plan_only, test_scale }, &cfg)
         }
+        Cmd::Ai { cmd } => match cmd {
+            AiCmd::Status => ai::cmd::run_status(),
+            AiCmd::Pick { flight, model, dry_run, heuristic, batch } => ai::cmd::run_pick(&ai::cmd::PickArgs { flight, model, dry_run, heuristic, batch }),
+            AiCmd::BatchStatus { flight } => ai::cmd::run_batch_status(&flight),
+            AiCmd::BatchCollect { flight } => ai::cmd::run_batch_collect(&flight),
+        },
     }
 }
 

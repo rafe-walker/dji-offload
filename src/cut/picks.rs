@@ -1,7 +1,7 @@
 //! `picks.json` (the shared contract), the heuristic picker, and picks -> plan.
 
 use super::plan::{self, Card, Crop, Plan, PlanClip, Preset};
-use crate::shots::{Move, Shot, ShotIndex};
+use crate::shots::ShotIndex;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -80,102 +80,19 @@ impl Picks {
     }
 }
 
-// ---------- heuristic picker (swap point) ----------
+// ---------- heuristic picker ----------
 
-/// Longest piece taken from one shot, seconds.
-const MAX_PIECE: f64 = 6.0;
-const MIN_SHOT: f64 = 3.0;
+/// How many shots the heuristic picks.
+const HEURISTIC_PICKS: usize = 6;
 /// Shortest average piece in an auto-built plan, seconds.
 const MIN_PIECE: f64 = 3.0;
-const MAX_PICKS: usize = 6;
 
-fn base_score(m: Move) -> f64 {
-    match m {
-        Move::Orbit | Move::Reveal => 3.0,
-        Move::PullBack => 2.6,
-        Move::TopDown => 2.0,
-        Move::Pan => 1.5,
-        Move::Climb | Move::Descend | Move::Hover => 1.0,
-        Move::Transit => 0.8,
-        Move::Takeoff | Move::Landing => 0.0,
-    }
-}
-
-fn score(s: &Shot, max_sharp: f64) -> f64 {
-    let sharp = match (s.sharpness, max_sharp > 0.0) {
-        (Some(v), true) => v / max_sharp,
-        _ => 0.5,
-    };
-    base_score(s.kind) * (0.5 + 0.5 * s.confidence) + s.smoothness.unwrap_or(0.5) + sharp + 1.5 * s.on_target.unwrap_or(0.0)
-}
-
-fn role_of(m: Move) -> &'static str {
-    match m {
-        Move::Reveal | Move::PullBack => "reveal",
-        Move::Orbit => "orbit",
-        Move::Transit => "establish",
-        _ => "detail",
-    }
-}
-
-/// Choose a cut from the shot index with simple rules: skip take-off and
-/// landing, prefer orbits and reveals, steady, sharp, on-target shots; take
-/// at most six pieces of up to six seconds. Replace this function (same
-/// signature) to change the picker; nothing else depends on how it works.
+/// The no-key picker, shared with `ai pick --heuristic` (it lives in
+/// `ai::pick::heuristic`): scores by move confidence, smoothness, sharpness,
+/// light (golden hour first), target coverage, with variety of moves, and
+/// never take-off, landing or transit. Same signature as before.
 pub fn heuristic_picks(flight_name: &str, index: &ShotIndex) -> Picks {
-    let max_sharp = index.shots().filter_map(|s| s.sharpness).fold(0.0, f64::max);
-    let mut cand: Vec<(&Shot, f64)> = index.shots().filter(|s| !s.kind.is_ground() && s.dur_s >= MIN_SHOT).map(|s| (s, score(s, max_sharp))).collect();
-    cand.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
-    cand.truncate(MAX_PICKS);
-    // chronological order for role assignment
-    cand.sort_by(|a, b| a.0.clip.cmp(&b.0.clip).then(a.0.start_s.total_cmp(&b.0.start_s)));
-
-    let best = cand.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i);
-    let mut roles: Vec<&str> = cand.iter().map(|(s, _)| role_of(s.kind)).collect();
-    if let Some(b) = best {
-        roles[b] = "hero";
-    }
-    if cand.len() > 2 {
-        if let (false, Some(i)) = (roles.contains(&"establish"), (0..cand.len()).find(|&i| Some(i) != best)) {
-            roles[i] = "establish";
-        }
-        let last = cand.len() - 1;
-        let closer = (0..cand.len()).rev().find(|&i| cand[i].0.kind == Move::PullBack && Some(i) != best).unwrap_or(last);
-        if Some(closer) != best && roles[closer] != "establish" {
-            roles[closer] = "closer";
-        }
-    }
-    let picks: Vec<Pick> = cand
-        .iter()
-        .zip(&roles)
-        .map(|((s, sc), role)| {
-            let len = s.dur_s.min(MAX_PIECE);
-            let slack = s.dur_s - len;
-            // orbits and holds: skip a moment of settling; reveals start at the beginning
-            let off = if matches!(s.kind, Move::Reveal | Move::PullBack) { 0.0 } else { slack.min(1.0) };
-            let tin = s.start_s + off;
-            Pick {
-                shot: s.id.clone(),
-                clip: std::path::Path::new(&s.clip).file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-                tin: crate::shots::round(tin, 2),
-                out: crate::shots::round(tin + len, 2),
-                role: role.to_string(),
-                reason: format!("{} shot, score {:.1}", s.kind.label(), sc),
-            }
-        })
-        .collect();
-    let mut by_sharp: Vec<&(&Shot, f64)> = cand.iter().collect();
-    by_sharp.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let stills = by_sharp
-        .iter()
-        .take(3)
-        .map(|(s, _)| StillPick {
-            clip: std::path::Path::new(&s.clip).file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-            t: crate::shots::round((s.start_s + s.end_s) / 2.0, 1),
-            reason: format!("middle of a {} shot", s.kind.label()),
-        })
-        .collect();
-    Picks { version: 1, flight: flight_name.to_string(), source: "heuristic".into(), picks, stills, captions: Captions::default() }
+    crate::ai::pick::heuristic(index, flight_name, HEURISTIC_PICKS)
 }
 
 // ---------- picks -> plan ----------
@@ -269,7 +186,7 @@ pub fn plan_from_picks(picks: &Picks, flight: &Path, pr: Preset, title: Option<&
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shots::ClipShots;
+    use crate::shots::{ClipShots, Move, Shot};
 
     fn shot(clip: &str, no: &str, start: f64, dur: f64, kind: Move, conf: f64) -> Shot {
         Shot {
@@ -351,8 +268,8 @@ mod tests {
         let p = heuristic_picks("Flight-1", &index());
         assert_eq!(p.source, "heuristic");
         assert!(p.picks.iter().all(|x| x.shot != "0001-01" && x.shot != "0001-07" && x.shot != "0001-04"), "{:?}", p.picks);
-        assert_eq!(p.picks.len(), 4);
-        assert!(p.picks.iter().all(|x| x.out - x.tin <= MAX_PIECE + 1e-9 && x.out > x.tin));
+        assert_eq!(p.picks.len(), 3, "orbit, pull-back, reveal; transit is avoided");
+        assert!(p.picks.iter().all(|x| x.out - x.tin <= 6.0 + 1e-9 && x.out > x.tin));
         assert_eq!(p.picks.iter().filter(|x| x.role == "hero").count(), 1);
         assert_eq!(p.picks.iter().filter(|x| x.role == "closer").count(), 1);
         assert!(p.picks.iter().any(|x| x.role == "establish"));
