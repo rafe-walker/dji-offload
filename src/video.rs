@@ -415,7 +415,7 @@ mod tests {
         for (k, (pt, yaw)) in spec.iter().enumerate() {
             let p = n(k as u32 + 1);
             fs::write(&p, mp4(60.0, 3840, 2160, 30)).unwrap();
-            fs::write(p.with_extension("SRT"), srt_flight(&vec![pt[0]; 10], Some(*yaw))).unwrap();
+            fs::write(p.with_extension("SRT"), srt_flight(&[pt[0]; 10], Some(*yaw))).unwrap();
             vids.push(p);
         }
         // Too short, no GPS, no SRT.
