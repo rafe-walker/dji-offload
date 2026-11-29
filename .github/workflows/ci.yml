@@ -2,13 +2,19 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "wip/**"]
   pull_request:
+  workflow_dispatch:
   release:
     types: [published]
 
 permissions:
   contents: read
+
+# A newer push to the same branch replaces a run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
   test:
@@ -22,6 +28,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 
+  # Tests and lints the macOS-only code (panel, menu bar, live map).
   # macOS runners are sometimes short on capacity; this job reports but
   # never blocks a release.
   test-macos:
@@ -31,7 +38,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
   release:
     if: github.event_name == 'release'
