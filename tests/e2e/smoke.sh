@@ -22,7 +22,9 @@ mkdir -p "$FAKE_HOME"
 sum() { if command -v shasum >/dev/null; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
-dji() { HOME="$FAKE_HOME" DJI_OFFLOAD_HOME="$STATE" "$BIN" "$@"; }
+# Every call is time-boxed (perl is on every Mac), so a hang names its step.
+# DJI_OFFLOAD_NONINTERACTIVE: no dialogs, as on a Mac with nobody at the screen.
+dji() { HOME="$FAKE_HOME" DJI_OFFLOAD_HOME="$STATE" DJI_OFFLOAD_NONINTERACTIVE=1 perl -e 'alarm 240; exec @ARGV or die "exec: $!"' "$BIN" "$@"; }
 
 # Things a stray write by the app could touch outside the temp dir.
 guarded=(
@@ -53,6 +55,10 @@ dji set parcels off >/dev/null
 dji set eject off >/dev/null
 dji set destination "$DEST" >/dev/null
 dji set low-space 0 >/dev/null
+dji set ask-job never >/dev/null
+dji set edit-copies off >/dev/null
+dji set firmware-check off >/dev/null
+dji set ai off >/dev/null
 status="$(dji status)"
 case "$status" in *"$DEST"*) ;; *) fail "status does not show the destination";; esac
 ok "settings"

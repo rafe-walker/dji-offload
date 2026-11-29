@@ -78,9 +78,22 @@ fn esc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Ask who a flight is for. Returns `None` for "Later" (or off macOS).
+/// Set `DJI_OFFLOAD_NONINTERACTIVE=1` (CI, scripts, a Mac with nobody logged
+/// in) and no dialog is ever shown: every flight is left as "decide later".
+/// The "choose from list" dialog has no time-out, so without this a run with
+/// no one at the screen waits forever.
+pub fn noninteractive() -> bool {
+    std::env::var_os("DJI_OFFLOAD_NONINTERACTIVE").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Ask who a flight is for. Returns `None` for "Later" (or off macOS, or
+/// when [`noninteractive`]).
 pub fn ask(flight_label: &str, recent_clients: &[String], preset: &Job) -> Option<Job> {
     if !cfg!(target_os = "macos") {
+        return None;
+    }
+    if noninteractive() {
+        eprintln!("Not asking who {flight_label} is for (DJI_OFFLOAD_NONINTERACTIVE is set): left as \"decide later\".");
         return None;
     }
     let mut items: Vec<String> = vec![LIBRARY.into(), PROMO.into()];
