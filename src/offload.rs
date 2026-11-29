@@ -8,14 +8,17 @@ use anyhow::Result;
 use chrono::{Duration, NaiveDate};
 
 use crate::config::Config;
-use crate::copy::{Outcome, copy_verified};
+use crate::copy::{Outcome, Phase, copy_verified_with};
 use crate::detect::Source;
-use crate::events::{Destination, Event, FlightInfo, Kind, Ui};
+use crate::events::{CopyPhase, Destination, Event, FlightInfo, Kind, Ui};
 use crate::flights::{self, Flight};
 use crate::geo::{Lookup, Place};
 use crate::ledger::Ledger;
 use crate::media::{self, MediaFile};
 use crate::report;
+
+/// Shortest gap between two `CopyProgress` events for one pass (~4 a second).
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 #[derive(Debug, Default)]
 pub struct Summary {
@@ -176,6 +179,8 @@ impl Offloader<'_> {
         let mut done_files = 0usize;
         let mut done_bytes = 0u64;
         let mut failed = 0usize;
+        let mut unique: BTreeSet<_> = BTreeSet::new();
+        let mut unique_bytes = 0u64;
         let mut geo_cache: BTreeMap<String, Position> = BTreeMap::new();
         if !self.dry_run {
             let (mut total_files, mut total_bytes) = (0usize, 0u64);
@@ -216,7 +221,32 @@ impl Offloader<'_> {
                     self.log(format!("would copy {} -> {}", f.name, dest.join(&rel).display()));
                     continue;
                 }
-                match copy_verified(&f.path, &dest.join(&rel)) {
+                let flight_ix = info_index.get(&fi).copied().unwrap_or(0);
+                let mut last_sent: Option<(std::time::Instant, Phase)> = None;
+                let base_bytes = done_bytes;
+                let ui = self.ui;
+                let result = copy_verified_with(&f.path, &dest.join(&rel), &mut |phase, pass_done, pass_total| {
+                    // At most ~4 events a second, plus the first of each pass.
+                    let now = std::time::Instant::now();
+                    if let Some((t, p)) = last_sent
+                        && p == phase
+                        && now.duration_since(t) < PROGRESS_EVERY
+                    {
+                        return;
+                    }
+                    last_sent = Some((now, phase));
+                    ui.emit(Event::CopyProgress {
+                        dest: di,
+                        flight: flight_ix,
+                        name: f.name.clone(),
+                        phase: if phase == Phase::Copy { CopyPhase::Copy } else { CopyPhase::Check },
+                        pass_done,
+                        pass_total,
+                        file_bytes: f.size,
+                        done_bytes: base_bytes,
+                    });
+                });
+                match result {
                     Ok(out) => {
                         let hash = match out {
                             Outcome::Copied(h) => {
@@ -231,6 +261,9 @@ impl Offloader<'_> {
                         };
                         self.ledger.record_copy(&dest_keys[di], &f.key(), &rel.display().to_string(), &hash)?;
                         written.insert((di, fi));
+                        if unique.insert(f.key()) {
+                            unique_bytes += f.size;
+                        }
                         done_files += 1;
                         done_bytes += f.size;
                         let (lat, lon, yaw, alt_m) = *geo_cache.entry(f.key()).or_insert_with(|| position(f));
@@ -288,6 +321,9 @@ impl Offloader<'_> {
                 // Every problem counts, not only failed files (e.g. no room on a drive).
                 failed: sum.errors.len().max(failed),
                 seconds: started.elapsed().as_secs_f64(),
+                unique_files: unique.len(),
+                unique_bytes,
+                drives: self.dests.len(),
             });
         }
         Ok(sum)
@@ -536,6 +572,22 @@ mod tests {
         }
         let done = ui.events().into_iter().filter(|e| matches!(e, Event::FileDone { .. })).count();
         assert_eq!(done, 4);
+        // CopyDone counts copies and, separately, each file once.
+        let cd = ui.events().into_iter().find_map(|e| match e {
+            Event::CopyDone { copied, unique_files, unique_bytes, drives, .. } => Some((copied, unique_files, unique_bytes, drives)),
+            _ => None,
+        });
+        assert_eq!(cd, Some((4, 2, 14, 2)));
+        // Progress events come before their file's FileDone and never run backwards within a pass.
+        let evs = ui.events();
+        for (i, e) in evs.iter().enumerate() {
+            if let Event::CopyProgress { name, pass_done, pass_total, file_bytes, .. } = e {
+                assert!(pass_done <= pass_total && *file_bytes == 7, "{e:?}");
+                assert!(evs[i..].iter().any(|l| matches!(l, Event::FileDone { name: n, .. } if n == name)));
+            }
+        }
+        assert!(evs.iter().any(|e| matches!(e, Event::CopyProgress { phase: CopyPhase::Copy, .. })));
+        assert!(evs.iter().any(|e| matches!(e, Event::CopyProgress { phase: CopyPhase::Check, .. })));
         let plan = crate::wipe::plan(&ledger, &src.mount, &dests, &cfg.skip_extensions).unwrap();
         assert_eq!((plan.delete.len(), plan.keep.len()), (2, 0));
         assert_eq!(plan.checked, vec![2, 2]);

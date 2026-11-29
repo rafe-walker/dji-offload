@@ -53,7 +53,7 @@ test('map: a batch with both copies of a file still makes one line; log and copy
   assert.equal((t.match(/video 0003 checked/g) || []).length, 1);
   await feed(p, [F.copyDone(), F.ev({ type: 'log', line: 'building flight folders' })]);
   assert.match(p.$$('#log li')[0].textContent, /building flight folders/);
-  assert.match(p.$$('#log li')[1].textContent, /copy done . 3 copied, 0 already there, 0 failed/);
+  assert.match(p.$$('#log li')[1].textContent, /copy done . 3 files saved, each on 2 drives, 0 already there, 0 failed/);
 });
 
 test('map: video files get a clickable dot that asks for stills; photos a plain dot', async () => {

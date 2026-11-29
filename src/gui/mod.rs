@@ -41,7 +41,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use wry::{WebView, WebViewBuilder};
 
 use crate::config::{self, Brand, Config, state_dir};
-use crate::events::{Event, FlightInfo, JobChoice, Ui, WipeAnswer};
+use crate::events::{CopyPhase, Event, FlightInfo, JobChoice, Ui, WipeAnswer};
 use crate::menu_ids::{self as mid, WIPE_MODES};
 use crate::{backup, detect, editcopy, geo, help, ledger, logs, macos, pipeline, term_ui};
 use feed::{Ask, GuiUi, Msg, Stamped};
@@ -101,6 +101,9 @@ enum Ipc {
     Drag,
     Wipe { clear: bool, always: bool },
     Jobs { choices: Vec<Option<JobChoice>> },
+    /// The panel's current, not yet saved picks (sent on every change), so
+    /// closing the panel can save them instead of discarding them.
+    Picks { choices: Vec<Option<JobChoice>> },
     OpenFolder,
     ShowPanel,
     ShowMap,
@@ -135,6 +138,8 @@ struct Progress {
     done_files: usize,
     total_bytes: u64,
     done_bytes: u64,
+    /// Bytes of the file being copied right now (menu-bar ring moves inside big files).
+    live_bytes: u64,
     copy_done: bool,
     found: bool,
     nothing_new: bool,
@@ -159,18 +164,26 @@ impl Progress {
             Event::FileDone { flight, done_files, done_bytes, .. } => {
                 self.done_files = *done_files;
                 self.done_bytes = *done_bytes;
+                self.live_bytes = 0;
                 if let Some(n) = self.per_flight.get_mut(*flight) {
                     *n += 1;
                 }
             }
-            Event::CopyDone { .. } => self.copy_done = true,
+            Event::CopyProgress { phase, pass_done, file_bytes, .. } => {
+                // The check pass reads the whole file again: the copy part is complete.
+                self.live_bytes = if *phase == CopyPhase::Check { *file_bytes } else { *pass_done };
+            }
+            Event::CopyDone { .. } => {
+                self.live_bytes = 0;
+                self.copy_done = true;
+            }
             Event::Finished { safe_to_unplug } => self.safe = Some(*safe_to_unplug),
             _ => {}
         }
     }
 
     fn frac(&self) -> f64 {
-        if self.total_bytes == 0 { if self.copy_done { 1.0 } else { 0.0 } } else { self.done_bytes as f64 / self.total_bytes as f64 }
+        if self.total_bytes == 0 { if self.copy_done { 1.0 } else { 0.0 } } else { ((self.done_bytes + self.live_bytes) as f64 / self.total_bytes as f64).min(1.0) }
     }
 
     fn flight_done(&self, i: usize) -> bool {
@@ -231,6 +244,8 @@ struct App {
     prog: Progress,
     pending_wipe: Option<Sender<WipeAnswer>>,
     pending_jobs: Option<(usize, Sender<Vec<Option<JobChoice>>>)>,
+    /// Picks made in the panel but not yet saved (see `Ipc::Picks`).
+    draft_jobs: Option<Vec<Option<JobChoice>>>,
     panel: Option<Web>,
     map: Option<Web>,
     help: Option<Web>,
@@ -286,6 +301,7 @@ pub fn run(demo: bool) -> Result<()> {
         prog: Progress::default(),
         pending_wipe: None,
         pending_jobs: None,
+        draft_jobs: None,
         panel: None,
         map: None,
         help: None,
@@ -382,6 +398,21 @@ fn volumes(root: &Path) -> Vec<Volume> {
 
 fn open(path: &Path) {
     let _ = Command::new("open").arg(path).spawn();
+}
+
+/// One answer per flight: client names trimmed and capped, empty picks are
+/// "decide later" (`None`), missing answers too.
+fn clean_choices(mut choices: Vec<Option<JobChoice>>, n: usize) -> Vec<Option<JobChoice>> {
+    for c in choices.iter_mut().flatten() {
+        c.client = c.client.take().map(|s| s.trim().chars().take(120).collect::<String>()).filter(|s| !s.is_empty());
+    }
+    for c in &mut choices {
+        if c.as_ref().is_some_and(JobChoice::is_later) {
+            *c = None;
+        }
+    }
+    choices.resize(n, None);
+    choices
 }
 
 /// A path derived from the settings (empty if they cannot be read).
@@ -574,7 +605,13 @@ impl App {
             }
         }
         self.broadcast(&batch);
-        self.history.extend(batch);
+        // Only the latest in-file progress is worth replaying to a new window.
+        let is_progress = |s: &Stamped| matches!(s.msg, Msg::Ev { e: Event::CopyProgress { .. } });
+        if batch.iter().any(is_progress) {
+            self.history.retain(|s| !is_progress(s));
+        }
+        let last_progress = batch.iter().rposition(is_progress);
+        self.history.extend(batch.into_iter().enumerate().filter(|(i, s)| !is_progress(s) || Some(*i) == last_progress).map(|(_, s)| s));
         if self.prog.flights.len() != flights_before {
             self.rebuild_flight_items();
         }
@@ -594,6 +631,7 @@ impl App {
             }
             Ask::Jobs(qs, tx) => {
                 self.pending_jobs = Some((qs.len(), tx));
+                self.draft_jobs = None;
                 self.record(vec![Stamped::now(Msg::Jobs { qs })]);
                 self.focus_panel(target);
             }
@@ -623,6 +661,7 @@ impl App {
         self.prog = Progress::default();
         self.pending_wipe = None;
         self.pending_jobs = None;
+        self.draft_jobs = None;
         self.rebuild_flight_items();
         let start = Stamped::now(Msg::RunStart);
         self.broadcast(std::slice::from_ref(&start));
@@ -698,28 +737,23 @@ impl App {
         }
     }
 
-    fn answer_jobs(&mut self, mut choices: Vec<Option<JobChoice>>) {
+    fn answer_jobs(&mut self, choices: Vec<Option<JobChoice>>) {
         if let Some((n, tx)) = self.pending_jobs.take() {
-            for c in choices.iter_mut().flatten() {
-                c.client = c.client.take().map(|s| s.trim().chars().take(120).collect::<String>()).filter(|s| !s.is_empty());
-            }
-            for c in &mut choices {
-                if c.as_ref().is_some_and(JobChoice::is_later) {
-                    *c = None;
-                }
-            }
-            choices.resize(n, None);
+            self.draft_jobs = None;
+            let choices = clean_choices(choices, n);
             let _ = tx.send(choices.clone());
             self.record(vec![Stamped::now(Msg::Answered { which: "jobs".into(), jobs: Some(choices) })]);
         }
     }
 
-    /// Closing the panel answers a waiting question: keep the files, decide
-    /// the flights later.
+    /// Closing the panel answers a waiting question: keep the files on the
+    /// drone; flights with a pick are saved as picked (choices made are
+    /// choices meant), flights with none stay "decide later".
     fn close_panel(&mut self) {
         self.answer_wipe(WipeAnswer::Keep);
         if self.pending_jobs.is_some() {
-            self.answer_jobs(Vec::new());
+            let draft = self.draft_jobs.take().unwrap_or_default();
+            self.answer_jobs(draft);
         }
         if let Some(p) = &self.panel {
             p.window.set_visible(false);
@@ -816,6 +850,11 @@ impl App {
             }
             Ipc::Wipe { clear, always } => self.answer_wipe(if clear { WipeAnswer::Clear { always } } else { WipeAnswer::Keep }),
             Ipc::Jobs { choices } => self.answer_jobs(choices),
+            Ipc::Picks { choices } => {
+                if self.pending_jobs.is_some() {
+                    self.draft_jobs = Some(choices);
+                }
+            }
             Ipc::OpenFolder => open(&self.run_folder()),
             Ipc::ShowPanel => self.show(View::Panel, target, true),
             Ipc::ShowMap => self.show(View::Map, target, true),
@@ -1319,6 +1358,34 @@ mod tests {
                 assert!(hits.is_empty(), "{v:?} has {bad}: {hits:?}");
             }
         }
+    }
+
+    #[test]
+    fn clean_choices_keeps_picks_and_defaults_the_rest_to_later() {
+        let promo = JobChoice { promo: true, ..Default::default() };
+        let blank = JobChoice { client: Some("   ".into()), ..Default::default() };
+        let named = JobChoice { client: Some("  Example Realty ".into()), ..Default::default() };
+        let out = clean_choices(vec![Some(promo.clone()), Some(blank), Some(named)], 4);
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0], Some(promo));
+        assert_eq!(out[1], None, "a blank client alone is no pick");
+        assert_eq!(out[2].as_ref().unwrap().client.as_deref(), Some("Example Realty"));
+        assert_eq!(out[3], None);
+        // A panel closed with no picks at all: everything is "decide later".
+        assert_eq!(clean_choices(Vec::new(), 2), vec![None, None]);
+    }
+
+    #[test]
+    fn progress_moves_inside_a_big_file() {
+        let mut p = Progress::default();
+        p.apply(&Msg::Ev { e: Event::CopyStart { destinations: vec![], total_files: 1, total_bytes: 1000 } });
+        let prog = |phase, done| Msg::Ev {
+            e: Event::CopyProgress { dest: 0, flight: 0, name: "a".into(), phase, pass_done: done, pass_total: 1000, file_bytes: 1000, done_bytes: 0 },
+        };
+        p.apply(&prog(CopyPhase::Copy, 250));
+        assert_eq!(p.frac(), 0.25);
+        p.apply(&prog(CopyPhase::Check, 10));
+        assert_eq!(p.frac(), 1.0, "the copy pass is complete while checking");
     }
 
     #[test]

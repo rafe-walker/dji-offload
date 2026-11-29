@@ -207,7 +207,8 @@ test('panel: jobs question flow posts one choice per flight', async () => {
   assert.match(p.text('#jobs'), /100 Example Rd/);
   assert.match(p.text('#jobs'), /Flight 2/);
   assert.deepEqual(p.$$('#recent option').map((o) => o.value), ['Example Realty', 'Sample Farms']);
-  assert.match(p.text('#foot'), /Build deliveries/);
+  assert.doesNotMatch(p.text('#foot'), /Build deliveries/);
+  assert.equal(p.$('#foot button.primary').textContent, 'Save and build client report', 'flight 2 is preset to a client');
   assert.equal(p.$$('.job').length, 2);
 
   // Flight 1: pick Client and type a name; flight 2 keeps its preset.
@@ -229,6 +230,14 @@ test('panel: jobs question flow posts one choice per flight', async () => {
   await feed(p, [F.ev({ type: 'log', line: 'hello' })]);
   assert.equal(p.$$('.job input[type=text]')[0].value, '  Example Realty  ');
 
+  // Client is now set on flight 1: the primary button says it will build the report.
+  assert.equal(p.$('#foot button.primary').textContent, 'Save and build client report');
+  assert.match(p.text('#foot'), /Client flights get a branded report/);
+  // Every change was sent to Rust as a draft, so closing the panel can save it.
+  const drafts = p.posted.filter((m) => m.t === 'picks');
+  assert.ok(drafts.length >= 3);
+  assert.deepEqual(drafts.at(-1).choices[0], { client: 'Example Realty', library: false, promo: false, overlay: false });
+
   p.$$('#foot button.primary')[0].click();
   const posted = p.posted.filter((m) => m.t === 'jobs');
   assert.equal(posted.length, 1);
@@ -242,7 +251,10 @@ test('panel: jobs question flow posts one choice per flight', async () => {
   await feed(p, [{ at: F.at(), t: 'answered', which: 'jobs', jobs: posted[0].choices }]);
   assert.equal(p.doc.body.dataset.jobs, '');
   assert.equal(p.$$('.job').length, 0);
-  assert.match(p.text('#body'), /SAVED . BUILDING DELIVERIES/);
+  assert.match(p.text('#body .saved'), /^Saved: 2 flights for Example Realty, Sample Farms/);
+  assert.match(p.text('#body .saved'), /Building the client report/);
+  // The footer now ends with a plain Close.
+  assert.ok(p.$$('#foot button').some((b) => b.textContent === 'Close' && !b.disabled));
   assert.match(p.text('#body'), /For: client Example Realty/);
   assert.match(p.text('#body'), /For: client Sample Farms \+ library \+ promo/);
   noErrors(p);
@@ -279,4 +291,132 @@ test('panel: hostile text from events is rendered as text, never markup', async 
   assert.equal(p.$$('#body img').length, 0);
   assert.equal(p.$$('#body script').length, 0);
   assert.ok(p.text('#body').includes(evil), 'shown verbatim as text');
+});
+
+test('panel: progress moves inside a big file: overall %, file name, MB/s, time left', async () => {
+  const p = await start('panel.html', [...F.twoDestRunStart(), ...F.copies([[0, 0], [0, 1], [1, 0], [1, 1]])]);
+  // 2 files done on both drives = 2.0 GB of 6.0 GB of copies; work is copy + check.
+  assert.match(p.text('#body .ringbox .pct'), /^33%$/);
+  await feed(p, [F.progress({ done_bytes: 2_000_000_000, pass_done: 1_000_000_000 })]);
+  // 1 GB into the 2 GB clip's first copy: (2*2 + 1) / 12 bytes of work.
+  assert.match(p.text('#body .ringbox .pct'), /^41%$/);
+  assert.match(p.text('#body .now'), /DJI_0003\.MP4/);
+  assert.match(p.text('#body .now'), /Copying 1\.0 of 2\.0 GB/);
+  await feed(p, [F.progress({ done_bytes: 2_000_000_000, pass_done: 1_800_000_000 })]);
+  assert.match(p.text('#body .stats'), /MB\/s/);
+  assert.doesNotMatch(p.text('#body .stats'), /– MB\/s/);
+  assert.match(p.text('#body .stats'), /about .* left/);
+  assert.ok(p.dj.frac() > 0.41);
+
+  // The check pass is its own read: shown as "checking", and the bar keeps moving.
+  const before = p.dj.frac();
+  await feed(p, [F.progress({ done_bytes: 2_000_000_000, phase: 'check', pass_done: 500_000_000 })]);
+  assert.match(p.text('#body .now'), /Now checking/);
+  assert.match(p.text('#body .now'), /Checking 0\.5 of 2\.0 GB/);
+  assert.ok(p.dj.frac() > before);
+
+  // The finished file clears the live line (file_done carries the new total).
+  await feed(p, F.copies([[0, 0], [0, 1], [1, 0], [1, 1], [2, 0]]).slice(4).map((m) => ({ ...m, e: { ...m.e, done_files: 5, done_bytes: 4_000_000_000 } })));
+  assert.equal(p.dj.S.prog, null);
+  assert.doesNotMatch(p.text('#body .now'), /Copying \d/);
+  noErrors(p);
+});
+
+test('panel: done tiles count unique files and real GB with a "saved on 2 drives" sub-line', async () => {
+  // 11 unique files, ~10.3 GB, two drives: the engine says 22 copies / 20.6 GB.
+  const run = [...F.twoDestRunStart(), F.copyDone({ copied: 22, bytes: 20_600_000_000, unique_files: 11, unique_bytes: 10_300_000_000, drives: 2 }),
+    F.ev({ type: 'finished', safe_to_unplug: true })];
+  const p = await start('panel.html', run);
+  const tiles = p.$$('.tile').map((t) => t.textContent);
+  assert.match(tiles[0], /^11files saved$/);
+  assert.match(tiles[1], /^10\.3GB$/);
+  assert.match(p.text('#body .tilesub'), /each saved on 2 drives/);
+  noErrors(p);
+});
+
+test('panel: done tiles for an older engine without unique_* work it out from the copy log', async () => {
+  const run = [...F.twoDestRunStart(), ...F.copies([[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]]),
+    F.ev({ type: 'copy_done', copied: 6, bytes: 6_000_000_000, already_there: 0, failed: 0, seconds: 9 }),
+    F.ev({ type: 'finished', safe_to_unplug: true })];
+  const p = await start('panel.html', run);
+  const tiles = p.$$('.tile').map((t) => t.textContent);
+  assert.match(tiles[0], /^3files saved$/);
+  assert.match(tiles[1], /^3\.0GB$/);
+  assert.match(p.text('#body .tilesub'), /each saved on 2 drives/);
+});
+
+test('panel: single drive done tiles have no "saved on" sub-line', async () => {
+  F.reset();
+  const run = [{ at: F.at(), t: 'run_start' }, F.ev({ type: 'flights', flights: [F.flight()] }),
+    F.ev({ type: 'copy_start', destinations: F.dests(1), total_files: 3, total_bytes: 3_000_000_000 }),
+    F.copyDone({ copied: 3, bytes: 3_000_000_000, unique_files: 3, unique_bytes: 3_000_000_000, drives: 1 }),
+    F.ev({ type: 'finished', safe_to_unplug: true })];
+  const p = await start('panel.html', run);
+  assert.match(p.$$('.tile')[0].textContent, /^3files saved$/);
+  assert.equal(p.$('.tilesub'), null);
+});
+
+async function jobsPage() {
+  const f1 = F.flight();
+  const f2 = F.flight({ index: 1, num: 2, address: '200 Example Rd', photos: 1, videos: 0 });
+  const f3 = F.flight({ index: 2, num: 3, address: '300 Example Rd', photos: 1, videos: 0 });
+  const base = { library: false, promo: false, overlay: false, client: null };
+  const run = [...F.twoDestRunStart().slice(0, 2), F.ev({ type: 'flights', flights: [f1, f2, f3] }),
+    F.ev({ type: 'copy_start', destinations: F.dests(2), total_files: 10, total_bytes: 10_000_000_000 }),
+    F.copyDone(), F.ev({ type: 'finished', safe_to_unplug: true })];
+  const p = await start('panel.html', run);
+  const qs = [f1, f2, f3].map((f) => ({ flight: f, preset: base, recent_clients: [] }));
+  await feed(p, [{ at: F.at(), t: 'jobs', qs }]);
+  return p;
+}
+
+test('panel: job question button follows the picks (Decide later / Save / Save and build client report)', async () => {
+  const p = await jobsPage();
+  const primary = () => p.$('#foot button.primary');
+  const note = () => p.text('#foot .note');
+  assert.equal(primary().textContent, 'Decide later');
+  const jobs = p.$$('.job');
+  const btn = (i, k) => jobs[i].querySelectorAll('button')[k]; // 0 client 1 library 2 promo 3 parcel lines
+  btn(0, 2).click(); btn(1, 2).click(); btn(2, 1).click();
+  assert.equal(primary().textContent, 'Save');
+  assert.match(note(), /only tag the flight and add its spreadsheet row\. Nothing is built/);
+  btn(1, 3).click(); // parcel lines alone still just tags
+  assert.equal(primary().textContent, 'Save');
+  // Client toggled on but no name typed: nothing to build yet.
+  btn(0, 0).click();
+  assert.equal(primary().textContent, 'Save');
+  const input = jobs[0].querySelector('input[type=text]');
+  input.value = 'Example Realty';
+  input.dispatchEvent(new p.win.Event('input'));
+  assert.equal(primary().textContent, 'Save and build client report');
+  assert.match(note(), /Client flights get a branded report/);
+  // Back to promo-only: label returns to Save.
+  input.value = '';
+  input.dispatchEvent(new p.win.Event('input'));
+  assert.equal(primary().textContent, 'Save');
+  assert.match(p.text('#foot'), /Closing the panel saves what you picked/);
+});
+
+test('panel: saving promo-only picks confirms and offers Close', async () => {
+  const p = await jobsPage();
+  const jobs = p.$$('.job');
+  for (const i of [0, 1, 2]) jobs[i].querySelectorAll('button')[2].click(); // Promo on all three
+  p.$('#foot button.primary').click();
+  const choices = p.posted.find((m) => m.t === 'jobs').choices;
+  assert.equal(choices.length, 3);
+  await feed(p, [{ at: F.at(), t: 'answered', which: 'jobs', jobs: choices }]);
+  assert.equal(p.text('#body .saved'), 'Saved: 3 flights tagged Promo');
+  const close = p.$$('#foot button').find((b) => b.textContent === 'Close');
+  assert.ok(close && !close.disabled);
+  close.click();
+  assert.ok(p.posted.some((m) => m.t === 'close'));
+  noErrors(p);
+});
+
+test('panel: closing the panel with picks in a job question sends them as the draft; skipped flights stay later', async () => {
+  const p = await jobsPage();
+  p.$$('.job')[1].querySelectorAll('button')[1].click(); // Library on flight 2 only
+  p.$('button.icon[aria-label=Close]').click();
+  assert.deepEqual(p.posted.filter((m) => m.t === 'picks').at(-1).choices, [null, { client: null, library: true, promo: false, overlay: false }, null]);
+  assert.ok(p.posted.some((m) => m.t === 'close'));
 });

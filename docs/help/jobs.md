@@ -16,7 +16,13 @@ Every flight can be for someone or something: a **client**, your **library** of 
 
 ## How to do it
 
-After an offload the panel asks about each flight. Pick one or more, type the client name, and send. Choose **Later** to skip.
+After an offload the panel asks about each flight. Pick one or more, and type the client name if you pick Client. Then press the main button. Its label tells you what happens:
+
+- **Save**: no flight is marked Client. Library, Promo and Parcel lines only tag the flight and add its row in the spreadsheet. Nothing else is built.
+- **Save and build client report**: at least one flight is marked Client, so its delivery folder and report are built.
+- **Decide later**: you picked nothing yet.
+
+The panel then confirms, for example "Saved: 3 flights tagged Promo", and shows a **Close** button. If you close the panel without pressing the button, your picks are saved anyway. A flight you did not touch stays "decide later".
 
 Later, or from Terminal:
 

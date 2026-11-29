@@ -273,7 +273,7 @@ body { display: flex; flex-direction: column; }
     const fr = dj.frac(), left = dj.left();
     return [h('div', { class: 'row', style: 'justify-content:space-between;align-items:baseline' }, h('span', { class: 'cap' }, 'OVERALL'), h('span', { class: 'pct' }, `${Math.floor(fr * 100)}%`)),
       h('div', { class: 'bar' }, h('i', { style: `width:${(fr * 100).toFixed(1)}%` })),
-      h('div', { class: 'l' }, h('span', null, `${dj.num(S.filesChecked)} / ${dj.num(dj.uniqTotal())} files${S.dests.length > 1 ? ` on ${S.dests.length} drives` : ''} · ${dj.gb(S.doneBytes / dj.ndest())} / ${dj.gb(S.totalBytes / dj.ndest())} GB`),
+      h('div', { class: 'l' }, h('span', null, `${dj.num(S.filesChecked)} / ${dj.num(dj.uniqTotal())} files${S.dests.length > 1 ? ` on ${S.dests.length} drives` : ''} · ${dj.doneGB()} / ${dj.gb(S.totalBytes / dj.ndest())} GB`),
         left != null && !S.copyDone ? h('span', { class: 'gold' }, `~${dj.dur(left)} left`) : null)];
   }
 
