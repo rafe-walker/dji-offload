@@ -1315,7 +1315,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("blank.jpg");
         fs::write(&p, imaging::encode_jpeg(&RgbImage::new(64, 64), 85).unwrap()).unwrap();
-        match Vision.scan(&[p.clone()]) {
+        match Vision.scan(std::slice::from_ref(&p)) {
             Ok(m) => {
                 if let Some(det) = m.get(&p) {
                     assert_eq!(det.faces, 0);
