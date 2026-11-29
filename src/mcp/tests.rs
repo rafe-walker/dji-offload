@@ -260,7 +260,7 @@ fn tools_list_has_valid_schemas() {
     let out = session(ctx, &lines);
     let tools = out[1]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for want in ["list_flights", "index_flight", "find_shots", "see", "grab_still", "render_cut", "pick_shots", "share_set", "plan_mission", "firmware_status", "morning_drafts"] {
+    for want in ["list_flights", "index_flight", "find_shots", "see", "grab_still", "render_cut", "pick_shots", "share_set", "plan_mission", "morning_drafts"] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
     let mut sorted = names.clone();
@@ -585,15 +585,6 @@ fn plan_mission_is_a_dry_run_with_a_picture() {
     assert!(is_error(&bad));
     let apn = call(ctx_for(&f), "plan_mission", json!({"parcel": "999-12-345A", "kind": "orbit"}));
     assert!(is_error(&apn), "no parcel database in the fixture");
-}
-
-#[test]
-fn firmware_status_reads_the_saved_check_without_the_network() {
-    let f = fixture();
-    let r = call(ctx_for(&f), "firmware_status", json!({}));
-    let t = ok_text(&r);
-    assert!(!t.trim().is_empty());
-    assert!(!t.contains("Couldn't reach"), "no network attempt without refresh: {t}");
 }
 
 // ---------- safety ----------

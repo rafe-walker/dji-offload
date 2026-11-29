@@ -122,12 +122,6 @@ pub struct Config {
     pub ai_monthly_budget: f64,
     /// Refuse a single request estimated above this many USD.
     pub ai_per_run_budget: f64,
-    /// "weekly" checks DJI's release notes at most once a week after an
-    /// offload; "off" never checks by itself (`dji-offload firmware` still can).
-    pub firmware_check: String,
-    /// Address of DJI's newest release-notes PDF, when you know it. Set, it is
-    /// always used instead of looking. Empty = look by itself.
-    pub firmware_notes_url: String,
     /// Where `nightly` writes the morning review and its drafts. Empty = a
     /// `Drafts` folder inside `destination` (`~/Drone/Drafts` by default).
     pub drafts_dir: String,
@@ -180,8 +174,6 @@ impl Default for Config {
             ai_model_smart: crate::ai::DEFAULT_SMART.into(),
             ai_monthly_budget: 150.0,
             ai_per_run_budget: 2.0,
-            firmware_check: "weekly".into(),
-            firmware_notes_url: String::new(),
             drafts_dir: String::new(),
             cloudflare_account: String::new(),
             cloudflare_d1: String::new(),
@@ -376,24 +368,6 @@ impl Config {
                     "Ready-to-edit copies are off".to_string()
                 }
             }
-            "firmware-check" => {
-                let v = value.to_lowercase();
-                if v != "weekly" && v != "off" {
-                    anyhow::bail!("use weekly or off");
-                }
-                self.firmware_check = v;
-                format!("Firmware check after offloads: {}", self.firmware_check)
-            }
-            "firmware-notes-url" => {
-                let v = value.trim();
-                if v.is_empty() || matches!(v.to_lowercase().as_str(), "off" | "none" | "auto") {
-                    self.firmware_notes_url = String::new();
-                    "Firmware check finds DJI's release notes by itself".to_string()
-                } else {
-                    self.firmware_notes_url = crate::firmware::valid_notes_url(v)?;
-                    format!("Firmware check always reads {}", self.firmware_notes_url)
-                }
-            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
@@ -478,7 +452,7 @@ impl Config {
                 self.r2_ops_cap = crate::clips::parse_ops_cap(value)?;
                 format!("R2 Class A requests stop at {} a month", self.r2_ops_cap)
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, firmware-notes-url, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1, cloudflare-token, r2-bucket, r2-cap-gb, r2-ops-cap, r2-credentials or controller-auto-pull"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1, cloudflare-token, r2-bucket, r2-cap-gb, r2-ops-cap, r2-credentials or controller-auto-pull"),
         };
         self.save()?;
         Ok(msg)
