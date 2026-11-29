@@ -40,7 +40,6 @@ Claude can only open folders **inside your drone destination folder** (the one i
 - **share_set**: makes the public-safe picture set for your website and posts, with camera details removed. Pictures with people, faces or plates are marked "needs review".
 - **plan_mission**: plans a waypoint mission and shows the route as a picture. It is a **dry run**: it never writes a mission file and never touches the controller.
 - **morning_drafts**: what the overnight `nightly` job made: the newest morning review (draft videos, stills, captions) with file paths, and whether each night worked. Look only; it changes nothing.
-- **firmware_status**: whether the drone, controller or app needs an update, from the last check.
 
 ## The safety covers
 

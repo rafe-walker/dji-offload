@@ -226,21 +226,6 @@ pub fn detect(tools: &Tools) -> Result<String, PullError> {
     detect_full(tools).map(|(line, _)| line)
 }
 
-/// The controller's own version string from `mtp-detect` (`Device version:`),
-/// if a controller is plugged in and reports one.
-pub fn device_version(tools: &Tools) -> Option<String> {
-    let (_, out) = detect_full(tools).ok()?;
-    parse_device_version(&out)
-}
-
-/// First non-empty `Device version:` value in `mtp-detect` output.
-pub fn parse_device_version(out: &str) -> Option<String> {
-    out.lines().find_map(|l| {
-        let v = l.trim().strip_prefix("Device version:")?.trim();
-        (!v.is_empty()).then(|| v.to_string())
-    })
-}
-
 /// Device line plus the whole `mtp-detect` output (it carries storage sizes).
 fn detect_full(tools: &Tools) -> Result<(String, String), PullError> {
     let [detect, ..] = tools.resolve().map_err(PullError::MissingTools)?;
@@ -465,14 +450,6 @@ pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) ->
 
 #[cfg(all(test, unix))]
 mod tests {
-    #[test]
-    fn device_version_is_read_from_detect_output() {
-        let out = "Device info:\n   Manufacturer: Example\n   Device version: 10.00.0900\n   Serial number: X\n";
-        assert_eq!(parse_device_version(out).as_deref(), Some("10.00.0900"));
-        assert_eq!(parse_device_version("   Device version:  \n"), None);
-        assert_eq!(parse_device_version("nothing"), None);
-    }
-
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;

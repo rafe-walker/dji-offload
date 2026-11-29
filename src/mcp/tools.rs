@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::Progress;
 use crate::config::{Config, state_dir};
-use crate::{ai, cut, firmware, grab, ledger, mission, see, share, shots, stills};
+use crate::{ai, cut, grab, ledger, mission, see, share, shots, stills};
 
 /// What the tools need to know about the machine.
 pub struct Ctx {
@@ -265,15 +265,6 @@ fn all() -> Vec<Tool> {
             required: &[],
             read_only: true,
             run: morning_drafts,
-        },
-        Tool {
-            name: "firmware_status",
-            title: "Firmware status",
-            description: "Whether the drone, the controller or DJI Fly needs a firmware update, from the last check. Does not contact DJI unless refresh is true.",
-            props: || json!({"refresh": {"type": "boolean", "description": "Ask DJI's release notes now (needs internet)."}}),
-            required: &[],
-            read_only: true,
-            run: firmware_status,
         },
     ]
 }
@@ -763,7 +754,7 @@ fn share_set(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     Ok(vec![text(t)])
 }
 
-// ---------- missions and firmware ----------
+// ---------- missions ----------
 
 fn plan_mission(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
@@ -784,12 +775,6 @@ fn plan_mission(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
     let png = state_dir()?.join("mcp-previews").join(format!("mission-{kind}-{slug}.png"));
     let r = mission::dry_run(&cfg, &parcel, kind, a.get("alt_ft").and_then(Value::as_f64), a.get("speed_mph").and_then(Value::as_f64), &png)?;
     Ok(vec![text(r.summary), image_content(&r.png)?])
-}
-
-fn firmware_status(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
-    let cfg = ctx.config()?;
-    let refresh = flag(a, "refresh");
-    Ok(vec![text(firmware::command_with(&cfg, refresh, refresh))])
 }
 
 fn morning_drafts(ctx: &Ctx, _a: &Value, _p: &Progress) -> Result<Vec<Value>> {

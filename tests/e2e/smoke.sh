@@ -57,7 +57,6 @@ dji set destination "$DEST" >/dev/null
 dji set low-space 0 >/dev/null
 dji set ask-job never >/dev/null
 dji set edit-copies off >/dev/null
-dji set firmware-check off >/dev/null
 dji set ai off >/dev/null
 status="$(dji status)"
 case "$status" in *"$DEST"*) ;; *) fail "status does not show the destination";; esac
