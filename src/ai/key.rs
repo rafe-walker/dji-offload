@@ -48,10 +48,15 @@ pub fn find() -> Option<(String, Source)> {
 }
 
 fn keychain_get() -> Option<String> {
+    keychain_get_in(SERVICE, ACCOUNT)
+}
+
+/// One Keychain item's secret (also used for the Cloudflare token).
+pub fn keychain_get_in(service: &str, account: &str) -> Option<String> {
     if !keychain_allowed() {
         return None;
     }
-    let out = Command::new("security").args(["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let out = Command::new("security").args(["find-generic-password", "-s", service, "-a", account, "-w"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -64,8 +69,14 @@ fn keychain_get() -> Option<String> {
 /// `security -i` (its interactive mode) on stdin instead: the key travels
 /// through a pipe and never appears in any process list or shell string.
 pub fn keychain_set(k: &str) -> Result<()> {
+    keychain_set_in(SERVICE, ACCOUNT, k, "ANTHROPIC_API_KEY")
+}
+
+/// Store a secret in the login Keychain item `service`/`account`. `env_name`
+/// is only used in the message on a computer without a Keychain.
+pub fn keychain_set_in(service: &str, account: &str, k: &str, env_name: &str) -> Result<()> {
     if !cfg!(target_os = "macos") {
-        bail!("the Keychain is only on a Mac; on this computer set the ANTHROPIC_API_KEY environment variable instead");
+        bail!("the Keychain is only on a Mac; on this computer set the {env_name} environment variable instead");
     }
     if !valid(k) {
         bail!("that does not look like an API key (expected letters, digits, - and _ only)");
@@ -73,29 +84,38 @@ pub fn keychain_set(k: &str) -> Result<()> {
     let mut child = Command::new("security").arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().context("running `security`")?;
     {
         let mut si = child.stdin.take().context("no stdin")?;
-        writeln!(si, "add-generic-password -U -s {SERVICE} -a {ACCOUNT} -w {k}")?;
+        writeln!(si, "add-generic-password -U -s {service} -a {account} -w {k}")?;
     }
     let _ = child.wait();
     // `security -i` does not reliably report failures, so read it back.
-    if keychain_get().as_deref() != Some(k) {
+    if keychain_get_in(service, account).as_deref() != Some(k) {
         bail!("the Keychain did not save the key (is the login keychain unlocked?)");
     }
     Ok(())
 }
 
 pub fn keychain_remove() -> Result<bool> {
+    keychain_remove_in(SERVICE, ACCOUNT)
+}
+
+pub fn keychain_remove_in(service: &str, account: &str) -> Result<bool> {
     if !cfg!(target_os = "macos") {
         return Ok(false);
     }
-    let st = Command::new("security").args(["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().context("running `security`")?;
+    let st = Command::new("security").args(["delete-generic-password", "-s", service, "-a", account]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().context("running `security`")?;
     Ok(st.success())
 }
 
 /// One line from stdin. On a terminal, typing is hidden (`stty -echo`).
 pub fn read_secret() -> Result<String> {
+    read_secret_prompt("Paste your Anthropic API key (it will not show), then press Return: ")
+}
+
+/// Like [`read_secret`] with your own prompt (shown only on a terminal).
+pub fn read_secret_prompt(prompt: &str) -> Result<String> {
     let tty = std::io::stdin().is_terminal();
     if tty {
-        eprint!("Paste your Anthropic API key (it will not show), then press Return: ");
+        eprint!("{prompt}");
         let _ = std::io::stderr().flush();
         let _ = Command::new("stty").arg("-echo").status();
     }

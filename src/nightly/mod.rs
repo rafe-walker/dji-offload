@@ -657,6 +657,14 @@ pub fn run_cmd(o: &Opts) -> Result<()> {
     if let Some(d) = &sum.review_dir {
         println!("Review: {d}/{}", review::INDEX_FILE);
     }
+    if !o.dry_run {
+        // Never lets a cloud problem fail the night.
+        match crate::cloud::auto_sync(&cfg) {
+            Some(Ok(line)) => println!("{line}"),
+            Some(Err(e)) => eprintln!("warning: cloud sync skipped: {e}"),
+            None => {}
+        }
+    }
     Ok(())
 }
 

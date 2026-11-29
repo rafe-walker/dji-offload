@@ -58,6 +58,7 @@ mod testutil;
 mod video;
 mod share;
 mod wipe;
+mod cloud;
 
 use std::path::PathBuf;
 
@@ -469,6 +470,23 @@ enum Cmd {
         /// Redo flights that were already drafted.
         #[arg(long)]
         force: bool,
+    },
+    /// Keep the running flight log (flights.csv) mirrored in a free Cloudflare D1 database.
+    Cloud {
+        #[command(subcommand)]
+        cmd: CloudCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum CloudCmd {
+    /// Settings, whether Cloudflare answers, and row counts here and there.
+    Status,
+    /// Copy every flights.csv row into the D1 `flights` table (safe to repeat).
+    Sync {
+        /// Say what would change; write nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -1003,6 +1021,10 @@ fn main() -> Result<()> {
                 println!("{}", ai::cmd::set_key(remove)?);
                 return Ok(());
             }
+            if key == "cloudflare-token" {
+                println!("{}", cloud::set_token(remove)?);
+                return Ok(());
+            }
             let Some(value) = value else { bail!("`set {key}` needs a value") };
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())
@@ -1091,6 +1113,10 @@ fn main() -> Result<()> {
         },
         Cmd::Mcp { print_config, roots } => mcp::run_cmd(print_config, roots),
         Cmd::Nightly { dry_run, flight, force } => nightly::run_cmd(&nightly::Opts { dry_run, flight, force }),
+        Cmd::Cloud { cmd } => match cmd {
+            CloudCmd::Status => cloud::run_status(),
+            CloudCmd::Sync { dry_run } => cloud::run_sync(dry_run),
+        },
     }
 }
 
