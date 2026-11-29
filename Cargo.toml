@@ -22,7 +22,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 jpeg-decoder = { version = "0.3.2", default-features = false }
 kamadak-exif = "0.6.2"
 miniz_oxide = "0.9.1"
-moxcms = "0.8.1"
+moxcms = "0.9.2"
 qrcode = { version = "0.15.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
