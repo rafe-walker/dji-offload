@@ -66,7 +66,12 @@ pub struct Review {
 
 impl Review {
     pub fn new(date: &str, generated: &str) -> Review {
-        Review { version: 1, date: date.to_string(), generated: generated.to_string(), flights: Vec::new() }
+        Review {
+            version: 1,
+            date: date.to_string(),
+            generated: generated.to_string(),
+            flights: Vec::new(),
+        }
     }
 
     /// Replace the flight of the same name, or add it.
@@ -79,9 +84,16 @@ impl Review {
 
     pub fn load(dir: &Path) -> Result<Review> {
         let p = dir.join(REVIEW_FILE);
-        let r: Review = serde_json::from_slice(&std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?).with_context(|| format!("{} is not a review", p.display()))?;
+        let r: Review = serde_json::from_slice(
+            &std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?,
+        )
+        .with_context(|| format!("{} is not a review", p.display()))?;
         if r.version != 1 {
-            bail!("{}: review version {} is not supported", p.display(), r.version);
+            bail!(
+                "{}: review version {} is not supported",
+                p.display(),
+                r.version
+            );
         }
         r.validate()?;
         Ok(r)
@@ -123,12 +135,18 @@ pub fn latest(root: &Path) -> Option<(PathBuf, Review)> {
         .ok()?
         .flatten()
         .filter_map(|e| {
-            let d = e.file_name().to_string_lossy().parse::<chrono::NaiveDate>().ok()?;
+            let d = e
+                .file_name()
+                .to_string_lossy()
+                .parse::<chrono::NaiveDate>()
+                .ok()?;
             e.path().join(REVIEW_FILE).is_file().then(|| (d, e.path()))
         })
         .collect();
     days.sort();
-    days.into_iter().rev().find_map(|(_, p)| Review::load(&p).ok().map(|r| (p, r)))
+    days.into_iter()
+        .rev()
+        .find_map(|(_, p)| Review::load(&p).ok().map(|r| (p, r)))
 }
 
 // ---------- the window's scheme ----------
@@ -146,7 +164,9 @@ pub fn route(path: &str) -> Route {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match parts.as_slice() {
         [""] | ["index.html"] => Route::Page,
-        ["f", n] if !n.is_empty() && n.len() <= 8 && n.bytes().all(|c| c.is_ascii_digit()) => n.parse().map(Route::Asset).unwrap_or(Route::Missing),
+        ["f", n] if !n.is_empty() && n.len() <= 8 && n.bytes().all(|c| c.is_ascii_digit()) => {
+            n.parse().map(Route::Asset).unwrap_or(Route::Missing)
+        }
         _ => Route::Missing,
     }
 }
@@ -180,7 +200,13 @@ fn url_path(rel: &str) -> String {
     rel.split('/')
         .map(|seg| {
             seg.bytes()
-                .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+                .map(|b| {
+                    if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                        (b as char).to_string()
+                    } else {
+                        format!("%{b:02X}")
+                    }
+                })
                 .collect::<String>()
         })
         .collect::<Vec<_>>()
@@ -239,12 +265,19 @@ pub fn render(r: &Review, mode: Mode) -> String {
     let url = |rel: &str| -> String {
         match mode {
             Mode::Static => url_path(rel),
-            Mode::App => format!("/f/{}", assets.iter().position(|a| a == rel).unwrap_or(usize::MAX)),
+            Mode::App => format!(
+                "/f/{}",
+                assets.iter().position(|a| a == rel).unwrap_or(usize::MAX)
+            ),
         }
     };
     let csp = match mode {
-        Mode::Static => "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src file: data:; media-src file:",
-        Mode::App => "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src morning:; media-src morning:",
+        Mode::Static => {
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src file: data:; media-src file:"
+        }
+        Mode::App => {
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src morning:; media-src morning:"
+        }
     };
     let total_cost: f64 = r.flights.iter().map(|f| f.ai_cost_usd).sum();
     let mut o = String::new();
@@ -272,13 +305,27 @@ pub fn render(r: &Review, mode: Mode) -> String {
             let _ = writeln!(o, "<div class=\"warn\">{}</div>", esc(n));
         }
         if let Some(ov) = &f.overview {
-            let _ = writeln!(o, "<h3>Overview</h3><img src=\"{}\" alt=\"Overview sheet for {}\">", esc(&url(ov)), esc(&f.name));
+            let _ = writeln!(
+                o,
+                "<h3>Overview</h3><img src=\"{}\" alt=\"Overview sheet for {}\">",
+                esc(&url(ov)),
+                esc(&f.name)
+            );
         }
         if !f.drafts.is_empty() {
             o.push_str("<h3>Drafts</h3><div class=\"grid\">\n");
             for (i, d) in f.drafts.iter().enumerate() {
-                let secs = d.secs.map(|s| format!(" &middot; {s:.0} s")).unwrap_or_default();
-                let _ = write!(o, "<figure><video controls preload=\"metadata\" src=\"{}\"></video><figcaption>{}{}</figcaption>", esc(&url(&d.file)), esc(&d.preset), secs);
+                let secs = d
+                    .secs
+                    .map(|s| format!(" &middot; {s:.0} s"))
+                    .unwrap_or_default();
+                let _ = write!(
+                    o,
+                    "<figure><video controls preload=\"metadata\" src=\"{}\"></video><figcaption>{}{}</figcaption>",
+                    esc(&url(&d.file)),
+                    esc(&d.preset),
+                    secs
+                );
                 if mode == Mode::App {
                     votes(&mut o, fi, "draft", i);
                 }
@@ -289,7 +336,15 @@ pub fn render(r: &Review, mode: Mode) -> String {
         if !f.stills.is_empty() {
             o.push_str("<h3>Stills</h3><div class=\"grid\">\n");
             for (i, s) in f.stills.iter().enumerate() {
-                let _ = write!(o, "<figure><img src=\"{}\" alt=\"{}\"><figcaption>{} at {:.1}s &middot; {}</figcaption>", esc(&url(&s.file)), esc(&s.reason), esc(&s.clip), s.t, esc(&s.reason));
+                let _ = write!(
+                    o,
+                    "<figure><img src=\"{}\" alt=\"{}\"><figcaption>{} at {:.1}s &middot; {}</figcaption>",
+                    esc(&url(&s.file)),
+                    esc(&s.reason),
+                    esc(&s.clip),
+                    s.t,
+                    esc(&s.reason)
+                );
                 if mode == Mode::App {
                     votes(&mut o, fi, "still", i);
                 }
@@ -309,7 +364,12 @@ pub fn render(r: &Review, mode: Mode) -> String {
         if caps.iter().any(|(_, t)| !t.trim().is_empty()) {
             o.push_str("<h3>Captions</h3>\n");
             for (label, text) in caps.iter().filter(|(_, t)| !t.trim().is_empty()) {
-                let _ = writeln!(o, "<div class=\"cap\"><b>{}</b><pre>{}</pre><button data-copy>Copy</button></div>", esc(label), esc(text));
+                let _ = writeln!(
+                    o,
+                    "<div class=\"cap\"><b>{}</b><pre>{}</pre><button data-copy>Copy</button></div>",
+                    esc(label),
+                    esc(text)
+                );
             }
         }
         o.push_str("</section>\n");

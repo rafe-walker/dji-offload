@@ -42,21 +42,21 @@ mod overlay;
 mod pdfkit;
 mod pipeline;
 mod pointing;
+#[cfg(test)]
+mod proptests;
 mod records;
 mod report;
 mod report_pdf;
 mod see;
+mod share;
 mod shots;
 mod space;
 mod stills;
 mod target;
 mod term_ui;
 #[cfg(test)]
-mod proptests;
-#[cfg(test)]
 mod testutil;
 mod video;
-mod share;
 mod wipe;
 
 use std::path::PathBuf;
@@ -68,7 +68,10 @@ use config::{Config, state_dir};
 use pipeline::{process_flight, rebuild_records, run_backups};
 
 #[derive(Parser)]
-#[command(version, about = "Auto-offload DJI drone media into dated, per-flight, parcel-tagged folders")]
+#[command(
+    version,
+    about = "Auto-offload DJI drone media into dated, per-flight, parcel-tagged folders"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -349,7 +352,7 @@ enum Cmd {
         topic: Vec<String>,
     },
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
-    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
+    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set controller-auto-pull off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
     /// `set destination /Volumes/T7/Drone`. `set anthropic-key` reads an API
     /// key from the keyboard into the Keychain (`--remove` deletes it).
     Set {
@@ -522,8 +525,15 @@ fn open_lookup(cfg: &Config) -> Option<geo::Lookup> {
 }
 
 /// The ledger's flight for a folder path or name, its place, and the folder.
-fn find_flight(cfg: &Config, ledger: &ledger::Ledger, folder: &std::path::Path) -> Result<(flights::Flight, geo::Place, PathBuf)> {
-    let want = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+fn find_flight(
+    cfg: &Config,
+    ledger: &ledger::Ledger,
+    folder: &std::path::Path,
+) -> Result<(flights::Flight, geo::Place, PathBuf)> {
+    let want = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     let date_hint = folder
         .parent()
         .and_then(|p| p.file_name())
@@ -531,21 +541,34 @@ fn find_flight(cfg: &Config, ledger: &ledger::Ledger, folder: &std::path::Path) 
     let matches: Vec<_> = ledger
         .all_flights()?
         .into_iter()
-        .filter(|(f, _)| f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date))
+        .filter(|(f, _)| {
+            f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date)
+        })
         .collect();
     let (flight, place) = match matches.len() {
         0 => bail!("no flight folder named {want} in the ledger"),
         1 => matches.into_iter().next().unwrap(),
         _ => bail!("{want} exists on several dates; pass the full path"),
     };
-    let dir = cfg.destination.join(flight.date.to_string()).join(flight.folder.clone().unwrap_or_default());
+    let dir = cfg
+        .destination
+        .join(flight.date.to_string())
+        .join(flight.folder.clone().unwrap_or_default());
     // A full path to a copy elsewhere (a mirror drive) is used as given.
-    let dir = if !dir.is_dir() && folder.is_dir() { folder.to_path_buf() } else { dir };
+    let dir = if !dir.is_dir() && folder.is_dir() {
+        folder.to_path_buf()
+    } else {
+        dir
+    };
     Ok((flight, place, dir))
 }
 
 /// Resolve comma-separated photo names to original file names (no blanks, no repeats).
-fn photo_names(dir: &std::path::Path, photos: &[PathBuf], wanted: &[String]) -> Result<Vec<String>> {
+fn photo_names(
+    dir: &std::path::Path,
+    photos: &[PathBuf],
+    wanted: &[String],
+) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for w in wanted.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
         let n = target::resolve(dir, photos, w)?;
@@ -570,16 +593,25 @@ struct ShotEnv {
 impl ShotEnv {
     /// For a flight folder (a path, or a name the ledger knows).
     fn new(cfg: &Config, folder: &std::path::Path) -> Result<ShotEnv> {
-        let found = ledger::Ledger::open(&state_dir()?.join("ledger.db")).ok().and_then(|l| find_flight(cfg, &l, folder).ok());
+        let found = ledger::Ledger::open(&state_dir()?.join("ledger.db"))
+            .ok()
+            .and_then(|l| find_flight(cfg, &l, folder).ok());
         let (dir, rings) = match found {
             Some((_, place, dir)) => {
-                let rings = open_lookup(cfg).and_then(|lk| lk.geometry(&place.main()?.apn).ok().flatten());
+                let rings =
+                    open_lookup(cfg).and_then(|lk| lk.geometry(&place.main()?.apn).ok().flatten());
                 (dir, rings)
             }
             None if folder.is_dir() => (folder.to_path_buf(), None),
-            None => bail!("{} is not a flight folder (and no flight by that name is in the ledger)", folder.display()),
+            None => bail!(
+                "{} is not a flight folder (and no flight by that name is in the ledger)",
+                folder.display()
+            ),
         };
-        let logs = pointing::LogLookup::open(&logs::Paths::from_config(cfg).decoded_dir(), cfg.log_utc_offset_minutes);
+        let logs = pointing::LogLookup::open(
+            &logs::Paths::from_config(cfg).decoded_dir(),
+            cfg.log_utc_offset_minutes,
+        );
         Ok(ShotEnv {
             site: rings.as_deref().and_then(naming::Site::new),
             choices: target::Choices::load(&dir).unwrap_or_default(),
@@ -595,8 +627,18 @@ impl ShotEnv {
         target::Aim::for_flight(&self.choices, self.site.as_ref())
     }
 
-    fn opts<'a>(&'a self, aim: Option<&'a target::Aim<'a>>, no_frames: bool) -> shots::IndexOpts<'a> {
-        let target_label = aim.map(|a| if a.explicit { format!("picked ({})", self.choices.label()) } else { "parcel centre".to_string() });
+    fn opts<'a>(
+        &'a self,
+        aim: Option<&'a target::Aim<'a>>,
+        no_frames: bool,
+    ) -> shots::IndexOpts<'a> {
+        let target_label = aim.map(|a| {
+            if a.explicit {
+                format!("picked ({})", self.choices.label())
+            } else {
+                "parcel centre".to_string()
+            }
+        });
         shots::IndexOpts {
             logs: self.logs.as_ref(),
             aim,
@@ -610,10 +652,14 @@ impl ShotEnv {
 
     fn notes(&self) {
         if self.logs.is_none() {
-            eprintln!("note: no decoded flight logs, so camera pitch and heading may be missing (run `dji-offload logs run`)");
+            eprintln!(
+                "note: no decoded flight logs, so camera pitch and heading may be missing (run `dji-offload logs run`)"
+            );
         }
         if self.site.is_none() && self.choices.target.is_none() {
-            eprintln!("note: no parcel or target for this flight, so on-target and on-parcel are left out");
+            eprintln!(
+                "note: no parcel or target for this flight, so on-target and on-parcel are left out"
+            );
         }
     }
 }
@@ -627,15 +673,39 @@ fn build_ctx<'a>(
     lookup: Option<&'a geo::Lookup>,
     checks: Option<&'a outputs::FieldReport>,
 ) -> outputs::BuildCtx<'a> {
-    outputs::BuildCtx { dir, flight, place, job, cfg, lookup, checks, fingerprint: None, parcel_date: None, videos: 0 }
+    outputs::BuildCtx {
+        dir,
+        flight,
+        place,
+        job,
+        cfg,
+        lookup,
+        checks,
+        fingerprint: None,
+        parcel_date: None,
+        videos: 0,
+    }
 }
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Run { source, dry_run, no_eject, auto } => {
+        Cmd::Run {
+            source,
+            dry_run,
+            no_eject,
+            auto,
+        } => {
             let ui = term_ui::TermUi::new(auto, dry_run);
             let started = std::time::SystemTime::now();
-            let r = pipeline::run(&pipeline::RunOpts { source, dry_run, no_eject, auto }, &ui);
+            let r = pipeline::run(
+                &pipeline::RunOpts {
+                    source,
+                    dry_run,
+                    no_eject,
+                    auto,
+                },
+                &ui,
+            );
             // The summary is out and the drone is ejected: now the slow part.
             if r.is_ok()
                 && !dry_run
@@ -646,7 +716,9 @@ fn main() -> Result<()> {
             }
             r
         }
-        Cmd::Parcels { cmd: ParcelCmd::Update } => {
+        Cmd::Parcels {
+            cmd: ParcelCmd::Update,
+        } => {
             let db = parcel_db()?;
             println!("Downloading Cochise County parcels and Arizona city limits…");
             let (p, c) = geo::update(&db, &mut |what, n| {
@@ -654,18 +726,30 @@ fn main() -> Result<()> {
                     println!("  {n} parcels");
                 }
             })?;
-            println!("Done: {p} parcels, {c} incorporated cities/towns -> {}", db.display());
+            println!(
+                "Done: {p} parcels, {c} incorporated cities/towns -> {}",
+                db.display()
+            );
             if let Ok(l) = geo::Lookup::open(&db) {
                 println!("Public land: {}", l.land_summary());
             }
             Ok(())
         }
-        Cmd::Parcels { cmd: ParcelCmd::Lookup { lat, lon } } => {
-            let l = geo::Lookup::open(&parcel_db()?).context("no parcel database; run `parcels update`")?;
+        Cmd::Parcels {
+            cmd: ParcelCmd::Lookup { lat, lon },
+        } => {
+            let l = geo::Lookup::open(&parcel_db()?)
+                .context("no parcel database; run `parcels update`")?;
             match l.parcel(lat, lon)? {
                 Some(p) => {
                     println!("APN:     {}", p.apn);
-                    println!("Address: {}", p.situs.as_deref().map(geo::title_case).unwrap_or_else(|| "none on file".into()));
+                    println!(
+                        "Address: {}",
+                        p.situs
+                            .as_deref()
+                            .map(geo::title_case)
+                            .unwrap_or_else(|| "none on file".into())
+                    );
                     if let Some(a) = p.acres {
                         println!("Acres:   {a:.2}");
                     }
@@ -678,12 +762,19 @@ fn main() -> Result<()> {
             if let Some(plss) = l.plss_at(lat, lon)? {
                 println!("PLSS:    {plss}");
             }
-            println!("City:    {}", l.city(lat, lon)?.unwrap_or_else(|| "Unincorporated Cochise County".into()));
+            println!(
+                "City:    {}",
+                l.city(lat, lon)?
+                    .unwrap_or_else(|| "Unincorporated Cochise County".into())
+            );
             Ok(())
         }
         Cmd::MarkDrive { path } => {
             detect::mark_destination(&path)?;
-            println!("Marked. Offloads will also go to {}.", path.join(Config::load()?.external_folder).display());
+            println!(
+                "Marked. Offloads will also go to {}.",
+                path.join(Config::load()?.external_folder).display()
+            );
             Ok(())
         }
         Cmd::UnmarkDrive { path } => {
@@ -693,7 +784,10 @@ fn main() -> Result<()> {
         }
         Cmd::MarkBackup { path } => {
             backup::mark(&path)?;
-            println!("Marked as a backup drive. Plugging it in will back up every DJI file on this Mac to {}.", path.join(Config::load()?.backup_folder).display());
+            println!(
+                "Marked as a backup drive. Plugging it in will back up every DJI file on this Mac to {}.",
+                path.join(Config::load()?.backup_folder).display()
+            );
             Ok(())
         }
         Cmd::UnmarkBackup { path } => {
@@ -707,13 +801,23 @@ fn main() -> Result<()> {
             if to.is_none() && detect::marked_backups(&cfg.volumes_root).is_empty() {
                 bail!("no backup drive marked; use `mark-backup PATH` or `backup --to PATH`");
             }
-            run_backups(&cfg, &ledger, &term_ui::TermUi::new(false, dry_run), to, dry_run)
+            run_backups(
+                &cfg,
+                &ledger,
+                &term_ui::TermUi::new(false, dry_run),
+                to,
+                dry_run,
+            )
         }
         Cmd::Wipe { source, yes } => {
             let cfg = Config::load()?;
             let src = match source {
-                Some(p) => detect::inspect(&p).with_context(|| format!("{} has no DJI DCIM folder", p.display()))?,
-                None => detect::sources(&cfg.volumes_root).into_iter().next().context("no DJI drone connected")?,
+                Some(p) => detect::inspect(&p)
+                    .with_context(|| format!("{} has no DJI DCIM folder", p.display()))?,
+                None => detect::sources(&cfg.volumes_root)
+                    .into_iter()
+                    .next()
+                    .context("no DJI drone connected")?,
             };
             let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
             let dests = offload::destinations(&cfg);
@@ -738,27 +842,48 @@ fn main() -> Result<()> {
             println!("Deleted {n} files from {}.", src.mount.display());
             Ok(())
         }
-        Cmd::Install { nightly: true, at, .. } => {
+        Cmd::Install {
+            nightly: true, at, ..
+        } => {
             let plist = macos::install_nightly(&state_dir()?, &at)?;
-            println!("Installed the nightly drafts agent: {} (runs `dji-offload nightly` daily at {at}; log: ~/Library/Logs/dji-offload-nightly.log)", plist.display());
+            println!(
+                "Installed the nightly drafts agent: {} (runs `dji-offload nightly` daily at {at}; log: ~/Library/Logs/dji-offload-nightly.log)",
+                plist.display()
+            );
             Ok(())
         }
-        Cmd::Install { no_shortcut, menubar, .. } => {
-            let plist = if menubar { macos::install_menubar(&state_dir()?, true)? } else { macos::install(&state_dir()?)? };
+        Cmd::Install {
+            no_shortcut,
+            menubar,
+            ..
+        } => {
+            let plist = if menubar {
+                macos::install_menubar(&state_dir()?, true)?
+            } else {
+                macos::install(&state_dir()?)?
+            };
             println!("Installed launchd agent: {}", plist.display());
             if no_shortcut {
                 macos::remove_shortcut()?;
             } else {
                 let link = macos::add_shortcut(&state_dir()?.join("bin/dji-offload"))?;
-                println!("Shortcut: {} (open a new Terminal window, then type `dji-offload`)", link.display());
+                println!(
+                    "Shortcut: {} (open a new Terminal window, then type `dji-offload`)",
+                    link.display()
+                );
             }
             if !parcel_db()?.exists() {
                 println!("Fetching the parcel database (one time, ~50 MB download)…");
                 if let Err(e) = geo::update(&parcel_db()?, &mut |_, _| {}) {
-                    println!("Parcel download failed ({e:#}); run `dji-offload parcels update` when online.");
+                    println!(
+                        "Parcel download failed ({e:#}); run `dji-offload parcels update` when online."
+                    );
                 }
             }
-            println!("Plug in the drone to test. Copies go to {}.", Config::load()?.destination.display());
+            println!(
+                "Plug in the drone to test. Copies go to {}.",
+                Config::load()?.destination.display()
+            );
             Ok(())
         }
         Cmd::Uninstall { nightly: true } => {
@@ -779,11 +904,27 @@ fn main() -> Result<()> {
             println!("The menu-bar app is macOS-only. Use `dji-offload run` here.");
             Ok(())
         }
-        Cmd::Tag { folder, client, library, promo, overlay, package, clear, ask } => {
+        Cmd::Tag {
+            folder,
+            client,
+            library,
+            promo,
+            overlay,
+            package,
+            clear,
+            ask,
+        } => {
             let cfg = Config::load()?;
             let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
             let (flight, place, dir) = find_flight(&cfg, &ledger, &folder)?;
-            let mut job = if clear { jobs::Job::default() } else { ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job { overlay: cfg.overlay, ..jobs::Job::default() }) };
+            let mut job = if clear {
+                jobs::Job::default()
+            } else {
+                ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job {
+                    overlay: cfg.overlay,
+                    ..jobs::Job::default()
+                })
+            };
             if ask {
                 let label = format!("Flight {} on {}", flight.num, flight.date);
                 job = jobs::ask(&label, &ledger.recent_clients(8)?, &job).context("cancelled")?;
@@ -801,12 +942,29 @@ fn main() -> Result<()> {
             println!("Flight {} on {}: {}", flight.num, flight.date, job.label());
             let lookup = open_lookup(&cfg);
             let label = format!("Flight {} on {}", flight.num, flight.date);
-            process_flight(&cfg, &ledger, lookup.as_ref(), &flight, &place, &dir, &job, &label, &term_ui::TermUi::new(false, false), false)?;
+            process_flight(
+                &cfg,
+                &ledger,
+                lookup.as_ref(),
+                &flight,
+                &place,
+                &dir,
+                &job,
+                &label,
+                &term_ui::TermUi::new(false, false),
+                false,
+            )?;
             rebuild_records(&cfg, &ledger)?;
             println!("Spreadsheets updated in {}", cfg.destination.display());
             Ok(())
         }
-        Cmd::Target { folder, at, photo, centre, label } => {
+        Cmd::Target {
+            folder,
+            at,
+            photo,
+            centre,
+            label,
+        } => {
             let cfg = Config::load()?;
             let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
             let found = find_flight(&cfg, &ledger, &folder);
@@ -819,16 +977,27 @@ fn main() -> Result<()> {
             let mut ch = before.clone();
             if let Some(a) = at {
                 let (lat, lon) = target::parse_at(&a)?;
-                ch.target = Some(target::Target { lat, lon, photo: None });
+                ch.target = Some(target::Target {
+                    lat,
+                    lon,
+                    photo: None,
+                });
             } else if let Some(p) = photo {
                 let name = target::resolve(&dir, &outputs::photos_in(&dir), &p)?;
-                let shot = coverage::read_shot(&dir.join(&name)).with_context(|| format!("{name} has no GPS position"))?;
+                let shot = coverage::read_shot(&dir.join(&name))
+                    .with_context(|| format!("{name} has no GPS position"))?;
                 let (lon, lat) = target::look_at(&shot)
                     .with_context(|| format!("{name} has no camera heading, so where it looked is unknown; use --at LAT,LON"))?;
                 if shot.gimbal_pitch.is_none_or(|p| p > -5.0) || shot.rel_alt_m.is_none() {
-                    println!("Note: {name} looks at the horizon or has no height, so its centre point is a rough guess; --at is more exact.");
+                    println!(
+                        "Note: {name} looks at the horizon or has no height, so its centre point is a rough guess; --at is more exact."
+                    );
                 }
-                ch.target = Some(target::Target { lat, lon, photo: Some(name) });
+                ch.target = Some(target::Target {
+                    lat,
+                    lon,
+                    photo: Some(name),
+                });
             } else if centre {
                 ch.target = None;
             }
@@ -845,21 +1014,49 @@ fn main() -> Result<()> {
                     ch.label(),
                     t.lat,
                     t.lon,
-                    t.photo.as_deref().map(|p| format!(", where {p} looks")).unwrap_or_default()
+                    t.photo
+                        .as_deref()
+                        .map(|p| format!(", where {p} looks"))
+                        .unwrap_or_default()
                 ),
-                None => println!("Target: the centre of the main parcel (pick one with --at, --photo)"),
+                None => {
+                    println!("Target: the centre of the main parcel (pick one with --at, --photo)")
+                }
             }
             if let Ok((flight, place, _)) = &found {
                 let lookup = open_lookup(&cfg);
                 let job = jobs::Job::default();
-                println!("{}", outputs::target_summary(&build_ctx(&cfg, flight, place, &dir, &job, lookup.as_ref(), None))?);
+                println!(
+                    "{}",
+                    outputs::target_summary(&build_ctx(
+                        &cfg,
+                        flight,
+                        place,
+                        &dir,
+                        &job,
+                        lookup.as_ref(),
+                        None
+                    ))?
+                );
             }
             if ch != before {
-                println!("Saved in {}. Rebuild with: dji-offload report {}", target::Choices::path(&dir).display(), shell_quote(&dir));
+                println!(
+                    "Saved in {}. Rebuild with: dji-offload report {}",
+                    target::Choices::path(&dir).display(),
+                    shell_quote(&dir)
+                );
             }
             Ok(())
         }
-        Cmd::Report { folder, cover, feature, exclude, client, reset, no_chooser } => {
+        Cmd::Report {
+            folder,
+            cover,
+            feature,
+            exclude,
+            client,
+            reset,
+            no_chooser,
+        } => {
             let cfg = Config::load()?;
             let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
             let (flight, place, dir) = find_flight(&cfg, &ledger, &folder)?;
@@ -876,7 +1073,11 @@ fn main() -> Result<()> {
             }
             if let Some(c) = cover {
                 let c = c.trim();
-                ch.cover = if c.is_empty() || c.eq_ignore_ascii_case("auto") { None } else { Some(target::resolve(&dir, &photos, c)?) };
+                ch.cover = if c.is_empty() || c.eq_ignore_ascii_case("auto") {
+                    None
+                } else {
+                    Some(target::resolve(&dir, &photos, c)?)
+                };
             }
             if let Some(f) = feature {
                 ch.feature = photo_names(&dir, &photos, &f)?;
@@ -884,11 +1085,23 @@ fn main() -> Result<()> {
             if let Some(x) = exclude {
                 ch.exclude = photo_names(&dir, &photos, &x)?;
             }
-            if let Some(n) = ch.exclude.iter().find(|n| ch.is_cover(n) || ch.is_featured(n)) {
-                bail!("{n} is both left out and chosen as the cover or a feature; drop it from one");
+            if let Some(n) = ch
+                .exclude
+                .iter()
+                .find(|n| ch.is_cover(n) || ch.is_featured(n))
+            {
+                bail!(
+                    "{n} is both left out and chosen as the cover or a feature; drop it from one"
+                );
             }
-            let mut job = ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job { overlay: cfg.overlay, ..jobs::Job::default() });
-            if let Some(c) = client.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
+            let mut job = ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job {
+                overlay: cfg.overlay,
+                ..jobs::Job::default()
+            });
+            if let Some(c) = client
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+            {
                 job.client = Some(c);
                 ledger.set_job(flight.date, flight.num, &job)?;
             }
@@ -901,9 +1114,26 @@ fn main() -> Result<()> {
             let lookup = open_lookup(&cfg);
             let label = format!("Flight {} on {}", flight.num, flight.date);
             let ui = term_ui::TermUi::new(false, false);
-            let checks = process_flight(&cfg, &ledger, lookup.as_ref(), &flight, &place, &dir, &job, &label, &ui, false)?;
+            let checks = process_flight(
+                &cfg,
+                &ledger,
+                lookup.as_ref(),
+                &flight,
+                &place,
+                &dir,
+                &job,
+                &label,
+                &ui,
+                false,
+            )?;
             rebuild_records(&cfg, &ledger)?;
-            let picked = |v: &[String]| if v.is_empty() { "automatic".to_string() } else { v.len().to_string() };
+            let picked = |v: &[String]| {
+                if v.is_empty() {
+                    "automatic".to_string()
+                } else {
+                    v.len().to_string()
+                }
+            };
             println!(
                 "Cover: {} · featured: {} · left out: {}",
                 ch.cover.as_deref().unwrap_or("automatic"),
@@ -911,20 +1141,36 @@ fn main() -> Result<()> {
                 ch.exclude.len()
             );
             if !no_chooser {
-                let page = outputs::write_chooser(&build_ctx(&cfg, &flight, &place, &dir, &job, lookup.as_ref(), checks.as_ref()))?;
+                let page = outputs::write_chooser(&build_ctx(
+                    &cfg,
+                    &flight,
+                    &place,
+                    &dir,
+                    &job,
+                    lookup.as_ref(),
+                    checks.as_ref(),
+                ))?;
                 println!("To pick photos by eye, open {}", page.display());
             }
             Ok(())
         }
         Cmd::Logs { cmd } => logs::run_cmd(cmd),
-        Cmd::Stills { clip, at, out, lut } => stills::run(&stills::Opts { clip, at, out, lut }, &Config::load()?),
+        Cmd::Stills { clip, at, out, lut } => {
+            stills::run(&stills::Opts { clip, at, out, lut }, &Config::load()?)
+        }
         Cmd::EditCopies { flight, force } => editcopy::run_cmd(&Config::load()?, flight, force),
-        Cmd::Shots { folder, json, no_frames } => {
+        Cmd::Shots {
+            folder,
+            json,
+            no_frames,
+        } => {
             let cfg = Config::load()?;
             let env = ShotEnv::new(&cfg, &folder)?;
             env.notes();
             let aim = env.aim();
-            let idx = shots::index_flight(&env.dir, &env.opts(aim.as_ref(), no_frames), &|n| eprintln!("  {n}"));
+            let idx = shots::index_flight(&env.dir, &env.opts(aim.as_ref(), no_frames), &|n| {
+                eprintln!("  {n}")
+            });
             let path = idx.save(&env.dir)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&idx)?);
@@ -935,21 +1181,51 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Find { folder, query, moves, light, lit, smooth, target, parcel, min_secs, after, before, sort, top, json, rebuild } => {
+        Cmd::Find {
+            folder,
+            query,
+            moves,
+            light,
+            lit,
+            smooth,
+            target,
+            parcel,
+            min_secs,
+            after,
+            before,
+            sort,
+            top,
+            json,
+            rebuild,
+        } => {
             use shots::find::{Filter, Sort, parse_clock, parse_query};
-            let mut f = Filter { smooth, target, parcel, min_secs, top, ..Default::default() };
+            let mut f = Filter {
+                smooth,
+                target,
+                parcel,
+                min_secs,
+                top,
+                ..Default::default()
+            };
             for m in &moves {
                 let m = shots::Move::parse(m).with_context(|| format!("unknown move `{m}`"))?;
                 f.include_ground |= m.is_ground();
                 f.moves.push(m);
             }
             for l in &light {
-                f.light.push(shots::sun::Light::parse(l).with_context(|| format!("unknown light `{l}`; use golden, blue, daylight, harsh or night"))?);
+                f.light.push(shots::sun::Light::parse(l).with_context(|| {
+                    format!("unknown light `{l}`; use golden, blue, daylight, harsh or night")
+                })?);
             }
             for l in &lit {
-                f.lit.push(shots::sun::Lit::parse(l).with_context(|| format!("unknown sun direction `{l}`; use backlit, side-lit or front-lit"))?);
+                f.lit.push(shots::sun::Lit::parse(l).with_context(|| {
+                    format!("unknown sun direction `{l}`; use backlit, side-lit or front-lit")
+                })?);
             }
-            let clock = |s: &str| parse_clock(s).with_context(|| format!("`{s}` is not a time of day; use 4pm or 16:30"));
+            let clock = |s: &str| {
+                parse_clock(s)
+                    .with_context(|| format!("`{s}` is not a time of day; use 4pm or 16:30"))
+            };
             f.after = after.as_deref().map(clock).transpose()?;
             f.before = before.as_deref().map(clock).transpose()?;
             if let Some(s) = sort {
@@ -959,13 +1235,17 @@ fn main() -> Result<()> {
             let cfg = Config::load()?;
             let env = ShotEnv::new(&cfg, &folder)?;
             let clips = grab::find_clips(&env.dir);
-            let idx = match shots::ShotIndex::load(&env.dir).filter(|i| !rebuild && i.is_current(&clips)) {
+            let idx = match shots::ShotIndex::load(&env.dir)
+                .filter(|i| !rebuild && i.is_current(&clips))
+            {
                 Some(i) => i,
                 None => {
                     eprintln!("Indexing the shots of {} first…", env.dir.display());
                     env.notes();
                     let aim = env.aim();
-                    let i = shots::index_flight(&env.dir, &env.opts(aim.as_ref(), false), &|n| eprintln!("  {n}"));
+                    let i = shots::index_flight(&env.dir, &env.opts(aim.as_ref(), false), &|n| {
+                        eprintln!("  {n}")
+                    });
                     i.save(&env.dir)?;
                     i
                 }
@@ -977,18 +1257,41 @@ fn main() -> Result<()> {
                 println!("No shots match. {}", shots::summary(&idx));
             } else {
                 print!("{}", shots::table(&hits));
-                println!("Look closer: dji-offload see {}", shell_quote(&env.dir.join(&hits[0].clip)));
+                println!(
+                    "Look closer: dji-offload see {}",
+                    shell_quote(&env.dir.join(&hits[0].clip))
+                );
             }
             Ok(())
         }
-        Cmd::See { target: what, out, no_frames, ask, model } => {
+        Cmd::See {
+            target: what,
+            out,
+            no_frames,
+            ask,
+            model,
+        } => {
             let cfg = Config::load()?;
-            let flight = if what.is_file() { what.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")) } else { what.clone() };
+            let flight = if what.is_file() {
+                what.parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from("."))
+            } else {
+                what.clone()
+            };
             let env = ShotEnv::new(&cfg, &flight)?;
             env.notes();
             let aim = env.aim();
-            let target = if what.is_file() { what.clone() } else { env.dir.clone() };
-            let o = see::Opts { target, out, index: env.opts(aim.as_ref(), no_frames) };
+            let target = if what.is_file() {
+                what.clone()
+            } else {
+                env.dir.clone()
+            };
+            let o = see::Opts {
+                target,
+                out,
+                index: env.opts(aim.as_ref(), no_frames),
+            };
             let written = see::run(&o, &|l| eprintln!("{l}"))?;
             for p in &written {
                 println!("{}", p.display());
@@ -1003,15 +1306,32 @@ fn main() -> Result<()> {
                 println!("{}", ai::cmd::set_key(remove)?);
                 return Ok(());
             }
-            let Some(value) = value else { bail!("`set {key}` needs a value") };
+            let Some(value) = value else {
+                bail!("`set {key}` needs a value")
+            };
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())
         }
-        Cmd::Share { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps, licence_set, to, client_ok, check_credits } => {
+        Cmd::Share {
+            targets,
+            out,
+            clips,
+            clip_start,
+            clip_secs,
+            caption_file,
+            keep_gps,
+            licence_set,
+            to,
+            client_ok,
+            check_credits,
+        } => {
             if let Some(dir) = check_credits {
                 let bad = share::check_credits(&dir)?;
                 if bad.is_empty() {
-                    println!("{}: credit, licence and clean metadata on every picture", dir.display());
+                    println!(
+                        "{}: credit, licence and clean metadata on every picture",
+                        dir.display()
+                    );
                     return Ok(());
                 }
                 for b in &bad {
@@ -1021,10 +1341,26 @@ fn main() -> Result<()> {
             }
             let detector = share::default_detector();
             let env = share::env_for_machine(detector.as_ref());
-            let o = share::Opts { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps, set: share::SetKind::parse(&licence_set)?, to, client_ok };
+            let o = share::Opts {
+                targets,
+                out,
+                clips,
+                clip_start,
+                clip_secs,
+                caption_file,
+                keep_gps,
+                set: share::SetKind::parse(&licence_set)?,
+                to,
+                client_ok,
+            };
             let r = share::run(&o, &env, &|l| eprintln!("note: {l}"))?;
             println!("{}", r.out_dir.display());
-            println!("{} approved, {} need review (people and plate check: {})", r.manifest.auto_approved.len(), r.manifest.needs_review.len(), r.manifest.detector);
+            println!(
+                "{} approved, {} need review (people and plate check: {})",
+                r.manifest.auto_approved.len(),
+                r.manifest.needs_review.len(),
+                r.manifest.detector
+            );
             for f in &r.manifest.needs_review {
                 println!("  review: {f}");
             }
@@ -1049,7 +1385,14 @@ fn main() -> Result<()> {
                 "not installed (dji-offload install)"
             };
             println!("Auto-run:      {auto}");
-            println!("Nightly:       {}", if macos::nightly_installed() { "installed (drafts overnight)" } else { "not installed (dji-offload install --nightly)" });
+            println!(
+                "Nightly:       {}",
+                if macos::nightly_installed() {
+                    "installed (drafts overnight)"
+                } else {
+                    "not installed (dji-offload install --nightly)"
+                }
+            );
             for d in offload::destinations(&cfg) {
                 println!("Destination:   {}", d.display());
             }
@@ -1057,20 +1400,54 @@ fn main() -> Result<()> {
                 println!("Backup drive:  {}", d.join(&cfg.backup_folder).display());
             }
             if let Some(free) = space::available(&cfg.destination) {
-                println!("Free space:    {} at {}", space::gb(free), cfg.destination.display());
+                println!(
+                    "Free space:    {} at {}",
+                    space::gb(free),
+                    cfg.destination.display()
+                );
             }
             println!("Flight gap:    {} min", cfg.flight_gap_minutes);
-            println!("Flight split:  {}", if cfg.flight_split_meters == 0 { "off".into() } else { format!("{} m", cfg.flight_split_meters) });
+            println!(
+                "Flight split:  {}",
+                if cfg.flight_split_meters == 0 {
+                    "off".into()
+                } else {
+                    format!("{} m", cfg.flight_split_meters)
+                }
+            );
             println!("Wipe drone:    {}", cfg.wipe_after_offload);
-            println!("Parcel lines:  {} by default", if cfg.overlay { "on" } else { "off" });
-            let lut = if cfg.dlogm_lut.is_empty() { "no LUT set (dji-offload set dlogm-lut FILE)".to_string() } else { cfg.dlogm_lut.clone() };
-            println!("Edit copies:   {} ({lut})", if cfg.edit_copies { "on" } else { "off" });
+            println!(
+                "Parcel lines:  {} by default",
+                if cfg.overlay { "on" } else { "off" }
+            );
+            let lut = if cfg.dlogm_lut.is_empty() {
+                "no LUT set (dji-offload set dlogm-lut FILE)".to_string()
+            } else {
+                cfg.dlogm_lut.clone()
+            };
+            println!(
+                "Edit copies:   {} ({lut})",
+                if cfg.edit_copies { "on" } else { "off" }
+            );
             match open_lookup(&cfg) {
-                Some(l) => println!("Parcels:       local copy from {}", l.updated().unwrap_or_default()),
+                Some(l) => println!(
+                    "Parcels:       local copy from {}",
+                    l.updated().unwrap_or_default()
+                ),
                 None => println!("Parcels:       not downloaded (dji-offload parcels update)"),
             }
             let s = detect::sources(&cfg.volumes_root);
-            println!("Drones now:    {}", if s.is_empty() { "none".into() } else { s.iter().map(|s| format!("{} at {}", s.model, s.mount.display())).collect::<Vec<_>>().join(", ") });
+            println!(
+                "Drones now:    {}",
+                if s.is_empty() {
+                    "none".into()
+                } else {
+                    s.iter()
+                        .map(|s| format!("{} at {}", s.model, s.mount.display()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            );
             Ok(())
         }
         Cmd::Firmware { refresh } => {
@@ -1079,18 +1456,61 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Mission { cmd } => mission::run_cmd(&Config::load()?, cmd),
-        Cmd::Cut { plan, picks, auto, preset, four_k, out, plan_only, test_scale } => {
+        Cmd::Cut {
+            plan,
+            picks,
+            auto,
+            preset,
+            four_k,
+            out,
+            plan_only,
+            test_scale,
+        } => {
             let cfg = Config::load()?;
-            cut::run(cut::Args { plan, picks, auto, preset, four_k, out, plan_only, test_scale }, &cfg)
+            cut::run(
+                cut::Args {
+                    plan,
+                    picks,
+                    auto,
+                    preset,
+                    four_k,
+                    out,
+                    plan_only,
+                    test_scale,
+                },
+                &cfg,
+            )
         }
         Cmd::Ai { cmd } => match cmd {
             AiCmd::Status => ai::cmd::run_status(),
-            AiCmd::Pick { flight, model, dry_run, heuristic, batch } => ai::cmd::run_pick(&ai::cmd::PickArgs { flight, model, dry_run, heuristic, batch }),
+            AiCmd::Pick {
+                flight,
+                model,
+                dry_run,
+                heuristic,
+                batch,
+            } => ai::cmd::run_pick(&ai::cmd::PickArgs {
+                flight,
+                model,
+                dry_run,
+                heuristic,
+                batch,
+            }),
             AiCmd::BatchStatus { flight } => ai::cmd::run_batch_status(&flight),
             AiCmd::BatchCollect { flight } => ai::cmd::run_batch_collect(&flight),
         },
-        Cmd::Mcp { print_config, roots } => mcp::run_cmd(print_config, roots),
-        Cmd::Nightly { dry_run, flight, force } => nightly::run_cmd(&nightly::Opts { dry_run, flight, force }),
+        Cmd::Mcp {
+            print_config,
+            roots,
+        } => mcp::run_cmd(print_config, roots),
+        Cmd::Nightly {
+            dry_run,
+            flight,
+            force,
+        } => nightly::run_cmd(&nightly::Opts {
+            dry_run,
+            flight,
+            force,
+        }),
     }
 }
-

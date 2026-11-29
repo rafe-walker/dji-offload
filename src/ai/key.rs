@@ -29,7 +29,9 @@ impl Source {
 /// Keys are `sk-ant-…` made of letters, digits, `-` and `_`. Anything else is
 /// refused (this also keeps the Keychain command line free of quoting).
 pub fn valid(k: &str) -> bool {
-    (20..=400).contains(&k.len()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    (20..=400).contains(&k.len())
+        && k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn keychain_allowed() -> bool {
@@ -51,7 +53,12 @@ fn keychain_get() -> Option<String> {
     if !keychain_allowed() {
         return None;
     }
-    let out = Command::new("security").args(["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let out = Command::new("security")
+        .args(["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -65,15 +72,26 @@ fn keychain_get() -> Option<String> {
 /// through a pipe and never appears in any process list or shell string.
 pub fn keychain_set(k: &str) -> Result<()> {
     if !cfg!(target_os = "macos") {
-        bail!("the Keychain is only on a Mac; on this computer set the ANTHROPIC_API_KEY environment variable instead");
+        bail!(
+            "the Keychain is only on a Mac; on this computer set the ANTHROPIC_API_KEY environment variable instead"
+        );
     }
     if !valid(k) {
         bail!("that does not look like an API key (expected letters, digits, - and _ only)");
     }
-    let mut child = Command::new("security").arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().context("running `security`")?;
+    let mut child = Command::new("security")
+        .arg("-i")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("running `security`")?;
     {
         let mut si = child.stdin.take().context("no stdin")?;
-        writeln!(si, "add-generic-password -U -s {SERVICE} -a {ACCOUNT} -w {k}")?;
+        writeln!(
+            si,
+            "add-generic-password -U -s {SERVICE} -a {ACCOUNT} -w {k}"
+        )?;
     }
     let _ = child.wait();
     // `security -i` does not reliably report failures, so read it back.
@@ -87,7 +105,13 @@ pub fn keychain_remove() -> Result<bool> {
     if !cfg!(target_os = "macos") {
         return Ok(false);
     }
-    let st = Command::new("security").args(["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().context("running `security`")?;
+    let st = Command::new("security")
+        .args(["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .context("running `security`")?;
     Ok(st.success())
 }
 
@@ -111,7 +135,11 @@ pub fn read_secret() -> Result<String> {
 
 /// Hide the key (and a few ways it could be echoed) in text that may be shown.
 pub fn redact(text: &str, key: &str) -> String {
-    if key.len() < 8 { text.to_string() } else { text.replace(key, "[key]") }
+    if key.len() < 8 {
+        text.to_string()
+    } else {
+        text.replace(key, "[key]")
+    }
 }
 
 #[cfg(test)]
@@ -124,6 +152,12 @@ mod tests {
         assert!(!valid("short"));
         assert!(!valid("sk-ant-api03-has space in it......"));
         assert!(!valid("sk-ant-api03-quote\"; rm -rf /......."));
-        assert_eq!(redact("bad key sk-ant-api03-AbCdEf_0123456789 here", "sk-ant-api03-AbCdEf_0123456789"), "bad key [key] here");
+        assert_eq!(
+            redact(
+                "bad key sk-ant-api03-AbCdEf_0123456789 here",
+                "sk-ant-api03-AbCdEf_0123456789"
+            ),
+            "bad key [key] here"
+        );
     }
 }

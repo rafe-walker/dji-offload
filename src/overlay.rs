@@ -53,16 +53,35 @@ fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 impl Camera {
     /// Camera for an image of `w` x `h` pixels from a shot's lens data.
     /// With no focal length the default wide lens in `coverage` is assumed.
-    pub fn new(height_m: f64, yaw_deg: f64, pitch_deg: f64, roll_deg: f64, focal_35mm: Option<f64>, w: u32, h: u32) -> Camera {
+    pub fn new(
+        height_m: f64,
+        yaw_deg: f64,
+        pitch_deg: f64,
+        roll_deg: f64,
+        focal_35mm: Option<f64>,
+        w: u32,
+        h: u32,
+    ) -> Camera {
         // Footprint at 1 m height = frame size in tan units.
         let (sx, sy) = footprint_size(1.0, focal_35mm, Some(w), Some(h));
-        Camera { height_m, yaw_deg, pitch_deg, roll_deg, tan_span_x: sx, tan_span_y: sy }
+        Camera {
+            height_m,
+            yaw_deg,
+            pitch_deg,
+            roll_deg,
+            tan_span_x: sx,
+            tan_span_y: sy,
+        }
     }
 
     /// (right, up, forward) unit vectors of the camera in local axes.
@@ -73,15 +92,30 @@ impl Camera {
         let r0 = [cy, -sy, 0.0];
         let u0 = cross(r0, f);
         let (sr, cr) = self.roll_deg.to_radians().sin_cos();
-        let r = [r0[0] * cr - u0[0] * sr, r0[1] * cr - u0[1] * sr, r0[2] * cr - u0[2] * sr];
-        let u = [u0[0] * cr + r0[0] * sr, u0[1] * cr + r0[1] * sr, u0[2] * cr + r0[2] * sr];
+        let r = [
+            r0[0] * cr - u0[0] * sr,
+            r0[1] * cr - u0[1] * sr,
+            r0[2] * cr - u0[2] * sr,
+        ];
+        let u = [
+            u0[0] * cr + r0[0] * sr,
+            u0[1] * cr + r0[1] * sr,
+            u0[2] * cr + r0[2] * sr,
+        ];
         (r, u, f)
     }
 
     fn valid(&self) -> bool {
-        [self.height_m, self.yaw_deg, self.pitch_deg, self.roll_deg, self.tan_span_x, self.tan_span_y]
-            .iter()
-            .all(|v| v.is_finite())
+        [
+            self.height_m,
+            self.yaw_deg,
+            self.pitch_deg,
+            self.roll_deg,
+            self.tan_span_x,
+            self.tan_span_y,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
             && self.height_m > 0.0
             && self.tan_span_x > 0.0
             && self.tan_span_y > 0.0
@@ -124,7 +158,10 @@ fn clip_rect(a: (f64, f64), b: (f64, f64), w: f64, h: f64) -> Option<Seg> {
             return None;
         }
     }
-    Some(((a.0 + t0 * dx, a.1 + t0 * dy), (a.0 + t1 * dx, a.1 + t1 * dy)))
+    Some((
+        (a.0 + t0 * dx, a.1 + t0 * dy),
+        (a.0 + t1 * dx, a.1 + t1 * dy),
+    ))
 }
 
 /// Project closed rings given in local metres (x east, y north of the point
@@ -146,7 +183,11 @@ pub fn project_rings(cam: &Camera, rings: &[Vec<(f64, f64)>], w: f64, h: f64) ->
         (w * (0.5 + nx), h * (0.5 - ny))
     };
     for ring in rings {
-        let pts: Vec<(f64, f64)> = ring.iter().copied().filter(|p| p.0.is_finite() && p.1.is_finite()).collect();
+        let pts: Vec<(f64, f64)> = ring
+            .iter()
+            .copied()
+            .filter(|p| p.0.is_finite() && p.1.is_finite())
+            .collect();
         if pts.len() < 2 {
             continue;
         }
@@ -155,7 +196,9 @@ pub fn project_rings(cam: &Camera, rings: &[Vec<(f64, f64)>], w: f64, h: f64) ->
             if p == q {
                 continue;
             }
-            let Some((a, b)) = clip_near(to_cam(p), to_cam(q)) else { continue };
+            let Some((a, b)) = clip_near(to_cam(p), to_cam(q)) else {
+                continue;
+            };
             let (pa, pb) = (to_px(a), to_px(b));
             if ![pa.0, pa.1, pb.0, pb.1].iter().all(|v| v.is_finite()) {
                 continue;
@@ -171,31 +214,62 @@ pub fn project_rings(cam: &Camera, rings: &[Vec<(f64, f64)>], w: f64, h: f64) ->
 /// Pixel segments of the parcel `rings` (lon, lat) as seen from `shot`.
 /// `None` when the pose data is incomplete or no part of the outline is
 /// visible.
-pub fn project_parcel(shot: &Shot, roll_deg: Option<f64>, rings: &[Ring], w: u32, h: u32) -> Option<Vec<Seg>> {
+pub fn project_parcel(
+    shot: &Shot,
+    roll_deg: Option<f64>,
+    rings: &[Ring],
+    w: u32,
+    h: u32,
+) -> Option<Vec<Seg>> {
     let height = shot.rel_alt_m.filter(|a| *a > 0.0)?;
     let (yaw, pitch) = (shot.gimbal_yaw?, shot.gimbal_pitch?);
     if !(-90.0..=30.0).contains(&pitch) {
         return None;
     }
     crate::coverage::valid_fix(shot.lat, shot.lon)?;
-    let cam = Camera::new(height, yaw, pitch, roll_deg.unwrap_or(0.0), shot.focal_35mm, w, h);
+    let cam = Camera::new(
+        height,
+        yaw,
+        pitch,
+        roll_deg.unwrap_or(0.0),
+        shot.focal_35mm,
+        w,
+        h,
+    );
     let proj = Proj::new(shot.lon, shot.lat);
-    let local: Vec<Vec<(f64, f64)>> = rings.iter().map(|r| r.iter().map(|&(lon, lat)| proj.xy(lon, lat)).collect()).collect();
+    let local: Vec<Vec<(f64, f64)>> = rings
+        .iter()
+        .map(|r| r.iter().map(|&(lon, lat)| proj.xy(lon, lat)).collect())
+        .collect();
     let segs = project_rings(&cam, &local, w as f64, h as f64);
-    let visible: f64 = segs.iter().map(|((x0, y0), (x1, y1))| (x1 - x0).hypot(y1 - y0)).sum();
+    let visible: f64 = segs
+        .iter()
+        .map(|((x0, y0), (x1, y1))| (x1 - x0).hypot(y1 - y0))
+        .sum();
     (visible >= MIN_VISIBLE * w.max(h) as f64).then_some(segs)
 }
 
 /// Write `dst`, a copy of `src` at `long_edge` with the parcel outline and
 /// APN label drawn on it. `Ok(false)` when the photo was skipped (no pose
 /// data, parcel not visible). Never overwrites `src`.
-pub fn render(src: &Path, dst: &Path, long_edge: u32, rings: &[Ring], apn: &str, accent: [u8; 3]) -> Result<bool> {
-    let Some(shot) = crate::coverage::read_shot(src) else { return Ok(false) };
+pub fn render(
+    src: &Path,
+    dst: &Path,
+    long_edge: u32,
+    rings: &[Ring],
+    apn: &str,
+    accent: [u8; 3],
+) -> Result<bool> {
+    let Some(shot) = crate::coverage::read_shot(src) else {
+        return Ok(false);
+    };
     let roll = read_gimbal_roll(src);
     let res = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
         let mut img = imaging::fit_long_edge(imaging::load_rgb(src, long_edge)?, long_edge);
         let (w, h) = img.dimensions();
-        let Some(segs) = project_parcel(&shot, roll, rings, w, h) else { return Ok(false) };
+        let Some(segs) = project_parcel(&shot, roll, rings, w, h) else {
+            return Ok(false);
+        };
         let label = format!("APN {apn}");
         imaging::draw_parcel_lines(&mut img, &segs, accent, Some(label.as_str()));
         imaging::ensure_distinct(src, dst)?;
@@ -215,7 +289,12 @@ mod tests {
     }
 
     fn square(c: (f64, f64), half: f64) -> Vec<Vec<(f64, f64)>> {
-        vec![vec![(c.0 - half, c.1 - half), (c.0 + half, c.1 - half), (c.0 + half, c.1 + half), (c.0 - half, c.1 + half)]]
+        vec![vec![
+            (c.0 - half, c.1 - half),
+            (c.0 + half, c.1 - half),
+            (c.0 + half, c.1 + half),
+            (c.0 - half, c.1 + half),
+        ]]
     }
 
     fn bounds(segs: &[Seg]) -> (f64, f64, f64, f64) {
@@ -235,7 +314,10 @@ mod tests {
         assert_eq!(segs.len(), 4);
         let (x0, y0, x1, y1) = bounds(&segs);
         let (w, h) = (x1 - x0, y1 - y0);
-        assert!((w - 800.0).abs() < 1.0 && (h - 800.0).abs() < 1.0, "{w} x {h}");
+        assert!(
+            (w - 800.0).abs() < 1.0 && (h - 800.0).abs() < 1.0,
+            "{w} x {h}"
+        );
         assert!(((x0 + x1) / 2.0 - 3000.0).abs() < 1.0 && ((y0 + y1) / 2.0 - 2000.0).abs() < 1.0);
     }
 
@@ -252,11 +334,21 @@ mod tests {
         // Heading east: a feature to the east is straight ahead (up in the frame).
         let mut cam = nadir(100.0);
         cam.yaw_deg = 90.0;
-        let (x0, y0, x1, y1) = bounds(&project_rings(&cam, &square((30.0, 0.0), 2.0), 6000.0, 4000.0));
+        let (x0, y0, x1, y1) = bounds(&project_rings(
+            &cam,
+            &square((30.0, 0.0), 2.0),
+            6000.0,
+            4000.0,
+        ));
         assert!(((x0 + x1) / 2.0 - 3000.0).abs() < 1.0, "centred across");
         assert!((y0 + y1) / 2.0 < 2000.0, "ahead is up");
         // A feature to the south is then on the right.
-        let (x0, _, x1, _) = bounds(&project_rings(&cam, &square((0.0, -30.0), 2.0), 6000.0, 4000.0));
+        let (x0, _, x1, _) = bounds(&project_rings(
+            &cam,
+            &square((0.0, -30.0), 2.0),
+            6000.0,
+            4000.0,
+        ));
         assert!((x0 + x1) / 2.0 > 3000.0);
     }
 
@@ -264,9 +356,22 @@ mod tests {
     fn roll_tilts_the_horizon_of_the_frame() {
         let mut cam = nadir(100.0);
         cam.roll_deg = 90.0; // a quarter turn about the view axis moves the feature
-        let a = bounds(&project_rings(&cam, &square((0.0, 30.0), 2.0), 6000.0, 4000.0));
-        let b = bounds(&project_rings(&nadir(100.0), &square((0.0, 30.0), 2.0), 6000.0, 4000.0));
-        assert!(((a.0 + a.2) / 2.0 - (b.0 + b.2) / 2.0).abs() > 100.0 || ((a.1 + a.3) / 2.0 - (b.1 + b.3) / 2.0).abs() > 100.0);
+        let a = bounds(&project_rings(
+            &cam,
+            &square((0.0, 30.0), 2.0),
+            6000.0,
+            4000.0,
+        ));
+        let b = bounds(&project_rings(
+            &nadir(100.0),
+            &square((0.0, 30.0), 2.0),
+            6000.0,
+            4000.0,
+        ));
+        assert!(
+            ((a.0 + a.2) / 2.0 - (b.0 + b.2) / 2.0).abs() > 100.0
+                || ((a.1 + a.3) / 2.0 - (b.1 + b.3) / 2.0).abs() > 100.0
+        );
     }
 
     #[test]
@@ -294,10 +399,18 @@ mod tests {
     fn horizon_looking_camera_never_blows_up() {
         // Pitch 0: the whole ground is below the horizon line of the frame.
         let cam = Camera::new(30.0, 45.0, 0.0, 0.0, Some(24.0), 6000, 4000);
-        let ring = vec![vec![(-50.0, -50.0), (900.0, -50.0), (900.0, 900.0), (-50.0, 900.0)]];
+        let ring = vec![vec![
+            (-50.0, -50.0),
+            (900.0, -50.0),
+            (900.0, 900.0),
+            (-50.0, 900.0),
+        ]];
         for ((x0, y0), (x1, y1)) in project_rings(&cam, &ring, 6000.0, 4000.0) {
             assert!([x0, y0, x1, y1].iter().all(|v| v.is_finite()));
-            assert!(y0 >= 2000.0 - 1e-6 && y1 >= 2000.0 - 1e-6, "ground stays below the horizon");
+            assert!(
+                y0 >= 2000.0 - 1e-6 && y1 >= 2000.0 - 1e-6,
+                "ground stays below the horizon"
+            );
         }
     }
 
@@ -308,8 +421,16 @@ mod tests {
         let segs = project_rings(&nadir(100.0), &square((0.0, 0.0), 60.0), 6000.0, 4000.0);
         assert!(!segs.is_empty());
         for ((x0, y0), (x1, y1)) in &segs {
-            assert!([x0, x1].iter().all(|v| (-1e-6..=6000.0 + 1e-6).contains(*v)));
-            assert!([y0, y1].iter().all(|v| (-1e-6..=4000.0 + 1e-6).contains(*v)));
+            assert!(
+                [x0, x1]
+                    .iter()
+                    .all(|v| (-1e-6..=6000.0 + 1e-6).contains(*v))
+            );
+            assert!(
+                [y0, y1]
+                    .iter()
+                    .all(|v| (-1e-6..=4000.0 + 1e-6).contains(*v))
+            );
         }
     }
 
@@ -358,7 +479,13 @@ mod tests {
         let ky = 6_371_008.8 * std::f64::consts::PI / 180.0;
         let kx = ky * lat.to_radians().cos();
         let (dy, dx) = (half_m / ky, half_m / kx);
-        vec![vec![(lon - dx, lat - dy), (lon + dx, lat - dy), (lon + dx, lat + dy), (lon - dx, lat + dy), (lon - dx, lat - dy)]]
+        vec![vec![
+            (lon - dx, lat - dy),
+            (lon + dx, lat - dy),
+            (lon + dx, lat + dy),
+            (lon - dx, lat + dy),
+            (lon - dx, lat - dy),
+        ]]
     }
 
     #[test]
@@ -399,7 +526,8 @@ mod tests {
 drone-dji:GpsLongitude=\"-110.010000\" drone-dji:RelativeAltitude=\"{alt:+.3}\" drone-dji:GimbalPitchDegree=\"{pitch:+.2}\" \
 drone-dji:GimbalYawDegree=\"{yaw:+.2}\" drone-dji:GimbalRollDegree=\"+0.00\"/></rdf:RDF></x:xmpmeta>"
         );
-        let jpeg = imaging::encode_jpeg(&RgbImage::from_pixel(w, h, Rgb([90, 120, 80])), 90).unwrap();
+        let jpeg =
+            imaging::encode_jpeg(&RgbImage::from_pixel(w, h, Rgb([90, 120, 80])), 90).unwrap();
         let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
         payload.extend_from_slice(xmp.as_bytes());
         let mut b = vec![0xFF, 0xD8, 0xFF, 0xE1];
@@ -431,7 +559,17 @@ drone-dji:GimbalYawDegree=\"{yaw:+.2}\" drone-dji:GimbalRollDegree=\"+0.00\"/></
         assert!(near, "outline not found at the expected place");
         // Same photo, parcel elsewhere: skipped, nothing written.
         let dst2 = d.path().join("b_parcel.jpg");
-        assert!(!render(&src, &dst2, 600, &parcel_around(31.95, -110.01, 20.0), "x", [1, 2, 3]).unwrap());
+        assert!(
+            !render(
+                &src,
+                &dst2,
+                600,
+                &parcel_around(31.95, -110.01, 20.0),
+                "x",
+                [1, 2, 3]
+            )
+            .unwrap()
+        );
         assert!(!dst2.exists());
     }
 

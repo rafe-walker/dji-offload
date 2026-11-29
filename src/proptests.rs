@@ -44,7 +44,13 @@ fn near_fix() -> impl Strategy<Value = (f64, f64)> {
 }
 
 fn srt_stamp(ms: u64) -> String {
-    format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
 }
 
 fn srt_block(n: usize, start_ms: u64, lat: f64, lon: f64, alt: f64) -> String {
@@ -60,15 +66,52 @@ fn srt_block(n: usize, start_ms: u64, lat: f64, lon: f64, alt: f64) -> String {
 /// Text that looks like SRT/CSV/JSON fragments, to reach deeper than random bytes.
 fn srtish() -> impl Strategy<Value = String> {
     let atoms = prop::sample::select(vec![
-        "-->", "\n", "\n\n", ",", ":", "[", "]", "latitude", "longitude", "rel_alt", "gb_yaw", "gb_pitch", "shutter", "fnum", "1/1250.0",
-        "00:00:01,000", "99:59:59,999", "18446744073709551615:00:00", "-", "+", ".", "e", "NaN", "inf", "0", "31.91", "-110.01", "é", "\u{0}", "\r\n",
-        "FrameCnt: 1", "2026-11-28 15:41:32.743", "color_md: dlog_m", "<font>", "</font>",
+        "-->",
+        "\n",
+        "\n\n",
+        ",",
+        ":",
+        "[",
+        "]",
+        "latitude",
+        "longitude",
+        "rel_alt",
+        "gb_yaw",
+        "gb_pitch",
+        "shutter",
+        "fnum",
+        "1/1250.0",
+        "00:00:01,000",
+        "99:59:59,999",
+        "18446744073709551615:00:00",
+        "-",
+        "+",
+        ".",
+        "e",
+        "NaN",
+        "inf",
+        "0",
+        "31.91",
+        "-110.01",
+        "é",
+        "\u{0}",
+        "\r\n",
+        "FrameCnt: 1",
+        "2026-11-28 15:41:32.743",
+        "color_md: dlog_m",
+        "<font>",
+        "</font>",
     ]);
-    prop::collection::vec(prop_oneof![atoms.prop_map(String::from), ".{0,12}"], 0..60).prop_map(|v| v.concat())
+    prop::collection::vec(prop_oneof![atoms.prop_map(String::from), ".{0,12}"], 0..60)
+        .prop_map(|v| v.concat())
 }
 
 fn naive(secs: i64) -> NaiveDateTime {
-    NaiveDate::from_ymd_opt(2026, 11, 28).unwrap().and_hms_opt(0, 0, 0).unwrap() + Duration::seconds(secs)
+    NaiveDate::from_ymd_opt(2026, 11, 28)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        + Duration::seconds(secs)
 }
 
 // ---------- SRT ----------
@@ -178,13 +221,28 @@ fn json_value() -> impl Strategy<Value = serde_json::Value> {
         any::<bool>().prop_map(serde_json::Value::from),
         any::<i64>().prop_map(serde_json::Value::from),
         (-1.0e3..1.0e3f64).prop_map(serde_json::Value::from),
-        prop::sample::select(vec!["Polygon", "MultiPolygon", "Point", "coordinates", "type"]).prop_map(serde_json::Value::from),
+        prop::sample::select(vec![
+            "Polygon",
+            "MultiPolygon",
+            "Point",
+            "coordinates",
+            "type"
+        ])
+        .prop_map(serde_json::Value::from),
     ];
     leaf.prop_recursive(5, 64, 6, |inner| {
         prop_oneof![
             prop::collection::vec(inner.clone(), 0..6).prop_map(serde_json::Value::Array),
-            prop::collection::vec((prop::sample::select(vec!["type", "coordinates", "x"]), inner), 0..4)
-                .prop_map(|kv| serde_json::Value::Object(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())),
+            prop::collection::vec(
+                (
+                    prop::sample::select(vec!["type", "coordinates", "x"]),
+                    inner
+                ),
+                0..4
+            )
+            .prop_map(|kv| serde_json::Value::Object(
+                kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+            )),
         ]
     })
 }
@@ -194,7 +252,13 @@ fn ring() -> impl Strategy<Value = Ring> {
 }
 
 fn square(cx: f64, cy: f64, h: f64) -> Ring {
-    vec![(cx - h, cy - h), (cx + h, cy - h), (cx + h, cy + h), (cx - h, cy + h), (cx - h, cy - h)]
+    vec![
+        (cx - h, cy - h),
+        (cx + h, cy - h),
+        (cx + h, cy + h),
+        (cx - h, cy + h),
+        (cx - h, cy - h),
+    ]
 }
 
 proptest! {
@@ -270,18 +334,27 @@ proptest! {
 // ---------- KML ----------
 
 fn shot() -> impl Strategy<Value = Shot> {
-    (".{0,20}", any_f64(), any_f64(), opt_f64(), opt_f64(), opt_f64(), opt_f64()).prop_map(|(name, lat, lon, rel, abs, pitch, yaw)| Shot {
-        name,
-        lat,
-        lon,
-        rel_alt_m: rel,
-        abs_alt_m: abs,
-        gimbal_pitch: pitch,
-        gimbal_yaw: yaw,
-        focal_35mm: None,
-        width: None,
-        height: None,
-    })
+    (
+        ".{0,20}",
+        any_f64(),
+        any_f64(),
+        opt_f64(),
+        opt_f64(),
+        opt_f64(),
+        opt_f64(),
+    )
+        .prop_map(|(name, lat, lon, rel, abs, pitch, yaw)| Shot {
+            name,
+            lat,
+            lon,
+            rel_alt_m: rel,
+            abs_alt_m: abs,
+            gimbal_pitch: pitch,
+            gimbal_yaw: yaw,
+            focal_35mm: None,
+            width: None,
+            height: None,
+        })
 }
 
 proptest! {
@@ -318,24 +391,45 @@ proptest! {
 // ---------- decoded flight-log CSV ----------
 
 fn log_row() -> impl Strategy<Value = LogSampleRow> {
-    (0.0..3000.0f32, near_fix(), -10.0..500.0f32, 0.0..30.0f32, prop::option::of(0u8..=100), any::<(bool, bool, bool, bool)>(), -90.0..30.0f32, -180.0..180.0f32, 0.0..360.0f32).prop_map(
-        |(t, (lat, lon), height_m, h_speed_ms, battery_pct, (is_photo, is_video, warn, rth), gimbal_pitch, gimbal_yaw, heading)| LogSampleRow {
-            t,
-            lat,
-            lon,
-            height_m,
-            h_speed_ms,
-            battery_pct,
-            is_photo,
-            is_video,
-            warn,
-            rth,
-            home: None,
-            gimbal_pitch,
-            gimbal_yaw,
-            heading,
-        },
+    (
+        0.0..3000.0f32,
+        near_fix(),
+        -10.0..500.0f32,
+        0.0..30.0f32,
+        prop::option::of(0u8..=100),
+        any::<(bool, bool, bool, bool)>(),
+        -90.0..30.0f32,
+        -180.0..180.0f32,
+        0.0..360.0f32,
     )
+        .prop_map(
+            |(
+                t,
+                (lat, lon),
+                height_m,
+                h_speed_ms,
+                battery_pct,
+                (is_photo, is_video, warn, rth),
+                gimbal_pitch,
+                gimbal_yaw,
+                heading,
+            )| LogSampleRow {
+                t,
+                lat,
+                lon,
+                height_m,
+                h_speed_ms,
+                battery_pct,
+                is_photo,
+                is_video,
+                warn,
+                rth,
+                home: None,
+                gimbal_pitch,
+                gimbal_yaw,
+                heading,
+            },
+        )
 }
 
 proptest! {
@@ -377,14 +471,38 @@ proptest! {
 // ---------- config ----------
 
 const KEYS: &[&str] = &[
-    "wipe", "ask-job", "watermark", "checks", "rename", "overlay", "report-photos", "brand-name", "brand-color", "gap", "split-distance", "low-space", "eject", "parcels",
-    "log-utc-offset", "rc-cache-warn", "dlogm-lut", "edit-copies", "destination",
+    "wipe",
+    "ask-job",
+    "watermark",
+    "checks",
+    "rename",
+    "overlay",
+    "report-photos",
+    "brand-name",
+    "brand-color",
+    "gap",
+    "split-distance",
+    "low-space",
+    "eject",
+    "parcels",
+    "log-utc-offset",
+    "rc-cache-warn",
+    "dlogm-lut",
+    "edit-copies",
+    "destination",
 ];
 
 fn setting() -> impl Strategy<Value = (String, String)> {
-    let key = prop_oneof![prop::sample::select(KEYS.to_vec()).prop_map(String::from), "[a-z-]{0,12}"];
+    let key = prop_oneof![
+        prop::sample::select(KEYS.to_vec()).prop_map(String::from),
+        "[a-z-]{0,12}"
+    ];
     let value = prop_oneof![
-        prop::sample::select(vec!["on", "off", "yes", "no", "true", "false", "ask", "never", "always", "0", "1", "-1", "12", "1.5", "NaN", "inf", "-0", "1e999", "", "#C9A227", "#zzzzzz"]).prop_map(String::from),
+        prop::sample::select(vec![
+            "on", "off", "yes", "no", "true", "false", "ask", "never", "always", "0", "1", "-1",
+            "12", "1.5", "NaN", "inf", "-0", "1e999", "", "#C9A227", "#zzzzzz"
+        ])
+        .prop_map(String::from),
         any::<String>(),
         any::<i64>().prop_map(|n| n.to_string()),
     ];
@@ -430,21 +548,32 @@ fn srt_frame_series() -> impl Strategy<Value = (Vec<SrtFrame>, Option<f64>)> {
     // frames here do too (but over a wide range, with gaps).
     let fix = prop::option::of(near_fix());
     let num = || prop::option::of(prop_oneof![-1.0e6..1.0e6f64, -400.0..400.0f64]);
-    let frame = (fix, num(), num(), num(), 0u64..200_000).prop_map(|(fix, alt, pitch, yaw, start)| SrtFrame {
-        start_ms: start,
-        end_ms: start + 33,
-        time: Some(naive(start as i64 / 1000)),
-        lat: fix.map(|p| p.0),
-        lon: fix.map(|p| p.1),
-        rel_alt_m: alt,
-        gimbal_pitch: pitch,
-        gimbal_yaw: yaw,
-        ..Default::default()
-    });
-    (prop::collection::vec(frame, 0..120).prop_map(|mut v| {
-        v.sort_by_key(|f| f.start_ms);
-        v
-    }), prop::option::of(prop_oneof![Just(f64::NAN), Just(f64::INFINITY), Just(-1.0), 0.0..120.0f64]))
+    let frame =
+        (fix, num(), num(), num(), 0u64..200_000).prop_map(|(fix, alt, pitch, yaw, start)| {
+            SrtFrame {
+                start_ms: start,
+                end_ms: start + 33,
+                time: Some(naive(start as i64 / 1000)),
+                lat: fix.map(|p| p.0),
+                lon: fix.map(|p| p.1),
+                rel_alt_m: alt,
+                gimbal_pitch: pitch,
+                gimbal_yaw: yaw,
+                ..Default::default()
+            }
+        });
+    (
+        prop::collection::vec(frame, 0..120).prop_map(|mut v| {
+            v.sort_by_key(|f| f.start_ms);
+            v
+        }),
+        prop::option::of(prop_oneof![
+            Just(f64::NAN),
+            Just(f64::INFINITY),
+            Just(-1.0),
+            0.0..120.0f64
+        ]),
+    )
 }
 
 fn assert_series_finite(s: &Series) -> Result<(), TestCaseError> {
@@ -454,7 +583,23 @@ fn assert_series_finite(s: &Series) -> Result<(), TestCaseError> {
         for v in [p.ve, p.vn, p.speed, p.vspeed] {
             prop_assert!(v.is_finite(), "non-finite velocity in {p:?}");
         }
-        for v in [p.lat, p.lon, p.alt, p.pitch, p.cam_yaw, p.heading, p.x, p.y, p.yaw_rate, p.pitch_rate, p.course_rate, p.jitter].into_iter().flatten() {
+        for v in [
+            p.lat,
+            p.lon,
+            p.alt,
+            p.pitch,
+            p.cam_yaw,
+            p.heading,
+            p.x,
+            p.y,
+            p.yaw_rate,
+            p.pitch_rate,
+            p.course_rate,
+            p.jitter,
+        ]
+        .into_iter()
+        .flatten()
+        {
             prop_assert!(v.is_finite(), "non-finite field in {p:?}");
         }
     }

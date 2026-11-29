@@ -2,8 +2,9 @@
 //!
 //! - `flight_logs`: one row per distinct log file (BLAKE3 of its bytes).
 //! - `log_summary`: the decoded summary of a log (JSON), written by `decode`.
-//! - `log_match`: which ledger flight a log belongs to (or a place for
-//!   unmatched logs), rebuilt from scratch by `match`.
+//! - `log_matches`: which ledger flight(s) a log belongs to (or a place for
+//!   unmatched logs), rebuilt from scratch by `match`. A log of a split
+//!   flight has one row per part.
 
 use anyhow::Result;
 use chrono::NaiveDate;
@@ -43,6 +44,8 @@ pub struct MatchRow {
     /// Distance from the log's home point to the flight centre, when used.
     pub dist_m: Option<f64>,
     pub place: Option<Place>,
+    /// `(i, n)` when the flight was split: this flight is part `i` of `n` sharing one log.
+    pub part: Option<(u32, u32)>,
 }
 
 impl<'a> Store<'a> {
@@ -51,13 +54,22 @@ impl<'a> Store<'a> {
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS flight_logs(hash TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, source TEXT, archived TEXT NOT NULL, added TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS log_summary(hash TEXT PRIMARY KEY, json TEXT NOT NULL, decoded_at TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS log_match(hash TEXT PRIMARY KEY, date TEXT, num INTEGER, method TEXT NOT NULL, score REAL, dist_m REAL, place TEXT, at TEXT NOT NULL);",
+             DROP TABLE IF EXISTS log_match;
+             CREATE TABLE IF NOT EXISTS log_matches(hash TEXT NOT NULL, date TEXT, num INTEGER, method TEXT NOT NULL, score REAL, dist_m REAL, place TEXT, part_i INTEGER, part_n INTEGER, at TEXT NOT NULL);",
         )?;
         Ok(Self { db })
     }
 
     pub fn has_log(&self, hash: &str) -> Result<bool> {
-        Ok(self.db.query_row("SELECT 1 FROM flight_logs WHERE hash=?1", [hash], |_| Ok(())).optional()?.is_some())
+        Ok(self
+            .db
+            .query_row(
+                "SELECT 1 FROM flight_logs WHERE hash=?1",
+                [hash],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
     }
 
     /// True if a log with this source name and size is already registered
@@ -65,7 +77,11 @@ impl<'a> Store<'a> {
     pub fn knows_name_size(&self, name: &str, size: u64) -> Result<bool> {
         Ok(self
             .db
-            .query_row("SELECT 1 FROM flight_logs WHERE name=?1 AND size=?2", params![name, size as i64], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM flight_logs WHERE name=?1 AND size=?2",
+                params![name, size as i64],
+                |_| Ok(()),
+            )
             .optional()?
             .is_some())
     }
@@ -73,13 +89,22 @@ impl<'a> Store<'a> {
     pub fn add_log(&self, row: &LogRow) -> Result<()> {
         self.db.execute(
             "INSERT OR IGNORE INTO flight_logs VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![row.hash, row.name, row.size as i64, row.source, row.archived, chrono::Local::now().to_rfc3339()],
+            params![
+                row.hash,
+                row.name,
+                row.size as i64,
+                row.source,
+                row.archived,
+                chrono::Local::now().to_rfc3339()
+            ],
         )?;
         Ok(())
     }
 
     pub fn logs(&self) -> Result<Vec<LogRow>> {
-        let mut st = self.db.prepare("SELECT hash, name, size, source, archived FROM flight_logs ORDER BY name, hash")?;
+        let mut st = self.db.prepare(
+            "SELECT hash, name, size, source, archived FROM flight_logs ORDER BY name, hash",
+        )?;
         let rows = st.query_map([], |r| {
             Ok(LogRow {
                 hash: r.get(0)?,
@@ -93,14 +118,23 @@ impl<'a> Store<'a> {
     }
 
     pub fn undecoded(&self) -> Result<Vec<LogRow>> {
-        let done: std::collections::HashSet<String> = self.summaries()?.into_iter().map(|s| s.hash).collect();
-        Ok(self.logs()?.into_iter().filter(|l| !done.contains(&l.hash)).collect())
+        let done: std::collections::HashSet<String> =
+            self.summaries()?.into_iter().map(|s| s.hash).collect();
+        Ok(self
+            .logs()?
+            .into_iter()
+            .filter(|l| !done.contains(&l.hash))
+            .collect())
     }
 
     pub fn save_summary(&self, s: &LogSummary) -> Result<()> {
         self.db.execute(
             "INSERT OR REPLACE INTO log_summary VALUES (?1, ?2, ?3)",
-            params![s.hash, serde_json::to_string(s)?, chrono::Local::now().to_rfc3339()],
+            params![
+                s.hash,
+                serde_json::to_string(s)?,
+                chrono::Local::now().to_rfc3339()
+            ],
         )?;
         Ok(())
     }
@@ -122,10 +156,10 @@ impl<'a> Store<'a> {
     pub fn replace_matches(&self, rows: &[MatchRow]) -> Result<()> {
         self.db.execute_batch("BEGIN")?;
         let res = (|| -> Result<()> {
-            self.db.execute("DELETE FROM log_match", [])?;
+            self.db.execute("DELETE FROM log_matches", [])?;
             for m in rows {
                 self.db.execute(
-                    "INSERT INTO log_match VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    "INSERT INTO log_matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
                         m.hash,
                         m.flight.map(|f| f.0.to_string()),
@@ -134,6 +168,8 @@ impl<'a> Store<'a> {
                         m.score,
                         m.dist_m,
                         m.place.as_ref().map(serde_json::to_string).transpose()?,
+                        m.part.map(|p| p.0),
+                        m.part.map(|p| p.1),
                         chrono::Local::now().to_rfc3339()
                     ],
                 )?;
@@ -153,7 +189,7 @@ impl<'a> Store<'a> {
     }
 
     pub fn matches(&self) -> Result<Vec<MatchRow>> {
-        let mut st = self.db.prepare("SELECT hash, date, num, method, score, dist_m, place FROM log_match ORDER BY hash")?;
+        let mut st = self.db.prepare("SELECT hash, date, num, method, score, dist_m, place, part_i, part_n FROM log_matches ORDER BY hash, date, num")?;
         let rows = st.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -163,11 +199,13 @@ impl<'a> Store<'a> {
                 r.get::<_, Option<f64>>(4)?,
                 r.get::<_, Option<f64>>(5)?,
                 r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<u32>>(7)?,
+                r.get::<_, Option<u32>>(8)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (hash, date, num, method, score, dist_m, place) = row?;
+            let (hash, date, num, method, score, dist_m, place, pi, pn) = row?;
             let flight = match (date.and_then(|d| d.parse::<NaiveDate>().ok()), num) {
                 (Some(d), Some(n)) => Some((d, n)),
                 _ => None,
@@ -179,6 +217,7 @@ impl<'a> Store<'a> {
                 score: score.unwrap_or(0.0),
                 dist_m,
                 place: place.and_then(|p| serde_json::from_str(&p).ok()),
+                part: pi.zip(pn),
             });
         }
         Ok(out)

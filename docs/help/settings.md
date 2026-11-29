@@ -27,6 +27,7 @@ The common ones:
 - `low-space` (GB): warn when a drive gets this low.
 - `parcels`, `overlay`, `checks`, `rename`, `edit-copies` (on, off).
 - `ask-job` (ask, never), `watermark`, `report-photos`, `brand-*`.
+- `controller-auto-pull` (on, off): pull flight logs when the controller is plugged in.
 - `rc-cache-warn` (GB), `dlogm-lut`, `log-utc-offset`, `destination`.
 - `ai` (on, off, auto), `ai-model-fast`, `ai-model-smart`, `ai-monthly-budget` (dollars), `ai-per-run-budget` (dollars): see `dji-offload how ai`. The API key itself is not a setting: `dji-offload set anthropic-key`.
 - `firmware-check` (weekly, off): look for drone, controller and DJI Fly updates after offloads.

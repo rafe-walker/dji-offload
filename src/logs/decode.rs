@@ -131,7 +131,11 @@ pub fn haversine_m(a: (f64, f64), b: (f64, f64)) -> f64 {
 }
 
 fn valid_fix(lat: f64, lon: f64) -> bool {
-    lat.is_finite() && lon.is_finite() && (lat.abs() > 1e-4 || lon.abs() > 1e-4) && lat.abs() <= 90.0 && lon.abs() <= 180.0
+    lat.is_finite()
+        && lon.is_finite()
+        && (lat.abs() > 1e-4 || lon.abs() > 1e-4)
+        && lat.abs() <= 90.0
+        && lon.abs() <= 180.0
 }
 
 /// Turn decoded samples into the summary row. Photo and video counts come from
@@ -140,7 +144,11 @@ fn valid_fix(lat: f64, lon: f64) -> bool {
 pub fn summarize(hash: &str, name: &str, meta: &LogMeta, dec: &Decoded) -> Result<LogSummary> {
     let start = meta.start_utc.context("the log records no start time")?;
     let s = &dec.samples;
-    let fixes: Vec<(f64, f64)> = s.iter().filter(|x| valid_fix(x.lat, x.lon)).map(|x| (x.lat, x.lon)).collect();
+    let fixes: Vec<(f64, f64)> = s
+        .iter()
+        .filter(|x| valid_fix(x.lat, x.lon))
+        .map(|x| (x.lat, x.lon))
+        .collect();
 
     let mut distance = 0.0;
     for w in fixes.windows(2) {
@@ -149,8 +157,13 @@ pub fn summarize(hash: &str, name: &str, meta: &LogMeta, dec: &Decoded) -> Resul
             distance += d; // a longer step in 0.1 s is a GPS glitch
         }
     }
-    let home = s.iter().filter_map(|x| x.home).find(|h| valid_fix(h.0, h.1));
-    let max_dist_home = home.map(|h| fixes.iter().map(|f| haversine_m(h, *f)).fold(0.0, f64::max)).unwrap_or(0.0);
+    let home = s
+        .iter()
+        .filter_map(|x| x.home)
+        .find(|h| valid_fix(h.0, h.1));
+    let max_dist_home = home
+        .map(|h| fixes.iter().map(|f| haversine_m(h, *f)).fold(0.0, f64::max))
+        .unwrap_or(0.0);
 
     let rising = |f: fn(&Sample) -> bool| -> u32 {
         let mut prev = false;
@@ -191,8 +204,16 @@ pub fn summarize(hash: &str, name: &str, meta: &LogMeta, dec: &Decoded) -> Resul
         centre: crate::geo::centre(&fixes),
         battery_start: s.iter().find_map(|x| pct(&x)),
         battery_end: s.iter().rev().find_map(|x| pct(&x)),
-        battery_serial: dec.battery_serial.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| meta.battery_serial.clone()),
-        aircraft_serial: dec.aircraft_serial.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| meta.aircraft_serial.clone()),
+        battery_serial: dec
+            .battery_serial
+            .clone()
+            .filter(|x| !x.is_empty())
+            .unwrap_or_else(|| meta.battery_serial.clone()),
+        aircraft_serial: dec
+            .aircraft_serial
+            .clone()
+            .filter(|x| !x.is_empty())
+            .unwrap_or_else(|| meta.aircraft_serial.clone()),
         app_version: meta.app_version.clone(),
         warnings: rising(|x| x.warn),
         rth_events: rising(|x| x.rth),
@@ -208,9 +229,13 @@ pub fn summarize(hash: &str, name: &str, meta: &LogMeta, dec: &Decoded) -> Resul
 /// angles (`pointing`); older CSVs without them are re-made by
 /// `logs decode --force`.
 pub fn frames_csv(start_utc: Option<i64>, samples: &[Sample]) -> String {
-    let mut out = String::from("t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n");
+    let mut out = String::from(
+        "t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n",
+    );
     for x in samples {
-        let utc = start_utc.map(|s| format!("{:.2}", s as f64 + x.t as f64)).unwrap_or_default();
+        let utc = start_utc
+            .map(|s| format!("{:.2}", s as f64 + x.t as f64))
+            .unwrap_or_default();
         out.push_str(&format!(
             "{:.1},{:.7},{:.7},{:.1},{:.2},{},{},{},{},{},{},{:.1},{:.1},{:.1}\n",
             x.t,
@@ -285,11 +310,23 @@ pub fn decode_all(
     api_key: &dyn Fn() -> Result<String>,
     force: bool,
 ) -> Result<DecodeReport> {
-    let todo = if force { store.logs()? } else { store.undecoded()? };
+    let todo = if force {
+        store.logs()?
+    } else {
+        store.undecoded()?
+    };
     let mut rep = DecodeReport::default();
     let mut key_error: Option<String> = None;
     for row in todo {
-        match decode_one(store, paths, parser, api_key, &mut key_error, &mut rep, &row) {
+        match decode_one(
+            store,
+            paths,
+            parser,
+            api_key,
+            &mut key_error,
+            &mut rep,
+            &row,
+        ) {
             Ok(()) => rep.decoded += 1,
             Err(e) => rep.failed.push((row.name.clone(), format!("{e:#}"))),
         }
@@ -312,7 +349,10 @@ fn decode_one(
     let cache = keychain_path(paths, &row.hash);
     let keychains: Option<String> = if meta.log_version >= 13 {
         if cache.exists() {
-            Some(fs::read_to_string(&cache).with_context(|| format!("reading {}", cache.display()))?)
+            Some(
+                fs::read_to_string(&cache)
+                    .with_context(|| format!("reading {}", cache.display()))?,
+            )
         } else {
             if let Some(e) = key_error {
                 bail!("{e}");
@@ -325,7 +365,9 @@ fn decode_one(
                     bail!("{msg}");
                 }
             };
-            let json = log.fetch_keychains(&key).context("fetching keychains from DJI")?;
+            let json = log
+                .fetch_keychains(&key)
+                .context("fetching keychains from DJI")?;
             rep.fetched += 1;
             write_private(&cache, &json)?;
             Some(json)
@@ -347,8 +389,14 @@ fn decode_one(
     let dec = log.decode(keychains.as_deref())?;
     let summary = summarize(&row.hash, &row.name, &meta, &dec)?;
     let start_ts = summary.start_utc;
-    let stem = Path::new(&row.archived).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| row.hash.clone());
-    write_text(&paths.decoded_dir().join(format!("{stem}.csv")), &frames_csv(Some(start_ts), &dec.samples))?;
+    let stem = Path::new(&row.archived)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| row.hash.clone());
+    write_text(
+        &paths.decoded_dir().join(format!("{stem}.csv")),
+        &frames_csv(Some(start_ts), &dec.samples),
+    )?;
     store.save_summary(&summary)?;
     Ok(())
 }
@@ -378,14 +426,23 @@ pub(crate) mod fake {
             if bytes.starts_with(b"BAD") {
                 bail!("not a flight record");
             }
-            Ok(Box::new(FakeLog { version: self.version, fetches: self.fetches.clone(), samples: self.samples.clone(), bytes }))
+            Ok(Box::new(FakeLog {
+                version: self.version,
+                fetches: self.fetches.clone(),
+                samples: self.samples.clone(),
+                bytes,
+            }))
         }
     }
 
     impl OpenLog for FakeLog {
         fn meta(&self) -> LogMeta {
             // The first bytes of the fake file are the start time (unix seconds).
-            let secs: i64 = String::from_utf8_lossy(&self.bytes).lines().next().and_then(|l| l.parse().ok()).unwrap_or(1_700_000_000);
+            let secs: i64 = String::from_utf8_lossy(&self.bytes)
+                .lines()
+                .next()
+                .and_then(|l| l.parse().ok())
+                .unwrap_or(1_700_000_000);
             LogMeta {
                 log_version: self.version,
                 product: "FakeCopter".into(),
@@ -405,7 +462,10 @@ pub(crate) mod fake {
             if self.version >= 13 {
                 assert_eq!(keychains, Some("[[]]"));
             }
-            Ok(Decoded { samples: self.samples.clone(), ..Default::default() })
+            Ok(Decoded {
+                samples: self.samples.clone(),
+                ..Default::default()
+            })
         }
     }
 
@@ -446,8 +506,15 @@ mod tests {
 
     #[test]
     fn summary_numbers() {
-        let meta = LogMeta { log_version: 14, start_utc: DateTime::from_timestamp(1_700_000_000, 0), ..Default::default() };
-        let dec = Decoded { samples: track(), ..Default::default() };
+        let meta = LogMeta {
+            log_version: 14,
+            start_utc: DateTime::from_timestamp(1_700_000_000, 0),
+            ..Default::default()
+        };
+        let dec = Decoded {
+            samples: track(),
+            ..Default::default()
+        };
         let s = summarize("h", "n", &meta, &dec).unwrap();
         assert_eq!(s.photos, 2, "bursts of consecutive photo flags count once");
         assert_eq!(s.videos, 1);
@@ -467,18 +534,40 @@ mod tests {
 
     #[test]
     fn summary_needs_a_start_time_and_ignores_glitch_jumps() {
-        let mut dec = Decoded { samples: track(), ..Default::default() };
+        let mut dec = Decoded {
+            samples: track(),
+            ..Default::default()
+        };
         assert!(summarize("h", "n", &LogMeta::default(), &dec).is_err());
         dec.samples[20].lat = 40.0; // one wild fix
-        let meta = LogMeta { start_utc: DateTime::from_timestamp(1_700_000_000, 0), ..Default::default() };
+        let meta = LogMeta {
+            start_utc: DateTime::from_timestamp(1_700_000_000, 0),
+            ..Default::default()
+        };
         let s = summarize("h", "n", &meta, &dec).unwrap();
-        assert!(s.distance_m < 100.0, "glitch steps are skipped: {}", s.distance_m);
+        assert!(
+            s.distance_m < 100.0,
+            "glitch steps are skipped: {}",
+            s.distance_m
+        );
     }
 
     #[test]
     fn local_time_uses_the_offset() {
-        let meta = LogMeta { start_utc: DateTime::from_timestamp(1_700_000_000, 0), ..Default::default() };
-        let s = summarize("h", "n", &meta, &Decoded { samples: track(), ..Default::default() }).unwrap();
+        let meta = LogMeta {
+            start_utc: DateTime::from_timestamp(1_700_000_000, 0),
+            ..Default::default()
+        };
+        let s = summarize(
+            "h",
+            "n",
+            &meta,
+            &Decoded {
+                samples: track(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         // 2023-11-14 22:13:20 UTC
         assert_eq!(s.local_start(-420).to_string(), "2023-11-14 15:13:20");
         assert_eq!(s.local_end(0).to_string(), "2023-11-14 22:13:25");
@@ -489,7 +578,12 @@ mod tests {
         let csv = frames_csv(Some(1_700_000_000), &track());
         assert_eq!(csv.lines().count(), 51);
         assert!(csv.starts_with("t_s,lat,lon,"));
-        assert!(csv.lines().next().unwrap().ends_with(",utc,gimbal_pitch,gimbal_yaw,heading"));
+        assert!(
+            csv.lines()
+                .next()
+                .unwrap()
+                .ends_with(",utc,gimbal_pitch,gimbal_yaw,heading")
+        );
         let row: Vec<&str> = csv.lines().nth(11).unwrap().split(',').collect();
         assert_eq!(&row[10..], ["1700000001.00", "-30.0", "90.0", "90.0"]);
         assert!(!csv.contains("FAKE"));
@@ -498,11 +592,22 @@ mod tests {
     fn rig() -> (tempfile::TempDir, Ledger, Paths) {
         let d = tempfile::tempdir().unwrap();
         let ledger = Ledger::open(&d.path().join("ledger.db")).unwrap();
-        let paths = Paths { root: d.path().join("Drone/flight-logs"), mirrors: vec![d.path().join("T7/Drone/flight-logs")] };
+        let paths = Paths {
+            root: d.path().join("Drone/flight-logs"),
+            mirrors: vec![d.path().join("T7/Drone/flight-logs")],
+        };
         let src = d.path().join("incoming");
         fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("FlightRecord_2023-11-14_[15-13-20].txt"), "1700000000\nlog one").unwrap();
-        fs::write(src.join("FlightRecord_2023-11-14_[16-00-00].txt"), "1700003600\nlog two").unwrap();
+        fs::write(
+            src.join("FlightRecord_2023-11-14_[15-13-20].txt"),
+            "1700000000\nlog one",
+        )
+        .unwrap();
+        fs::write(
+            src.join("FlightRecord_2023-11-14_[16-00-00].txt"),
+            "1700003600\nlog two",
+        )
+        .unwrap();
         fs::write(src.join("FlightRecord_2023-11-14_[17-00-00].txt"), "BAD").unwrap();
         archive::import(&Store::new(&ledger).unwrap(), &paths, &src).unwrap();
         (d, ledger, paths)
@@ -513,7 +618,11 @@ mod tests {
         let (_d, ledger, paths) = rig();
         let store = Store::new(&ledger).unwrap();
         let fetches = Rc::new(Cell::new(0));
-        let parser = FakeParser { version: 14, fetches: fetches.clone(), samples: track() };
+        let parser = FakeParser {
+            version: 14,
+            fetches: fetches.clone(),
+            samples: track(),
+        };
         let key = || -> Result<String> { Ok("test-key".into()) };
         let rep = decode_all(&store, &paths, &parser, &key, false).unwrap();
         assert_eq!((rep.decoded, rep.fetched, rep.failed.len()), (2, 2, 1));
@@ -525,8 +634,18 @@ mod tests {
         }
         // mirrored next to the fake mark-drive archive
         let h = &store.summaries().unwrap()[0].hash;
-        assert!(paths.mirrors[0].join("keychains").join(format!("{h}.json")).exists());
-        assert!(paths.decoded_dir().join("FlightRecord_2023-11-14_[15-13-20].csv").exists());
+        assert!(
+            paths.mirrors[0]
+                .join("keychains")
+                .join(format!("{h}.json"))
+                .exists()
+        );
+        assert!(
+            paths
+                .decoded_dir()
+                .join("FlightRecord_2023-11-14_[15-13-20].csv")
+                .exists()
+        );
 
         // forced re-decode with no key at all works from the cache
         let no_key = || -> Result<String> { bail!("no key configured") };
@@ -539,7 +658,11 @@ mod tests {
     fn a_missing_key_fails_politely_and_asks_once() {
         let (_d, ledger, paths) = rig();
         let store = Store::new(&ledger).unwrap();
-        let parser = FakeParser { version: 14, fetches: Rc::new(Cell::new(0)), samples: track() };
+        let parser = FakeParser {
+            version: 14,
+            fetches: Rc::new(Cell::new(0)),
+            samples: track(),
+        };
         let asked = Cell::new(0);
         let no_key = || -> Result<String> {
             asked.set(asked.get() + 1);
@@ -548,7 +671,11 @@ mod tests {
         let rep = decode_all(&store, &paths, &parser, &no_key, false).unwrap();
         assert_eq!(rep.decoded, 0);
         assert_eq!(asked.get(), 1);
-        assert!(rep.failed.iter().any(|(_, why)| why.contains("no DJI API key")));
+        assert!(
+            rep.failed
+                .iter()
+                .any(|(_, why)| why.contains("no DJI API key"))
+        );
         assert!(store.summaries().unwrap().is_empty());
     }
 
@@ -556,7 +683,11 @@ mod tests {
     fn old_logs_need_no_key() {
         let (_d, ledger, paths) = rig();
         let store = Store::new(&ledger).unwrap();
-        let parser = FakeParser { version: 12, fetches: Rc::new(Cell::new(0)), samples: track() };
+        let parser = FakeParser {
+            version: 12,
+            fetches: Rc::new(Cell::new(0)),
+            samples: track(),
+        };
         let no_key = || -> Result<String> { bail!("must not be asked") };
         let rep = decode_all(&store, &paths, &parser, &no_key, false).unwrap();
         assert_eq!(rep.decoded, 2);

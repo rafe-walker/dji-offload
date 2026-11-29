@@ -71,7 +71,8 @@ pub struct Flagged {
 /// Measure sharpness and exposure of one JPEG, decoded at reduced scale.
 pub fn quality(path: &Path) -> Result<Quality> {
     let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let raw = decode(&bytes, CHECK_LONG_EDGE).with_context(|| format!("decoding {}", path.display()))?;
+    let raw =
+        decode(&bytes, CHECK_LONG_EDGE).with_context(|| format!("decoding {}", path.display()))?;
     let luma = raw.luma();
     Ok(measure(&luma, raw.w as usize, raw.h as usize))
 }
@@ -82,12 +83,19 @@ pub fn quality(path: &Path) -> Result<Quality> {
 pub fn assess(paths: &[PathBuf]) -> Vec<Flagged> {
     let jpegs: Vec<&PathBuf> = paths.iter().filter(|p| is_jpeg_name(p)).collect();
     let results = par_map(&jpegs, |p| {
-        catch_unwind(AssertUnwindSafe(|| quality(p))).unwrap_or_else(|_| Err(anyhow!("decoder panicked")))
+        catch_unwind(AssertUnwindSafe(|| quality(p)))
+            .unwrap_or_else(|_| Err(anyhow!("decoder panicked")))
     });
 
-    let sharp: Vec<f64> = results.iter().filter_map(|r| r.as_ref().ok().map(|q| q.sharpness)).collect();
-    let soft_below =
-        if sharp.len() >= MIN_FOR_RELATIVE { (median(&sharp) * SOFT_RELATIVE).max(SOFT_FLOOR) } else { SOFT_FLOOR };
+    let sharp: Vec<f64> = results
+        .iter()
+        .filter_map(|r| r.as_ref().ok().map(|q| q.sharpness))
+        .collect();
+    let soft_below = if sharp.len() >= MIN_FOR_RELATIVE {
+        (median(&sharp) * SOFT_RELATIVE).max(SOFT_FLOOR)
+    } else {
+        SOFT_FLOOR
+    };
 
     let mut out = Vec::new();
     for (path, r) in jpegs.into_iter().zip(results) {
@@ -96,7 +104,10 @@ pub fn assess(paths: &[PathBuf]) -> Vec<Flagged> {
             Err(_) => vec!["unreadable".to_string()],
         };
         if !reasons.is_empty() {
-            out.push(Flagged { path: path.clone(), reasons });
+            out.push(Flagged {
+                path: path.clone(),
+                reasons,
+            });
         }
     }
     out
@@ -143,7 +154,11 @@ fn measure(y: &[u8], w: usize, h: usize) -> Quality {
             let dn = &y[(row + 1) * w..(row + 2) * w];
             let (mut rs, mut rs2) = (0i64, 0i64);
             for x in 1..w - 1 {
-                let l = 4 * mid[x] as i32 - mid[x - 1] as i32 - mid[x + 1] as i32 - up[x] as i32 - dn[x] as i32;
+                let l = 4 * mid[x] as i32
+                    - mid[x - 1] as i32
+                    - mid[x + 1] as i32
+                    - up[x] as i32
+                    - dn[x] as i32;
                 rs += l as i64;
                 rs2 += (l * l) as i64;
             }
@@ -155,18 +170,29 @@ fn measure(y: &[u8], w: usize, h: usize) -> Quality {
         sharpness = (s2 as f64 / cnt - mean * mean).max(0.0);
     }
 
-    Quality { sharpness, clipped_high: hi as f64 / n, clipped_low: lo as f64 / n, mean_luma: sum as f64 / n }
+    Quality {
+        sharpness,
+        clipped_high: hi as f64 / n,
+        clipped_low: lo as f64 / n,
+        mean_luma: sum as f64 / n,
+    }
 }
 
 fn median(v: &[f64]) -> f64 {
     let mut v = v.to_vec();
     v.sort_by(f64::total_cmp);
     let m = v.len() / 2;
-    if v.len() % 2 == 1 { v[m] } else { (v[m - 1] + v[m]) / 2.0 }
+    if v.len() % 2 == 1 {
+        v[m]
+    } else {
+        (v[m - 1] + v[m]) / 2.0
+    }
 }
 
 fn is_jpeg_name(p: &Path) -> bool {
-    p.extension().map(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")).unwrap_or(false)
+    p.extension()
+        .map(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+        .unwrap_or(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -227,7 +253,14 @@ fn decode(bytes: &[u8], min_long: u32) -> Result<Raw> {
     if data.len() != (w * h) as usize * channels {
         bail!("JPEG decoded to an unexpected size");
     }
-    Ok(Raw { w, h, channels, data, exif: d.exif_data().map(<[u8]>::to_vec), icc: d.icc_profile() })
+    Ok(Raw {
+        w,
+        h,
+        channels,
+        data,
+        exif: d.exif_data().map(<[u8]>::to_vec),
+        icc: d.icc_profile(),
+    })
 }
 
 /// Decode `src` with its long edge at least `min_long` (or full size),
@@ -236,7 +269,11 @@ pub(crate) fn load_rgb(src: &Path, min_long: u32) -> Result<RgbImage> {
     let bytes = fs::read(src).with_context(|| format!("reading {}", src.display()))?;
     let raw = decode(&bytes, min_long).with_context(|| format!("decoding {}", src.display()))?;
     let orientation = raw.exif.as_deref().map(exif_orientation).unwrap_or(1);
-    let mut rgb = if raw.channels == 3 { raw.data } else { raw.data.iter().flat_map(|&v| [v, v, v]).collect() };
+    let mut rgb = if raw.channels == 3 {
+        raw.data
+    } else {
+        raw.data.iter().flat_map(|&v| [v, v, v]).collect()
+    };
     if raw.channels == 3
         && let Some(icc) = raw.icc.as_deref()
     {
@@ -250,7 +287,10 @@ fn exif_orientation(tiff: &[u8]) -> u32 {
     exif::Reader::new()
         .read_raw(tiff.to_vec())
         .ok()
-        .and_then(|e| e.get_field(exif::Tag::Orientation, exif::In::PRIMARY).and_then(|f| f.value.get_uint(0)))
+        .and_then(|e| {
+            e.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+                .and_then(|f| f.value.get_uint(0))
+        })
         .unwrap_or(1)
 }
 
@@ -270,9 +310,16 @@ fn orient(img: RgbImage, o: u32) -> RgbImage {
 /// Convert RGB pixels tagged with an ICC profile to sRGB. An unreadable
 /// profile is ignored (the pixels are then treated as sRGB already).
 fn to_srgb(icc: &[u8], rgb: &mut [u8]) {
-    let Ok(src) = moxcms::ColorProfile::new_from_slice(icc) else { return };
+    let Ok(src) = moxcms::ColorProfile::new_from_slice(icc) else {
+        return;
+    };
     let dst = moxcms::ColorProfile::new_srgb();
-    let Ok(t) = src.create_transform_8bit(moxcms::Layout::Rgb, &dst, moxcms::Layout::Rgb, Default::default()) else {
+    let Ok(t) = src.create_transform_8bit(
+        moxcms::Layout::Rgb,
+        &dst,
+        moxcms::Layout::Rgb,
+        Default::default(),
+    ) else {
         return;
     };
     let mut out = vec![0u8; rgb.len()];
@@ -310,7 +357,10 @@ pub(crate) fn write_atomic(dst: &Path, bytes: &[u8]) -> Result<()> {
     {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
-    let name = dst.file_name().context("destination has no file name")?.to_string_lossy();
+    let name = dst
+        .file_name()
+        .context("destination has no file name")?
+        .to_string_lossy();
     let tmp = dst.with_file_name(format!(".{name}.partial"));
     fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
     fs::rename(&tmp, dst).with_context(|| format!("renaming into {}", dst.display()))?;
@@ -395,7 +445,9 @@ impl Mask {
         let h = (sf.ascent() - sf.descent() + 2.0 * pad).ceil().max(1.0) as usize;
         let mut a = vec![0f32; w * h];
         for g in glyphs {
-            let Some(og) = font.outline_glyph(g) else { continue };
+            let Some(og) = font.outline_glyph(g) else {
+                continue;
+            };
             let b = og.px_bounds();
             og.draw(|gx, gy, c| {
                 let px = b.min.x as i64 + gx as i64;
@@ -439,7 +491,14 @@ pub(crate) fn text_width(text: &str, px: f32) -> u32 {
 
 /// Draw one line of `text`, `px` high, with its top-left corner at (x, y),
 /// in `color` (anti-aliased, clipped to the image). Returns the width.
-pub(crate) fn draw_text(img: &mut RgbImage, x: i32, y: i32, text: &str, px: f32, color: [u8; 3]) -> u32 {
+pub(crate) fn draw_text(
+    img: &mut RgbImage,
+    x: i32,
+    y: i32,
+    text: &str,
+    px: f32,
+    color: [u8; 3],
+) -> u32 {
     let font = FontRef::try_from_slice(FONT).expect("bundled font is valid");
     let m = Mask::render(&font, text, px.max(1.0));
     let (w, h) = img.dimensions();
@@ -560,7 +619,11 @@ fn line_mask(w: usize, h: usize, segs: &[Seg], hw: f64) -> Vec<u8> {
         for y in ya..yb {
             for x in xa..xb {
                 let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
-                let t = if len2 > 0.0 { (((px - x0) * dx + (py - y0) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                let t = if len2 > 0.0 {
+                    (((px - x0) * dx + (py - y0) * dy) / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 let d = (px - (x0 + t * dx)).hypot(py - (y0 + t * dy));
                 let c = (hw + 0.5 - d).clamp(0.0, 1.0);
                 if c > 0.0 {
@@ -578,7 +641,12 @@ fn line_mask(w: usize, h: usize, segs: &[Seg], hw: f64) -> Vec<u8> {
 
 /// Draw the parcel outline (`segs` in pixels) in `accent` with a thin dark
 /// outer stroke, and an optional small label just inside the visible top edge.
-pub(crate) fn draw_parcel_lines(img: &mut RgbImage, segs: &[Seg], accent: [u8; 3], label: Option<&str>) {
+pub(crate) fn draw_parcel_lines(
+    img: &mut RgbImage,
+    segs: &[Seg],
+    accent: [u8; 3],
+    label: Option<&str>,
+) {
     let (w, h) = img.dimensions();
     let (wu, hu) = (w as usize, h as usize);
     if wu == 0 || hu == 0 || segs.is_empty() {
@@ -592,14 +660,20 @@ pub(crate) fn draw_parcel_lines(img: &mut RgbImage, segs: &[Seg], accent: [u8; 3
     let acc = [accent[0] as f32, accent[1] as f32, accent[2] as f32];
     for (i, p) in img.pixels_mut().enumerate() {
         if dark[i] > 0 {
-            blend(p, [10.0, 10.0, 10.0], dark[i] as f32 / 255.0 * LINE_OUTER_ALPHA);
+            blend(
+                p,
+                [10.0, 10.0, 10.0],
+                dark[i] as f32 / 255.0 * LINE_OUTER_ALPHA,
+            );
         }
         if gold[i] > 0 {
             blend(p, acc, gold[i] as f32 / 255.0);
         }
     }
 
-    let Some(text) = label.map(str::trim).filter(|t| !t.is_empty()) else { return };
+    let Some(text) = label.map(str::trim).filter(|t| !t.is_empty()) else {
+        return;
+    };
     // Topmost visible point of the outline.
     let top = segs
         .iter()
@@ -638,7 +712,9 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync)
     if n == 0 {
         return Vec::new();
     }
-    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()).min(n);
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |c| c.get())
+        .min(n);
     let next = AtomicUsize::new(0);
     let done: Vec<(usize, R)> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..threads)
@@ -656,13 +732,18 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync)
                 })
             })
             .collect();
-        handles.into_iter().flat_map(|h| h.join().expect("imaging worker panicked")).collect()
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("imaging worker panicked"))
+            .collect()
     });
     let mut out: Vec<Option<R>> = (0..n).map(|_| None).collect();
     for (i, r) in done {
         out[i] = Some(r);
     }
-    out.into_iter().map(|r| r.expect("every item processed")).collect()
+    out.into_iter()
+        .map(|r| r.expect("every item processed"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -673,7 +754,11 @@ mod tests {
     fn parcel_lines_draw_accent_with_dark_edge_and_stay_in_bounds() {
         let mut img = RgbImage::from_pixel(400, 300, Rgb([200, 200, 200]));
         let before = img.clone();
-        let segs = [((50.0, 150.5), (350.0, 150.5)), ((200.5, -5.0), (200.5, 400.0)), ((f64::NAN, 0.0), (1.0, 1.0))];
+        let segs = [
+            ((50.0, 150.5), (350.0, 150.5)),
+            ((200.5, -5.0), (200.5, 400.0)),
+            ((f64::NAN, 0.0), (1.0, 1.0)),
+        ];
         draw_parcel_lines(&mut img, &segs, [176, 141, 87], Some("APN 999-12-345A"));
         assert_ne!(img, before);
         // Line centre is the accent colour, just outside it is darkened.
@@ -682,7 +767,12 @@ mod tests {
         assert_eq!(img.get_pixel(100, 100).0, [200, 200, 200]);
         // Empty input and tiny images are no-ops, not panics.
         let mut tiny = RgbImage::from_pixel(5, 5, Rgb([1, 2, 3]));
-        draw_parcel_lines(&mut tiny, &[((0.0, 0.0), (5.0, 5.0))], [255, 0, 0], Some("APN 999-12-345A"));
+        draw_parcel_lines(
+            &mut tiny,
+            &[((0.0, 0.0), (5.0, 5.0))],
+            [255, 0, 0],
+            Some("APN 999-12-345A"),
+        );
         draw_parcel_lines(&mut tiny, &[], [255, 0, 0], None);
     }
     use image::Luma;
@@ -696,7 +786,11 @@ mod tests {
         RgbImage::from_fn(w, h, |x, y| {
             let on = ((x / sq) + (y / sq)).is_multiple_of(2);
             let n = ((x * 7 + y * 13) % 17) as u8;
-            if on { Rgb([220 - n, 210 - n, 200 - n]) } else { Rgb([30 + n, 40 + n, 50 + n]) }
+            if on {
+                Rgb([220 - n, 210 - n, 200 - n])
+            } else {
+                Rgb([30 + n, 40 + n, 50 + n])
+            }
         })
     }
 
@@ -780,8 +874,14 @@ mod tests {
         let ps = dir.path().join("soft.JPG");
         save_jpeg(&ps, &soft, 92);
         let (qs, qm) = (quality(&paths[0]).unwrap(), quality(&ps).unwrap());
-        assert!(qm.sharpness > SOFT_FLOOR, "test image must clear the floor: {qm:?}");
-        assert!(qm.sharpness < qs.sharpness * SOFT_RELATIVE, "{qm:?} vs {qs:?}");
+        assert!(
+            qm.sharpness > SOFT_FLOOR,
+            "test image must clear the floor: {qm:?}"
+        );
+        assert!(
+            qm.sharpness < qs.sharpness * SOFT_RELATIVE,
+            "{qm:?} vs {qs:?}"
+        );
 
         // 3 sharp + soft = 4 photos: absolute floor only, nothing flagged.
         let few: Vec<PathBuf> = paths[..3].iter().cloned().chain([ps.clone()]).collect();
@@ -812,7 +912,12 @@ mod tests {
         assert!((qg.mean_luma - 128.0).abs() < 3.0, "{qg:?}");
 
         let f = assess(&[white.clone(), grey.clone(), black.clone()]);
-        let get = |p: &Path| f.iter().find(|x| x.path == p).map(|x| x.reasons.clone()).unwrap_or_default();
+        let get = |p: &Path| {
+            f.iter()
+                .find(|x| x.path == p)
+                .map(|x| x.reasons.clone())
+                .unwrap_or_default()
+        };
         assert!(get(&white).contains(&"overexposed".to_string()));
         assert!(!get(&white).contains(&"underexposed".to_string()));
         assert!(get(&black).contains(&"underexposed".to_string()));
@@ -843,7 +948,11 @@ mod tests {
     fn web_copy_resizes_and_strips_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("src.JPG");
-        fs::write(&src, with_exif(&encode_jpeg(&checker(3000, 2000, 16), 90).unwrap(), 1)).unwrap();
+        fs::write(
+            &src,
+            with_exif(&encode_jpeg(&checker(3000, 2000, 16), 90).unwrap(), 1),
+        )
+        .unwrap();
         assert!(markers(&fs::read(&src).unwrap()).contains(&0xE1));
 
         let dst = dir.path().join("web/web.jpg");
@@ -859,16 +968,23 @@ mod tests {
 
         // Refuse to overwrite the original.
         assert!(web_copy(&src, &src, 1000, 85).is_err());
-        assert!(
-            fs::read_dir(dir.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".partial"))
-        );
+        assert!(fs::read_dir(dir.path()).unwrap().all(|e| {
+            !e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".partial")
+        }));
     }
 
     #[test]
     fn web_copy_applies_orientation() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("rot.jpg");
-        fs::write(&src, with_exif(&encode_jpeg(&checker(600, 400, 10), 90).unwrap(), 6)).unwrap();
+        fs::write(
+            &src,
+            with_exif(&encode_jpeg(&checker(600, 400, 10), 90).unwrap(), 6),
+        )
+        .unwrap();
         let dst = dir.path().join("rot-web.jpg");
         web_copy(&src, &dst, 300, 85).unwrap();
         assert_eq!(dims(&dst), (200, 300));
@@ -880,7 +996,9 @@ mod tests {
         let src = dir.path().join("grey.jpg");
         let img = image::GrayImage::from_fn(800, 600, |x, y| Luma([((x ^ y) & 0xFF) as u8]));
         let mut buf = Vec::new();
-        JpegEncoder::new_with_quality(&mut buf, 90).encode_image(&img).unwrap();
+        JpegEncoder::new_with_quality(&mut buf, 90)
+            .encode_image(&img)
+            .unwrap();
         fs::write(&src, buf).unwrap();
         assert!(quality(&src).unwrap().sharpness > 0.0);
         let dst = dir.path().join("grey-web.jpg");
@@ -892,7 +1010,11 @@ mod tests {
     fn watermark_dims_metadata_and_coverage() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("src.jpg");
-        fs::write(&src, with_exif(&encode_jpeg(&flat(3000, 2000, 128), 92).unwrap(), 1)).unwrap();
+        fs::write(
+            &src,
+            with_exif(&encode_jpeg(&flat(3000, 2000, 128), 92).unwrap(), 1),
+        )
+        .unwrap();
         let dst = dir.path().join("sample.jpg");
         watermark(&src, &dst, 1600, "© Example Aerials — SAMPLE").unwrap();
         let bytes = fs::read(&dst).unwrap();
@@ -936,9 +1058,15 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_real() {
-        let Ok(dir) = std::env::var("DJI_IMAGING_BENCH") else { return };
-        let mut photos: Vec<PathBuf> =
-            fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| is_jpeg_name(p)).collect();
+        let Ok(dir) = std::env::var("DJI_IMAGING_BENCH") else {
+            return;
+        };
+        let mut photos: Vec<PathBuf> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| is_jpeg_name(p))
+            .collect();
         photos.sort();
         let n = photos.len();
         assert!(n > 0, "no JPEGs in {dir}");
@@ -968,7 +1096,13 @@ mod tests {
         web_copy(&photos[0], &out.path().join("w.jpg"), 2048, 85).unwrap();
         println!("web_copy 2048: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
         let t = std::time::Instant::now();
-        watermark(&photos[0], &out.path().join("m.jpg"), 1600, "© Sample — not for use").unwrap();
+        watermark(
+            &photos[0],
+            &out.path().join("m.jpg"),
+            1600,
+            "© Sample — not for use",
+        )
+        .unwrap();
         println!("watermark 1600: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
     }
 }

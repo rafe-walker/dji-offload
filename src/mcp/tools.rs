@@ -32,7 +32,11 @@ impl Ctx {
 
     /// The allowed folders, resolved (symlinks followed).
     fn roots(&self, cfg: &Config) -> Vec<PathBuf> {
-        std::iter::once(cfg.destination.clone()).chain(std::iter::once(cfg.drafts_root())).chain(self.extra_roots.iter().cloned()).filter_map(|p| p.canonicalize().ok()).collect()
+        std::iter::once(cfg.destination.clone())
+            .chain(std::iter::once(cfg.drafts_root()))
+            .chain(self.extra_roots.iter().cloned())
+            .filter_map(|p| p.canonicalize().ok())
+            .collect()
     }
 
     /// A path from an argument, checked: no `..`, and once symlinks are
@@ -46,7 +50,11 @@ impl Ctx {
         if p.components().any(|c| matches!(c, Component::ParentDir)) {
             bail!("path traversal (`..`) is not allowed: {raw}");
         }
-        let abs = if p.is_absolute() { p.to_path_buf() } else { base.unwrap_or(&cfg.destination).join(p) };
+        let abs = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            base.unwrap_or(&cfg.destination).join(p)
+        };
         let mut existing = abs.clone();
         let mut tail = Vec::new();
         while !existing.exists() {
@@ -58,13 +66,23 @@ impl Ctx {
                 None => bail!("{raw} cannot be resolved"),
             }
         }
-        let mut canon = existing.canonicalize().with_context(|| format!("resolving {raw}"))?;
+        let mut canon = existing
+            .canonicalize()
+            .with_context(|| format!("resolving {raw}"))?;
         for t in tail.into_iter().rev() {
             canon.push(t);
         }
         let roots = self.roots(cfg);
         if !roots.iter().any(|r| canon.starts_with(r)) {
-            bail!("{raw} is outside the allowed folders (the destination {}{})", cfg.destination.display(), if self.extra_roots.is_empty() { "" } else { " and the --root folders" });
+            bail!(
+                "{raw} is outside the allowed folders (the destination {}{})",
+                cfg.destination.display(),
+                if self.extra_roots.is_empty() {
+                    ""
+                } else {
+                    " and the --root folders"
+                }
+            );
         }
         Ok(canon)
     }
@@ -83,11 +101,25 @@ impl Ctx {
         if arg.is_empty() || arg == ".." || arg.starts_with('.') {
             bail!("`{arg}` is not a flight name");
         }
-        let found: Vec<_> = scan_flights(cfg).into_iter().filter(|(_, n, _)| n == arg).collect();
+        let found: Vec<_> = scan_flights(cfg)
+            .into_iter()
+            .filter(|(_, n, _)| n == arg)
+            .collect();
         match found.len() {
-            0 => bail!("no flight named {arg} under {}; call list_flights", cfg.destination.display()),
+            0 => bail!(
+                "no flight named {arg} under {}; call list_flights",
+                cfg.destination.display()
+            ),
             1 => Ok(found.into_iter().next().map(|f| f.2).unwrap_or_default()),
-            _ => bail!("{arg} exists on several dates ({}); pass the date too, like {}/{arg}", found.iter().map(|f| f.0.to_string()).collect::<Vec<_>>().join(", "), found[0].0),
+            _ => bail!(
+                "{arg} exists on several dates ({}); pass the date too, like {}/{arg}",
+                found
+                    .iter()
+                    .map(|f| f.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                found[0].0
+            ),
         }
     }
 }
@@ -312,17 +344,38 @@ fn check_value(name: &str, spec: &Value, v: &Value) -> Result<(), String> {
     if let Some(e) = spec.get("enum").and_then(Value::as_array)
         && !e.contains(v)
     {
-        return Err(format!("`{name}` must be one of {}", e.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        return Err(format!(
+            "`{name}` must be one of {}",
+            e.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     if let Some(x) = v.as_f64() {
-        if spec.get("minimum").and_then(Value::as_f64).is_some_and(|m| x < m) {
+        if spec
+            .get("minimum")
+            .and_then(Value::as_f64)
+            .is_some_and(|m| x < m)
+        {
             return Err(format!("`{name}` is below the minimum {}", spec["minimum"]));
         }
-        if spec.get("maximum").and_then(Value::as_f64).is_some_and(|m| x > m) {
+        if spec
+            .get("maximum")
+            .and_then(Value::as_f64)
+            .is_some_and(|m| x > m)
+        {
             return Err(format!("`{name}` is above the maximum {}", spec["maximum"]));
         }
-        if spec.get("exclusiveMinimum").and_then(Value::as_f64).is_some_and(|m| x <= m) {
-            return Err(format!("`{name}` must be greater than {}", spec["exclusiveMinimum"]));
+        if spec
+            .get("exclusiveMinimum")
+            .and_then(Value::as_f64)
+            .is_some_and(|m| x <= m)
+        {
+            return Err(format!(
+                "`{name}` must be greater than {}",
+                spec["exclusiveMinimum"]
+            ));
         }
     }
     if let (Some(items), Some(arr)) = (spec.get("items"), v.as_array()) {
@@ -339,14 +392,24 @@ pub fn validate_args(schema: &Value, args: &Value) -> Result<(), String> {
     let empty = Map::new();
     let given = args.as_object().unwrap_or(&empty);
     let props = schema["properties"].as_object().unwrap_or(&empty);
-    for r in schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+    for r in schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
         if !given.contains_key(r) {
             return Err(format!("missing required argument `{r}`"));
         }
     }
     for (k, v) in given {
         match props.get(k) {
-            None => return Err(format!("unknown argument `{k}` (this tool takes: {})", props.keys().cloned().collect::<Vec<_>>().join(", "))),
+            None => {
+                return Err(format!(
+                    "unknown argument `{k}` (this tool takes: {})",
+                    props.keys().cloned().collect::<Vec<_>>().join(", ")
+                ));
+            }
             Some(spec) => check_value(k, spec, v)?,
         }
     }
@@ -358,7 +421,9 @@ fn text(s: impl Into<String>) -> Value {
 }
 
 fn str_arg<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
-    a.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+    a.get(k)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
 }
 
 fn flag(a: &Value, k: &str) -> bool {
@@ -366,7 +431,14 @@ fn flag(a: &Value, k: &str) -> bool {
 }
 
 fn strings(a: &Value, k: &str) -> Vec<String> {
-    a.get(k).and_then(Value::as_array).map(|v| v.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
+    a.get(k)
+        .and_then(Value::as_array)
+        .map(|v| {
+            v.iter()
+                .filter_map(|s| s.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 // ---------- images ----------
@@ -377,12 +449,17 @@ const IMAGE_MAX_BYTES: usize = 900_000;
 
 /// The picture as a JPEG no bigger than the caps (scaled and recompressed as needed).
 pub fn capped_jpeg(path: &Path) -> Result<Vec<u8>> {
-    let img = image::open(path).with_context(|| format!("{} is not a picture", path.display()))?.to_rgb8();
+    let img = image::open(path)
+        .with_context(|| format!("{} is not a picture", path.display()))?
+        .to_rgb8();
     let (w, h) = (img.width(), img.height());
     let mut scale = (IMAGE_MAX_EDGE as f64 / w.max(h) as f64).min(1.0);
     let mut quality = 82u8;
     loop {
-        let (nw, nh) = (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1));
+        let (nw, nh) = (
+            ((w as f64 * scale).round() as u32).max(1),
+            ((h as f64 * scale).round() as u32).max(1),
+        );
         let resized;
         let rgb = if scale < 1.0 {
             resized = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Lanczos3);
@@ -410,11 +487,21 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn base64(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         s.push(B64[(n >> 18) as usize & 63] as char);
         s.push(B64[(n >> 12) as usize & 63] as char);
-        s.push(if c.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
-        s.push(if c.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+        s.push(if c.len() > 1 {
+            B64[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        s.push(if c.len() > 2 {
+            B64[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     s
 }
@@ -428,13 +515,21 @@ fn image_content(path: &Path) -> Result<Value> {
 /// `(date, folder name, path)` of every flight folder in the destination, newest first.
 fn scan_flights(cfg: &Config) -> Vec<(NaiveDate, String, PathBuf)> {
     let mut v = Vec::new();
-    let Ok(days) = std::fs::read_dir(&cfg.destination) else { return v };
+    let Ok(days) = std::fs::read_dir(&cfg.destination) else {
+        return v;
+    };
     for day in days.flatten() {
-        let Some(date) = day.file_name().to_string_lossy().parse::<NaiveDate>().ok() else { continue };
+        let Some(date) = day.file_name().to_string_lossy().parse::<NaiveDate>().ok() else {
+            continue;
+        };
         if !day.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        for f in std::fs::read_dir(day.path()).into_iter().flatten().flatten() {
+        for f in std::fs::read_dir(day.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             let name = f.file_name().to_string_lossy().into_owned();
             if !name.starts_with('.') && f.file_type().is_ok_and(|t| t.is_dir()) {
                 v.push((date, name, f.path()));
@@ -452,7 +547,9 @@ fn photo_count(dir: &Path) -> usize {
         .flatten()
         .filter(|e| {
             let n = e.file_name().to_string_lossy().to_lowercase();
-            !n.starts_with('.') && (n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".dng")) && e.path().is_file()
+            !n.starts_with('.')
+                && (n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".dng"))
+                && e.path().is_file()
         })
         .count()
 }
@@ -460,7 +557,11 @@ fn photo_count(dir: &Path) -> usize {
 fn list_flights(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
     let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
-    let known = state_dir().ok().and_then(|d| ledger::Ledger::open(&d.join("ledger.db")).ok()).and_then(|l| l.all_flights().ok()).unwrap_or_default();
+    let known = state_dir()
+        .ok()
+        .and_then(|d| ledger::Ledger::open(&d.join("ledger.db")).ok())
+        .and_then(|l| l.all_flights().ok())
+        .unwrap_or_default();
     let flights: Vec<Value> = scan_flights(&cfg)
         .into_iter()
         .take(limit)
@@ -468,7 +569,11 @@ fn list_flights(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
             let parcel = known
                 .iter()
                 .find(|(f, _)| f.date == date && f.folder.as_deref() == Some(name.as_str()))
-                .and_then(|(_, place)| place.main().map(|p| json!({"apn": p.apn, "address": p.situs, "acres": p.acres})));
+                .and_then(|(_, place)| {
+                    place
+                        .main()
+                        .map(|p| json!({"apn": p.apn, "address": p.situs, "acres": p.acres}))
+                });
             json!({
                 "flight": format!("{date}/{name}"),
                 "date": date.to_string(),
@@ -481,9 +586,14 @@ fn list_flights(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
         })
         .collect();
     if flights.is_empty() {
-        return Ok(vec![text(format!("No flights found under {}.", cfg.destination.display()))]);
+        return Ok(vec![text(format!(
+            "No flights found under {}.",
+            cfg.destination.display()
+        ))]);
     }
-    Ok(vec![text(serde_json::to_string_pretty(&json!({"destination": cfg.destination.display().to_string(), "flights": flights}))?)])
+    Ok(vec![text(serde_json::to_string_pretty(
+        &json!({"destination": cfg.destination.display().to_string(), "flights": flights}),
+    )?)])
 }
 
 // ---------- shots ----------
@@ -498,7 +608,9 @@ fn ensure_index(env: &crate::ShotEnv, rebuild: bool, no_frames: bool) -> Result<
     }
     env.notes();
     let aim = env.aim();
-    let i = shots::index_flight(&env.dir, &env.opts(aim.as_ref(), no_frames), &|n| eprintln!("  {n}"));
+    let i = shots::index_flight(&env.dir, &env.opts(aim.as_ref(), no_frames), &|n| {
+        eprintln!("  {n}")
+    });
     i.save(&env.dir)?;
     Ok(i)
 }
@@ -507,7 +619,9 @@ fn index_flight(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
     let dir = ctx.flight(&cfg, str_arg(a, "flight").unwrap_or_default())?;
     let env = crate::ShotEnv::new(&cfg, &dir)?;
-    let idx = p.working("Indexing shots", || ensure_index(&env, flag(a, "rebuild"), flag(a, "no_frames")))?;
+    let idx = p.working("Indexing shots", || {
+        ensure_index(&env, flag(a, "rebuild"), flag(a, "no_frames"))
+    })?;
     let mut t = shots::summary(&idx);
     t.push('\n');
     t += &shots::table(&idx.shots().collect::<Vec<_>>());
@@ -531,12 +645,18 @@ fn find_shots(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
         f.moves.push(mv);
     }
     for l in strings(a, "light") {
-        f.light.push(shots::sun::Light::parse(&l).with_context(|| format!("unknown light `{l}`; use golden, blue, daylight, harsh or night"))?);
+        f.light.push(shots::sun::Light::parse(&l).with_context(|| {
+            format!("unknown light `{l}`; use golden, blue, daylight, harsh or night")
+        })?);
     }
     for l in strings(a, "lit") {
-        f.lit.push(shots::sun::Lit::parse(&l).with_context(|| format!("unknown sun direction `{l}`; use backlit, side-lit or front-lit"))?);
+        f.lit.push(shots::sun::Lit::parse(&l).with_context(|| {
+            format!("unknown sun direction `{l}`; use backlit, side-lit or front-lit")
+        })?);
     }
-    let clock = |s: &str| parse_clock(s).with_context(|| format!("`{s}` is not a time of day; use 4pm or 16:30"));
+    let clock = |s: &str| {
+        parse_clock(s).with_context(|| format!("`{s}` is not a time of day; use 4pm or 16:30"))
+    };
     f.after = str_arg(a, "after").map(clock).transpose()?;
     f.before = str_arg(a, "before").map(clock).transpose()?;
     if let Some(s) = str_arg(a, "sort") {
@@ -546,13 +666,22 @@ fn find_shots(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
     let dir = ctx.flight(&cfg, str_arg(a, "flight").unwrap_or_default())?;
     let env = crate::ShotEnv::new(&cfg, &dir)?;
-    let idx = p.working("Indexing shots", || ensure_index(&env, flag(a, "rebuild"), false))?;
+    let idx = p.working("Indexing shots", || {
+        ensure_index(&env, flag(a, "rebuild"), false)
+    })?;
     let hits = f.apply(idx.shots());
     if hits.is_empty() {
-        return Ok(vec![text(format!("No shots match. {}", shots::summary(&idx)))]);
+        return Ok(vec![text(format!(
+            "No shots match. {}",
+            shots::summary(&idx)
+        ))]);
     }
     let mut t = shots::table(&hits);
-    t += &format!("Look closer with see (flight {}, clip {}) or grab_still.\n", env.dir.file_name().unwrap_or_default().to_string_lossy(), hits[0].clip);
+    t += &format!(
+        "Look closer with see (flight {}, clip {}) or grab_still.\n",
+        env.dir.file_name().unwrap_or_default().to_string_lossy(),
+        hits[0].clip
+    );
     Ok(vec![text(t)])
 }
 
@@ -565,16 +694,35 @@ fn see_tool(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
         None => env.dir.clone(),
     };
     let aim = env.aim();
-    let o = see::Opts { target: target.clone(), out: None, index: env.opts(aim.as_ref(), flag(a, "no_frames")) };
-    let written = p.working("Drawing the contact sheet", || see::run(&o, &|l| eprintln!("{l}")))?;
+    let o = see::Opts {
+        target: target.clone(),
+        out: None,
+        index: env.opts(aim.as_ref(), flag(a, "no_frames")),
+    };
+    let written = p.working("Drawing the contact sheet", || {
+        see::run(&o, &|l| eprintln!("{l}"))
+    })?;
     let shown = if target.is_file() {
         written.first()
     } else {
-        written.iter().find(|w| w.file_name().is_some_and(|n| n == "flight.see.jpg")).or(written.first())
+        written
+            .iter()
+            .find(|w| w.file_name().is_some_and(|n| n == "flight.see.jpg"))
+            .or(written.first())
     };
-    let Some(shown) = shown else { bail!("nothing was drawn") };
+    let Some(shown) = shown else {
+        bail!("nothing was drawn")
+    };
     let img = image_content(shown)?;
-    Ok(vec![text(format!("{} ({} picture(s) written under {})", shown.display(), written.len(), see::see_dir(&env.dir).display())), img])
+    Ok(vec![
+        text(format!(
+            "{} ({} picture(s) written under {})",
+            shown.display(),
+            written.len(),
+            see::see_dir(&env.dir).display()
+        )),
+        img,
+    ])
 }
 
 fn grab_still(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
@@ -587,11 +735,21 @@ fn grab_still(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
         _ => bail!("`time` must be seconds or M:SS"),
     };
     let out = dir.join("Stills");
-    let o = stills::Opts { clip, at: vec![t], out: Some(out), lut: None };
+    let o = stills::Opts {
+        clip,
+        at: vec![t],
+        out: Some(out),
+        lut: None,
+    };
     let notes = RefCell::new(String::new());
-    let written = p.working("Exporting the frame", || stills::run_with(&o, &cfg, &mut |_, extra| notes.borrow_mut().push_str(extra)))?;
+    let written = p.working("Exporting the frame", || {
+        stills::run_with(&o, &cfg, &mut |_, extra| notes.borrow_mut().push_str(extra))
+    })?;
     let path = written.first().context("no still was written")?;
-    Ok(vec![text(format!("{}{}", path.display(), notes.borrow())), image_content(path)?])
+    Ok(vec![
+        text(format!("{}{}", path.display(), notes.borrow())),
+        image_content(path)?,
+    ])
 }
 
 // ---------- cuts ----------
@@ -602,16 +760,31 @@ fn stamp() -> String {
 
 fn render_cut(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
-    let flight = str_arg(a, "flight").map(|f| ctx.flight(&cfg, f)).transpose()?;
+    let flight = str_arg(a, "flight")
+        .map(|f| ctx.flight(&cfg, f))
+        .transpose()?;
     let preset_name = str_arg(a, "preset").unwrap_or("gbp30");
     let (mut plan, label) = if let Some(pv) = a.get("plan") {
-        let plan: cut::plan::Plan = serde_json::from_value(pv.clone()).context("the plan is not a valid edit list")?;
-        (plan, if flight.is_some() && str_arg(a, "preset").is_some() { preset_name.to_string() } else { "plan".to_string() })
+        let plan: cut::plan::Plan =
+            serde_json::from_value(pv.clone()).context("the plan is not a valid edit list")?;
+        (
+            plan,
+            if flight.is_some() && str_arg(a, "preset").is_some() {
+                preset_name.to_string()
+            } else {
+                "plan".to_string()
+            },
+        )
     } else {
-        let Some(f) = &flight else { bail!("give a flight (to cut from its picks.json) or a plan") };
+        let Some(f) = &flight else {
+            bail!("give a flight (to cut from its picks.json) or a plan")
+        };
         let pf = cut::picks::Picks::path(f);
         if !pf.is_file() {
-            bail!("{} has no picks.json yet; call pick_shots first", f.display());
+            bail!(
+                "{} has no picks.json yet; call pick_shots first",
+                f.display()
+            );
         }
         let picks = cut::picks::Picks::load(&pf)?;
         let pr = cut::plan::preset(preset_name, flag(a, "four_k"))?;
@@ -640,23 +813,48 @@ fn render_cut(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
         Some(o) => ctx.inside(&cfg, o, flight.as_deref())?,
         None => {
             let base = flight.clone().unwrap_or_else(|| cfg.destination.clone());
-            ctx.inside(&cfg, &base.join("Cuts").join(format!("{label}_{}.mp4", stamp())).display().to_string(), None)?
+            ctx.inside(
+                &cfg,
+                &base
+                    .join("Cuts")
+                    .join(format!("{label}_{}.mp4", stamp()))
+                    .display()
+                    .to_string(),
+                None,
+            )?
         }
     };
-    if !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+    if !out
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+    {
         bail!("the output must be an .mp4 file");
     }
     if out.exists() {
         bail!("{} already exists; choose another `out`", out.display());
     }
     let secs = cut::plan::total_secs(&plan);
-    let desc = format!("{} clip(s), about {secs:.0} s, {}x{} at {} fps, preset {}", plan.clips.len(), plan.width, plan.height, plan.fps, plan.preset);
+    let desc = format!(
+        "{} clip(s), about {secs:.0} s, {}x{} at {} fps, preset {}",
+        plan.clips.len(),
+        plan.width,
+        plan.height,
+        plan.fps,
+        plan.preset
+    );
     if !flag(a, "confirm") {
-        return Ok(vec![text(format!("Would render {desc} to {}. Nothing was rendered. Call again with confirm: true to render it (it takes a while).", out.display()))]);
+        return Ok(vec![text(format!(
+            "Would render {desc} to {}. Nothing was rendered. Call again with confirm: true to render it (it takes a while).",
+            out.display()
+        ))]);
     }
     let tools = cut::Tools::find()?;
-    let lut = (!cfg.dlogm_lut.is_empty()).then(|| PathBuf::from(&cfg.dlogm_lut)).filter(|p| p.is_file());
-    let r = p.working("Rendering", || cut::render(plan, &out, lut.as_deref(), None, true, &tools))?;
+    let lut = (!cfg.dlogm_lut.is_empty())
+        .then(|| PathBuf::from(&cfg.dlogm_lut))
+        .filter(|p| p.is_file());
+    let r = p.working("Rendering", || {
+        cut::render(plan, &out, lut.as_deref(), None, true, &tools)
+    })?;
     let mut t = format!("Rendered {desc}\n{}", cut::summary(&r));
     for n in &r.notes {
         t += &format!("\nnote: {n}");
@@ -666,7 +864,6 @@ fn render_cut(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
 
 // ---------- picks ----------
 
-
 fn pick_shots(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
     let dir = ctx.flight(&cfg, str_arg(a, "flight").unwrap_or_default())?;
@@ -675,17 +872,32 @@ fn pick_shots(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     let confirm = flag(a, "confirm");
     let picks_file = ai::pick::picks_path(&env.dir);
     if picks_file.is_file() && !flag(a, "overwrite") && (mode == "heuristic" || confirm) {
-        bail!("{} already exists; pass overwrite: true to replace it", picks_file.display());
+        bail!(
+            "{} already exists; pass overwrite: true to replace it",
+            picks_file.display()
+        );
     }
     let idx = p.working("Indexing shots", || ai::cmd::load_or_build_index(&env))?;
     let heuristic = |why: &str| -> Result<Vec<Value>> {
         if picks_file.is_file() && !flag(a, "overwrite") {
-            bail!("{} already exists; pass overwrite: true to replace it", picks_file.display());
+            bail!(
+                "{} already exists; pass overwrite: true to replace it",
+                picks_file.display()
+            );
         }
-        let f = ai::pick::heuristic_for_secs(&idx, &ai::pick::flight_name(&env.dir), crate::ai::pick::FILL_SECS);
+        let f = ai::pick::heuristic_for_secs(
+            &idx,
+            &ai::pick::flight_name(&env.dir),
+            crate::ai::pick::FILL_SECS,
+        );
         let path = ai::pick::write(&env.dir, &f)?;
         let body = std::fs::read_to_string(&path)?;
-        Ok(vec![text(format!("{why}Wrote {} ({} shots, {} stills, by score, no AI):\n{body}", path.display(), f.picks.len(), f.stills.len()))])
+        Ok(vec![text(format!(
+            "{why}Wrote {} ({} shots, {} stills, by score, no AI):\n{body}",
+            path.display(),
+            f.picks.len(),
+            f.stills.len()
+        ))])
     };
     if mode == "heuristic" {
         return heuristic("");
@@ -696,22 +908,50 @@ fn pick_shots(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
         Err(why) => return heuristic(&format!("Not using AI ({why}). ")),
     };
     if picks_file.is_file() && !flag(a, "overwrite") {
-        bail!("{} already exists; pass overwrite: true to replace it", picks_file.display());
+        bail!(
+            "{} already exists; pass overwrite: true to replace it",
+            picks_file.display()
+        );
     }
     let home = state_dir()?;
     let model = ai::resolve_model(&cfg, str_arg(a, "model").unwrap_or("smart"));
     let aim = env.aim();
-    let written = p.working("Drawing contact sheets", || see::run(&see::Opts { target: env.dir.clone(), out: None, index: env.opts(aim.as_ref(), false) }, &|l| eprintln!("{l}")))?;
-    let job = ai::cmd::PickJob { flight: &env.dir, idx: &idx, sheets: ai::cmd::sheet_labels(&written), cfg: &cfg, home: &home, taste: std::fs::read_to_string(ai::cmd::taste_path(&home)).ok() };
+    let written = p.working("Drawing contact sheets", || {
+        see::run(
+            &see::Opts {
+                target: env.dir.clone(),
+                out: None,
+                index: env.opts(aim.as_ref(), false),
+            },
+            &|l| eprintln!("{l}"),
+        )
+    })?;
+    let job = ai::cmd::PickJob {
+        flight: &env.dir,
+        idx: &idx,
+        sheets: ai::cmd::sheet_labels(&written),
+        cfg: &cfg,
+        home: &home,
+        taste: std::fs::read_to_string(ai::cmd::taste_path(&home)).ok(),
+    };
     let lines = RefCell::new(Vec::<String>::new());
     let say = |l: &str| lines.borrow_mut().push(l.to_string());
-    let r = p.working("Asking the model", || ai::cmd::pick_ai(&job, &client, &model, !confirm, false, &say))?;
+    let r = p.working("Asking the model", || {
+        ai::cmd::pick_ai(&job, &client, &model, !confirm, false, &say)
+    })?;
     let log = lines.borrow().join("\n");
     match r {
-        None => Ok(vec![text(format!("{log}\nNothing was sent and nothing was spent. Call again with confirm: true to send this request to {model} (or mode: heuristic for a free pick)."))]),
+        None => Ok(vec![text(format!(
+            "{log}\nNothing was sent and nothing was spent. Call again with confirm: true to send this request to {model} (or mode: heuristic for a free pick)."
+        ))]),
         Some((path, f)) => {
             let body = std::fs::read_to_string(&path)?;
-            Ok(vec![text(format!("{log}\nWrote {} ({} shots, {} stills, with {model}):\n{body}", path.display(), f.picks.len(), f.stills.len()))])
+            Ok(vec![text(format!(
+                "{log}\nWrote {} ({} shots, {} stills, with {model}):\n{body}",
+                path.display(),
+                f.picks.len(),
+                f.stills.len()
+            ))])
         }
     }
 }
@@ -720,7 +960,9 @@ fn pick_shots(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
 
 fn share_set(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
-    let flight = str_arg(a, "flight").map(|f| ctx.flight(&cfg, f)).transpose()?;
+    let flight = str_arg(a, "flight")
+        .map(|f| ctx.flight(&cfg, f))
+        .transpose()?;
     let mut targets = Vec::new();
     for t in strings(a, "targets") {
         targets.push(ctx.inside(&cfg, &t, flight.as_deref())?);
@@ -738,7 +980,11 @@ fn share_set(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     let would = format!(
         "{} picture(s){} from {}",
         inp.stills.len(),
-        if clips { format!(" and {} clip(s)", inp.videos.len()) } else { String::new() },
+        if clips {
+            format!(" and {} clip(s)", inp.videos.len())
+        } else {
+            String::new()
+        },
         inp.flight.display()
     );
     if !flag(a, "confirm") {
@@ -748,11 +994,22 @@ fn share_set(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
             env.date
         ))]);
     }
-    let o = share::Opts { clips, ..share::Opts::new(targets) };
+    let o = share::Opts {
+        clips,
+        ..share::Opts::new(targets)
+    };
     let notes = RefCell::new(Vec::<String>::new());
-    let r = p.working("Making the share set", || share::run(&o, &env, &|l| notes.borrow_mut().push(l.to_string())))?;
+    let r = p.working("Making the share set", || {
+        share::run(&o, &env, &|l| notes.borrow_mut().push(l.to_string()))
+    })?;
     let m = &r.manifest;
-    let mut t = format!("Wrote the set for {would} to {}\n{} approved, {} need review (people and plate check: {})\n", r.out_dir.display(), m.auto_approved.len(), m.needs_review.len(), m.detector);
+    let mut t = format!(
+        "Wrote the set for {would} to {}\n{} approved, {} need review (people and plate check: {})\n",
+        r.out_dir.display(),
+        m.auto_approved.len(),
+        m.needs_review.len(),
+        m.detector
+    );
     for f in &m.needs_review {
         t += &format!("needs_review: {f}\n");
     }
@@ -769,7 +1026,11 @@ fn plan_mission(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
     let raw = str_arg(a, "parcel").unwrap_or_default();
     let lower = raw.to_ascii_lowercase();
-    let is_file = raw.contains('/') || raw.contains('\\') || [".kml", ".kmz", ".geojson", ".json"].iter().any(|e| lower.ends_with(e));
+    let is_file = raw.contains('/')
+        || raw.contains('\\')
+        || [".kml", ".kmz", ".geojson", ".json"]
+            .iter()
+            .any(|e| lower.ends_with(e));
     let parcel = if is_file {
         let p = ctx.inside(&cfg, raw, None)?;
         if !p.is_file() {
@@ -780,9 +1041,32 @@ fn plan_mission(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
         raw.to_string()
     };
     let kind = str_arg(a, "kind").unwrap_or_default();
-    let slug: String = raw.chars().rev().take(24).collect::<Vec<_>>().into_iter().rev().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    let png = state_dir()?.join("mcp-previews").join(format!("mission-{kind}-{slug}.png"));
-    let r = mission::dry_run(&cfg, &parcel, kind, a.get("alt_ft").and_then(Value::as_f64), a.get("speed_mph").and_then(Value::as_f64), &png)?;
+    let slug: String = raw
+        .chars()
+        .rev()
+        .take(24)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let png = state_dir()?
+        .join("mcp-previews")
+        .join(format!("mission-{kind}-{slug}.png"));
+    let r = mission::dry_run(
+        &cfg,
+        &parcel,
+        kind,
+        a.get("alt_ft").and_then(Value::as_f64),
+        a.get("speed_mph").and_then(Value::as_f64),
+        &png,
+    )?;
     Ok(vec![text(r.summary), image_content(&r.png)?])
 }
 
@@ -795,10 +1079,14 @@ fn firmware_status(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
 fn morning_drafts(ctx: &Ctx, _a: &Value, _p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
     let root = cfg.drafts_root();
-    let state = state_dir().map(|h| crate::nightly::State::load(&h)).unwrap_or_default();
+    let state = state_dir()
+        .map(|h| crate::nightly::State::load(&h))
+        .unwrap_or_default();
     let state_json = json!({"last_success": state.last_success, "flights": state.flights.iter().map(|(k, f)| json!({"flight": k, "status": f.status, "at": f.at, "attempts": f.attempts, "error": f.error})).collect::<Vec<_>>()});
     let Some((dir, review)) = crate::nightly::review::latest(&root) else {
-        return Ok(vec![text(serde_json::to_string_pretty(&json!({"drafts_folder": root.display().to_string(), "review": null, "note": "no morning review yet (run `dji-offload nightly`)", "nightly": state_json}))?)]);
+        return Ok(vec![text(serde_json::to_string_pretty(
+            &json!({"drafts_folder": root.display().to_string(), "review": null, "note": "no morning review yet (run `dji-offload nightly`)", "nightly": state_json}),
+        )?)]);
     };
     let at = |rel: &str| dir.join(rel).display().to_string();
     let flights: Vec<Value> = review
@@ -814,5 +1102,7 @@ fn morning_drafts(ctx: &Ctx, _a: &Value, _p: &Progress) -> Result<Vec<Value>> {
             })
         })
         .collect();
-    Ok(vec![text(serde_json::to_string_pretty(&json!({"drafts_folder": root.display().to_string(), "date": review.date, "generated": review.generated, "flights": flights, "nightly": state_json}))?)])
+    Ok(vec![text(serde_json::to_string_pretty(
+        &json!({"drafts_folder": root.display().to_string(), "date": review.date, "generated": review.generated, "flights": flights, "nightly": state_json}),
+    )?)])
 }

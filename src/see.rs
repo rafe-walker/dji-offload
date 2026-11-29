@@ -85,7 +85,14 @@ pub struct Pick {
 
 impl Pick {
     pub fn caption(&self) -> (String, String) {
-        let l1 = format!("#{} {}  {}", self.index, self.timecode, self.kind.map(|m| m.label().to_uppercase()).unwrap_or_default());
+        let l1 = format!(
+            "#{} {}  {}",
+            self.index,
+            self.timecode,
+            self.kind
+                .map(|m| m.label().to_uppercase())
+                .unwrap_or_default()
+        );
         let mut parts = Vec::new();
         if let Some(h) = self.height_ft {
             parts.push(format!("{h:.0}ft"));
@@ -213,7 +220,10 @@ pub fn pick_times(secs: f64, shots: &[Shot], change: &[f64], n: usize) -> Vec<f6
 
 /// The shot covering `t`.
 pub fn shot_at(shots: &[Shot], t: f64) -> Option<&Shot> {
-    shots.iter().find(|s| t >= s.start_s && t < s.end_s).or_else(|| shots.last().filter(|s| t >= s.start_s))
+    shots
+        .iter()
+        .find(|s| t >= s.start_s && t < s.end_s)
+        .or_else(|| shots.last().filter(|s| t >= s.start_s))
 }
 
 /// Build the sheet data for a clip (no frames yet).
@@ -231,8 +241,12 @@ pub fn sheet_for(c: &LoadedClip, shots: &[Shot], ctx: &Ctx) -> Sheet {
                 t: shots::round(t, 2),
                 timecode: clock(t),
                 height_ft: p.and_then(|p| p.alt).map(|a| shots::round(ft(a), 0)),
-                speed_mph: p.filter(|_| s.has_gps).map(|p| shots::round(mph(p.speed), 0)),
-                heading: p.and_then(|p| p.cam_yaw).map(|h| shots::round(h.rem_euclid(360.0), 0)),
+                speed_mph: p
+                    .filter(|_| s.has_gps)
+                    .map(|p| shots::round(mph(p.speed), 0)),
+                heading: p
+                    .and_then(|p| p.cam_yaw)
+                    .map(|h| shots::round(h.rem_euclid(360.0), 0)),
                 pitch: p.and_then(|p| p.pitch).map(|x| shots::round(x, 0)),
                 kind: sh.map(|x| x.kind),
                 shot: sh.map(|x| x.id.clone()),
@@ -244,7 +258,9 @@ pub fn sheet_for(c: &LoadedClip, shots: &[Shot], ctx: &Ctx) -> Sheet {
     let mut strips = Strips::default();
     for p in s.samples.iter().step_by(step.max(1)) {
         strips.t.push(shots::round(p.t, 1));
-        strips.speed_mph.push(s.has_gps.then(|| shots::round(mph(p.speed), 1)));
+        strips
+            .speed_mph
+            .push(s.has_gps.then(|| shots::round(mph(p.speed), 1)));
         strips.pitch.push(p.pitch.map(|x| shots::round(x, 1)));
         strips.jitter.push(p.jitter.map(|x| shots::round(x, 2)));
         strips.on_parcel.push(shots::on_parcel_at(s, p, ctx));
@@ -255,7 +271,11 @@ pub fn sheet_for(c: &LoadedClip, shots: &[Shot], ctx: &Ctx) -> Sheet {
         clip: c.name.clone(),
         no: c.no.clone(),
         secs: shots::round(s.secs, 1),
-        start_local: s.samples.iter().find_map(|p| p.local).map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string()),
+        start_local: s
+            .samples
+            .iter()
+            .find_map(|p| p.local)
+            .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string()),
         frames_from: "none".into(),
         picks,
         shots: shots.to_vec(),
@@ -313,7 +333,10 @@ fn cover(frame: &RgbImage, w: u32, h: u32) -> RgbImage {
         return RgbImage::from_pixel(w, h, Rgb(PANEL));
     }
     let k = (w as f64 / fw as f64).max(h as f64 / fh as f64);
-    let (sw, sh) = (((fw as f64 * k).round() as u32).max(w), ((fh as f64 * k).round() as u32).max(h));
+    let (sw, sh) = (
+        ((fw as f64 * k).round() as u32).max(w),
+        ((fh as f64 * k).round() as u32).max(h),
+    );
     let scaled = imageops::resize(frame, sw, sh, imageops::FilterType::Triangle);
     imageops::crop_imm(&scaled, (sw - w) / 2, (sh - h) / 2, w, h).to_image()
 }
@@ -329,17 +352,36 @@ fn plot_span() -> (f64, f64) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn strip(img: &mut RgbImage, y: u32, h: u32, label: &str, range: &str, secs: f64, t: &[f64], v: &[Option<f64>], c: [u8; 3]) {
+fn strip(
+    img: &mut RgbImage,
+    y: u32,
+    h: u32,
+    label: &str,
+    range: &str,
+    secs: f64,
+    t: &[f64],
+    v: &[Option<f64>],
+    c: [u8; 3],
+) {
     let (x0, x1) = plot_span();
     fill(img, x0 as i64, y as i64, (x1 - x0) as i64, h as i64, PANEL);
     draw_text(img, GAP as i32, y as i32 + 2, label, 12.0, TEXT);
     draw_text(img, GAP as i32, y as i32 + 17, range, 11.0, DIM);
     let vals: Vec<f64> = v.iter().flatten().copied().collect();
     if vals.is_empty() || secs <= 0.0 {
-        draw_text(img, x0 as i32 + 6, y as i32 + (h as i32 - 14) / 2, "no data", 11.0, DIM);
+        draw_text(
+            img,
+            x0 as i32 + 6,
+            y as i32 + (h as i32 - 14) / 2,
+            "no data",
+            11.0,
+            DIM,
+        );
         return;
     }
-    let (mut lo, mut hi) = vals.iter().fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+    let (mut lo, mut hi) = vals
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
     if hi - lo < 1e-6 {
         lo -= 1.0;
         hi += 1.0;
@@ -347,7 +389,14 @@ fn strip(img: &mut RgbImage, y: u32, h: u32, label: &str, range: &str, secs: f64
     let pts: Vec<Option<(f64, f64)>> = t
         .iter()
         .zip(v)
-        .map(|(t, v)| v.map(|v| (x0 + (x1 - x0 - 1.0) * (t / secs).clamp(0.0, 1.0), y as f64 + 3.0 + (h as f64 - 6.0) * (1.0 - (v - lo) / (hi - lo)))))
+        .map(|(t, v)| {
+            v.map(|v| {
+                (
+                    x0 + (x1 - x0 - 1.0) * (t / secs).clamp(0.0, 1.0),
+                    y as f64 + 3.0 + (h as f64 - 6.0) * (1.0 - (v - lo) / (hi - lo)),
+                )
+            })
+        })
         .collect();
     polyline(img, &pts, c);
 }
@@ -358,12 +407,23 @@ fn range_of(v: &[Option<f64>], unit: &str) -> String {
     if vals.is_empty() {
         return String::new();
     }
-    let (lo, hi) = vals.iter().fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+    let (lo, hi) = vals
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
     format!("{lo:.0} to {hi:.0} {unit}")
 }
 
 #[allow(clippy::too_many_arguments)]
-fn shots_bar(img: &mut RgbImage, x0: f64, x1: f64, y: u32, h: u32, secs: f64, shots: &[Shot], labels: bool) {
+fn shots_bar(
+    img: &mut RgbImage,
+    x0: f64,
+    x1: f64,
+    y: u32,
+    h: u32,
+    secs: f64,
+    shots: &[Shot],
+    labels: bool,
+) {
     fill(img, x0 as i64, y as i64, (x1 - x0) as i64, h as i64, PANEL);
     if secs <= 0.0 {
         return;
@@ -372,12 +432,26 @@ fn shots_bar(img: &mut RgbImage, x0: f64, x1: f64, y: u32, h: u32, secs: f64, sh
         let a = x0 + (x1 - x0) * (s.start_s / secs).clamp(0.0, 1.0);
         let b = x0 + (x1 - x0) * (s.end_s / secs).clamp(0.0, 1.0);
         let c = move_color(s.kind);
-        fill(img, a.round() as i64, y as i64, ((b - a).round() as i64 - 1).max(1), h as i64, c);
+        fill(
+            img,
+            a.round() as i64,
+            y as i64,
+            ((b - a).round() as i64 - 1).max(1),
+            h as i64,
+            c,
+        );
         if labels {
             let name = s.kind.label();
             let px = (h as f32 * 0.5).clamp(9.0, 13.0);
             if (text_width(name, px) as f64) < b - a - 4.0 {
-                draw_text(img, a as i32 + 3, y as i32 + ((h as f32 - px * 1.25) / 2.0) as i32, name, px, [10, 10, 10]);
+                draw_text(
+                    img,
+                    a as i32 + 3,
+                    y as i32 + ((h as f32 - px * 1.25) / 2.0) as i32,
+                    name,
+                    px,
+                    [10, 10, 10],
+                );
             }
         }
     }
@@ -386,7 +460,17 @@ fn shots_bar(img: &mut RgbImage, x0: f64, x1: f64, y: u32, h: u32, secs: f64, sh
 /// Height of the clip sheet image.
 pub fn sheet_height() -> u32 {
     let (_, ch) = cell_size();
-    HEADER_H + GAP + ROWS * (ch + GAP) + 3 * (STRIP_H + GAP) + PARCEL_H + GAP + TICKS_H + SHOTS_H + GAP + 18 + GAP
+    HEADER_H
+        + GAP
+        + ROWS * (ch + GAP)
+        + 3 * (STRIP_H + GAP)
+        + PARCEL_H
+        + GAP
+        + TICKS_H
+        + SHOTS_H
+        + GAP
+        + 18
+        + GAP
 }
 
 /// Draw a clip sheet. `frames[i]` is the frame for `sheet.picks[i]`
@@ -422,50 +506,150 @@ pub fn render_sheet(sheet: &Sheet, frames: &[Option<RgbImage>]) -> RgbImage {
             Some(f) => imageops::replace(&mut img, &cover(f, cw, ch), x as i64, y as i64),
             None => {
                 fill(&mut img, x as i64, y as i64, cw as i64, ch as i64, PANEL);
-                draw_text(&mut img, x as i32 + 8, y as i32 + (ch as i32 / 2) - 20, "no frame", 12.0, DIM);
+                draw_text(
+                    &mut img,
+                    x as i32 + 8,
+                    y as i32 + (ch as i32 / 2) - 20,
+                    "no frame",
+                    12.0,
+                    DIM,
+                );
             }
         }
         let band = (CAPTION_PX * 2.6) as u32;
-        shade(&mut img, x as i64, (y + ch - band) as i64, cw as i64, band as i64, 0.62);
+        shade(
+            &mut img,
+            x as i64,
+            (y + ch - band) as i64,
+            cw as i64,
+            band as i64,
+            0.62,
+        );
         if let Some(k) = pick.kind {
-            fill(&mut img, x as i64, (y + ch - band) as i64, 4, band as i64, move_color(k));
+            fill(
+                &mut img,
+                x as i64,
+                (y + ch - band) as i64,
+                4,
+                band as i64,
+                move_color(k),
+            );
         }
         let (l1, l2) = pick.caption();
-        draw_text(&mut img, x as i32 + 7, (y + ch - band) as i32, &l1, CAPTION_PX, TEXT);
-        draw_text(&mut img, x as i32 + 7, (y + ch - band) as i32 + (CAPTION_PX * 1.25) as i32, &l2, CAPTION_PX, TEXT);
+        draw_text(
+            &mut img,
+            x as i32 + 7,
+            (y + ch - band) as i32,
+            &l1,
+            CAPTION_PX,
+            TEXT,
+        );
+        draw_text(
+            &mut img,
+            x as i32 + 7,
+            (y + ch - band) as i32 + (CAPTION_PX * 1.25) as i32,
+            &l2,
+            CAPTION_PX,
+            TEXT,
+        );
     }
 
     // Strips.
     let st = &sheet.strips;
     let mut y = top + ROWS * (ch + GAP);
-    strip(&mut img, y, STRIP_H, "speed", &range_of(&st.speed_mph, "mph"), sheet.secs, &st.t, &st.speed_mph, [120, 190, 255]);
+    strip(
+        &mut img,
+        y,
+        STRIP_H,
+        "speed",
+        &range_of(&st.speed_mph, "mph"),
+        sheet.secs,
+        &st.t,
+        &st.speed_mph,
+        [120, 190, 255],
+    );
     y += STRIP_H + GAP;
-    strip(&mut img, y, STRIP_H, "gimbal pitch", &range_of(&st.pitch, "deg"), sheet.secs, &st.t, &st.pitch, [255, 200, 90]);
+    strip(
+        &mut img,
+        y,
+        STRIP_H,
+        "gimbal pitch",
+        &range_of(&st.pitch, "deg"),
+        sheet.secs,
+        &st.t,
+        &st.pitch,
+        [255, 200, 90],
+    );
     y += STRIP_H + GAP;
-    strip(&mut img, y, STRIP_H, "jitter", &range_of(&st.jitter, "deg/s"), sheet.secs, &st.t, &st.jitter, [255, 110, 110]);
+    strip(
+        &mut img,
+        y,
+        STRIP_H,
+        "jitter",
+        &range_of(&st.jitter, "deg/s"),
+        sheet.secs,
+        &st.t,
+        &st.jitter,
+        [255, 110, 110],
+    );
     y += STRIP_H + GAP;
     // On parcel: green where the camera looks at the parcel.
     let (x0, x1) = plot_span();
-    fill(&mut img, x0 as i64, y as i64, (x1 - x0) as i64, PARCEL_H as i64, PANEL);
+    fill(
+        &mut img,
+        x0 as i64,
+        y as i64,
+        (x1 - x0) as i64,
+        PARCEL_H as i64,
+        PANEL,
+    );
     let known = st.on_parcel.iter().any(|v| v.is_some());
-    draw_text(&mut img, GAP as i32, y as i32 + 2, if known { "on parcel" } else { "on parcel: n/a" }, 12.0, TEXT);
+    draw_text(
+        &mut img,
+        GAP as i32,
+        y as i32 + 2,
+        if known { "on parcel" } else { "on parcel: n/a" },
+        12.0,
+        TEXT,
+    );
     if sheet.secs > 0.0 {
         let dx = (x1 - x0) * 0.5 / sheet.secs;
         for (t, v) in st.t.iter().zip(&st.on_parcel) {
             if *v == Some(true) {
                 let x = x0 + (x1 - x0) * (t / sheet.secs);
-                fill(&mut img, x.floor() as i64, y as i64 + 3, dx.ceil().max(1.0) as i64, PARCEL_H as i64 - 6, [90, 200, 110]);
+                fill(
+                    &mut img,
+                    x.floor() as i64,
+                    y as i64 + 3,
+                    dx.ceil().max(1.0) as i64,
+                    PARCEL_H as i64 - 6,
+                    [90, 200, 110],
+                );
             }
         }
     }
     y += PARCEL_H + GAP;
     // Frame ticks with their numbers, then the shots.
-    draw_text(&mut img, GAP as i32, y as i32 + TICKS_H as i32 - 2, "shots", 12.0, TEXT);
+    draw_text(
+        &mut img,
+        GAP as i32,
+        y as i32 + TICKS_H as i32 - 2,
+        "shots",
+        12.0,
+        TEXT,
+    );
     if sheet.secs > 0.0 {
         let mut last_x = f64::MIN;
         for p in &sheet.picks {
             let x = x0 + (x1 - x0) * (p.t / sheet.secs).clamp(0.0, 1.0);
-            fill(&mut img, x.round() as i64, (y + TICKS_H - 4) as i64, 1, 4 + SHOTS_H as i64, [220, 220, 220]);
+            fill(
+                &mut img,
+                x.round() as i64,
+                (y + TICKS_H - 4) as i64,
+                1,
+                4 + SHOTS_H as i64,
+                [220, 220, 220],
+            );
             let label = p.index.to_string();
             if x - last_x > 16.0 {
                 draw_text(&mut img, x as i32 - 4, y as i32 - 3, &label, 10.0, DIM);
@@ -505,7 +689,8 @@ pub struct Row<'a> {
 }
 
 fn thumb_size() -> (u32, u32) {
-    let w = (WIDTH - OVERVIEW_LABEL_W - GAP * (OVERVIEW_THUMBS as u32 + 1)) / OVERVIEW_THUMBS as u32;
+    let w =
+        (WIDTH - OVERVIEW_LABEL_W - GAP * (OVERVIEW_THUMBS as u32 + 1)) / OVERVIEW_THUMBS as u32;
     (w, w * 9 / 16)
 }
 
@@ -514,7 +699,9 @@ pub fn overview_picks(n: usize) -> Vec<usize> {
     if n <= OVERVIEW_THUMBS {
         return (0..n).collect();
     }
-    (0..OVERVIEW_THUMBS).map(|k| ((k as f64 + 0.5) * n as f64 / OVERVIEW_THUMBS as f64) as usize).collect()
+    (0..OVERVIEW_THUMBS)
+        .map(|k| ((k as f64 + 0.5) * n as f64 / OVERVIEW_THUMBS as f64) as usize)
+        .collect()
 }
 
 const ROW_BAR: u32 = 12;
@@ -533,17 +720,59 @@ pub fn render_overview(title: &str, rows: &[Row]) -> RgbImage {
     for r in rows {
         let s = r.sheet;
         let n_shots = s.shots.iter().filter(|x| !x.kind.is_ground()).count();
-        draw_text(&mut img, GAP as i32, y as i32 + 4, &format!("Clip {}", s.no), 16.0, TEXT);
-        draw_text(&mut img, GAP as i32, y as i32 + 26, &format!("{}  {} {}", clock(s.secs), n_shots, if n_shots == 1 { "shot" } else { "shots" }), 12.0, DIM);
-        let h: Vec<f64> = s.shots.iter().filter_map(|x| x.height_m.map(|h| h * x.dur_s)).collect();
-        let dur: f64 = s.shots.iter().filter(|x| x.height_m.is_some()).map(|x| x.dur_s).sum();
+        draw_text(
+            &mut img,
+            GAP as i32,
+            y as i32 + 4,
+            &format!("Clip {}", s.no),
+            16.0,
+            TEXT,
+        );
+        draw_text(
+            &mut img,
+            GAP as i32,
+            y as i32 + 26,
+            &format!(
+                "{}  {} {}",
+                clock(s.secs),
+                n_shots,
+                if n_shots == 1 { "shot" } else { "shots" }
+            ),
+            12.0,
+            DIM,
+        );
+        let h: Vec<f64> = s
+            .shots
+            .iter()
+            .filter_map(|x| x.height_m.map(|h| h * x.dur_s))
+            .collect();
+        let dur: f64 = s
+            .shots
+            .iter()
+            .filter(|x| x.height_m.is_some())
+            .map(|x| x.dur_s)
+            .sum();
         if dur > 0.0 {
-            draw_text(&mut img, GAP as i32, y as i32 + 42, &format!("avg {:.0} ft", ft(h.iter().sum::<f64>() / dur)), 12.0, DIM);
+            draw_text(
+                &mut img,
+                GAP as i32,
+                y as i32 + 42,
+                &format!("avg {:.0} ft", ft(h.iter().sum::<f64>() / dur)),
+                12.0,
+                DIM,
+            );
         }
         let mut best: Vec<&Shot> = s.shots.iter().filter(|x| !x.kind.is_ground()).collect();
         best.sort_by(|a, b| b.dur_s.total_cmp(&a.dur_s));
         let mains: Vec<&str> = best.iter().take(2).map(|x| x.kind.label()).collect();
-        draw_text(&mut img, GAP as i32, y as i32 + 58, &mains.join(", "), 12.0, DIM);
+        draw_text(
+            &mut img,
+            GAP as i32,
+            y as i32 + 58,
+            &mains.join(", "),
+            12.0,
+            DIM,
+        );
         for (k, &i) in overview_picks(s.picks.len()).iter().enumerate() {
             let x = OVERVIEW_LABEL_W + GAP + k as u32 * (tw + GAP);
             match r.frames.get(i).and_then(|f| f.as_ref()) {
@@ -553,11 +782,27 @@ pub fn render_overview(title: &str, rows: &[Row]) -> RgbImage {
             let p = &s.picks[i];
             let cap = format!("{} {}", p.timecode, p.kind.map(|m| m.label()).unwrap_or(""));
             shade(&mut img, x as i64, (y + th - 16) as i64, tw as i64, 16, 0.6);
-            draw_text(&mut img, x as i32 + 4, (y + th - 16) as i32, &cap, 11.0, TEXT);
+            draw_text(
+                &mut img,
+                x as i32 + 4,
+                (y + th - 16) as i32,
+                &cap,
+                11.0,
+                TEXT,
+            );
         }
         let x0 = (OVERVIEW_LABEL_W + GAP) as f64;
         let x1 = (WIDTH - GAP) as f64;
-        shots_bar(&mut img, x0, x1, y + th + GAP, ROW_BAR, s.secs, &s.shots, false);
+        shots_bar(
+            &mut img,
+            x0,
+            x1,
+            y + th + GAP,
+            ROW_BAR,
+            s.secs,
+            &s.shots,
+            false,
+        );
         y += th + ROW_BAR + 2 * GAP + 2;
     }
     img
@@ -580,12 +825,27 @@ impl FrameSource {
         let lut = shots::clip_lut(c, lut_setting);
         let flight = c.path.parent().unwrap_or(Path::new("."));
         let cache = crate::grab::CachePaths::new(&crate::grab::cache_dir(flight), &c.path);
-        let meta = crate::grab::load_meta(&cache, &crate::grab::source_key(&c.path, lut.as_deref()));
+        let meta =
+            crate::grab::load_meta(&cache, &crate::grab::source_key(&c.path, lut.as_deref()));
         if meta.proxy {
-            return FrameSource { ffmpeg: ffmpeg.to_path_buf(), input: cache.proxy, lut: None, label: "proxy".into() };
+            return FrameSource {
+                ffmpeg: ffmpeg.to_path_buf(),
+                input: cache.proxy,
+                lut: None,
+                label: "proxy".into(),
+            };
         }
-        let label = if lut.is_some() { "original + LUT" } else { "original" };
-        FrameSource { ffmpeg: ffmpeg.to_path_buf(), input: c.path.clone(), lut, label: label.into() }
+        let label = if lut.is_some() {
+            "original + LUT"
+        } else {
+            "original"
+        };
+        FrameSource {
+            ffmpeg: ffmpeg.to_path_buf(),
+            input: c.path.clone(),
+            lut,
+            label: label.into(),
+        }
     }
 
     /// The frame at `t`, `width` wide.
@@ -622,13 +882,18 @@ pub fn frame_sharpness(f: &RgbImage) -> f64 {
     let w = crate::grab::ffmpeg::SCORE_WIDTH;
     let h = ((w as f64 * f.height() as f64 / f.width().max(1) as f64).round() as u32).max(3);
     let small = imageops::resize(f, w, h, imageops::FilterType::Triangle);
-    let y: Vec<u8> = small.pixels().map(|p| ((p.0[0] as u32 * 299 + p.0[1] as u32 * 587 + p.0[2] as u32 * 114) / 1000) as u8).collect();
+    let y: Vec<u8> = small
+        .pixels()
+        .map(|p| ((p.0[0] as u32 * 299 + p.0[1] as u32 * 587 + p.0[2] as u32 * 114) / 1000) as u8)
+        .collect();
     crate::imaging::laplacian_variance(&y, w as usize, h as usize)
 }
 
 /// Read the frames of a sheet and fill in their sharpness.
 pub fn grab_frames(sheet: &mut Sheet, src: Option<&FrameSource>) -> Vec<Option<RgbImage>> {
-    let Some(src) = src else { return vec![None; sheet.picks.len()] };
+    let Some(src) = src else {
+        return vec![None; sheet.picks.len()];
+    };
     sheet.frames_from = src.label.clone();
     let (cw, _) = cell_size();
     sheet
@@ -648,7 +913,10 @@ pub fn grab_frames(sheet: &mut Sheet, src: Option<&FrameSource>) -> Vec<Option<R
 
 /// `X.jpg` / `X.png` -> `X.see.json` (an existing `.see` in the stem is kept once).
 pub fn sidecar_path(img: &Path) -> PathBuf {
-    let stem = img.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "see".into());
+    let stem = img
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "see".into());
     let stem = stem.strip_suffix(".see").unwrap_or(&stem).to_string();
     img.with_file_name(format!("{stem}.see.json"))
 }
@@ -658,7 +926,9 @@ pub fn write_image<T: Serialize>(img: &RgbImage, path: &Path, sidecar: &T) -> Re
     if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
     }
-    let png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    let png = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
     let bytes = if png {
         let mut b = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png)?;
@@ -696,16 +966,28 @@ pub struct Opts<'a> {
 
 fn sheet_of(c: &LoadedClip, o: &shots::IndexOpts) -> (Sheet, Vec<Option<RgbImage>>) {
     let (cs, _) = shots::index_clip(c, o);
-    let ctx = Ctx { aim: o.aim, utc_offset_min: o.utc_offset_min, width: c.width, height: c.height };
+    let ctx = Ctx {
+        aim: o.aim,
+        utc_offset_min: o.utc_offset_min,
+        width: c.width,
+        height: c.height,
+    };
     let mut sheet = sheet_for(c, &cs.shots, &ctx);
-    let src = o.ffmpeg.as_deref().filter(|_| !o.no_frames).map(|ff| FrameSource::for_clip(c, ff, o.lut.as_deref()));
+    let src = o
+        .ffmpeg
+        .as_deref()
+        .filter(|_| !o.no_frames)
+        .map(|ff| FrameSource::for_clip(c, ff, o.lut.as_deref()));
     let frames = grab_frames(&mut sheet, src.as_ref());
     (sheet, frames)
 }
 
 pub fn run(o: &Opts, say: &dyn Fn(&str)) -> Result<Vec<PathBuf>> {
     if o.index.ffmpeg.is_none() && !o.index.no_frames {
-        say(&format!("note: {} Drawing telemetry only; frames are left grey.", crate::stills::FFMPEG_HINT));
+        say(&format!(
+            "note: {} Drawing telemetry only; frames are left grey.",
+            crate::stills::FFMPEG_HINT
+        ));
     }
     let mut written = Vec::new();
     if o.target.is_file() {
@@ -713,14 +995,25 @@ pub fn run(o: &Opts, say: &dyn Fn(&str)) -> Result<Vec<PathBuf>> {
         let (sheet, frames) = sheet_of(&c, &o.index);
         let img = render_sheet(&sheet, &frames);
         let flight = o.target.parent().unwrap_or(Path::new("."));
-        let stem = o.target.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let out = o.out.clone().unwrap_or_else(|| see_dir(flight).join(format!("{stem}.see.jpg")));
+        let stem = o
+            .target
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let out = o
+            .out
+            .clone()
+            .unwrap_or_else(|| see_dir(flight).join(format!("{stem}.see.jpg")));
         write_image(&img, &out, &sheet)?;
         written.push(out);
         return Ok(written);
     }
     if !o.target.is_dir() {
-        bail!("{} is neither a clip nor a flight folder", o.target.display());
+        bail!(
+            "{} is neither a clip nor a flight folder",
+            o.target.display()
+        );
     }
     let clips = crate::grab::find_clips(&o.target);
     if clips.is_empty() {
@@ -733,20 +1026,41 @@ pub fn run(o: &Opts, say: &dyn Fn(&str)) -> Result<Vec<PathBuf>> {
         say(&format!("  {}", crate::grab::clip_no(p)));
         let c = shots::load_clip(p, o.index.logs);
         let (sheet, frames) = sheet_of(&c, &o.index);
-        let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let stem = p
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let out = dir.join(format!("{stem}.see.jpg"));
         write_image(&render_sheet(&sheet, &frames), &out, &sheet)?;
         written.push(out);
         sheets.push(sheet);
         all_frames.push(frames);
     }
-    let name = o.target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = o
+        .target
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let total: f64 = sheets.iter().map(|s| s.secs).sum();
     let title = format!("{name}   {} clips   {}", sheets.len(), clock(total));
-    let rows: Vec<Row> = sheets.iter().zip(&all_frames).map(|(s, f)| Row { sheet: s, frames: f }).collect();
+    let rows: Vec<Row> = sheets
+        .iter()
+        .zip(&all_frames)
+        .map(|(s, f)| Row {
+            sheet: s,
+            frames: f,
+        })
+        .collect();
     let img = render_overview(&title, &rows);
     let out = o.out.clone().unwrap_or_else(|| dir.join("flight.see.jpg"));
-    let side = Overview { schema: format!("{SEE_SCHEMA}-flight"), version: SEE_VERSION, flight: name, clips: sheets };
+    let side = Overview {
+        schema: format!("{SEE_SCHEMA}-flight"),
+        version: SEE_VERSION,
+        flight: name,
+        clips: sheets,
+    };
     write_image(&img, &out, &side)?;
     written.insert(0, out);
     Ok(written)
@@ -773,16 +1087,33 @@ mod tests {
     fn orbit_then_reveal(t: f64) -> synth::State {
         if t < 20.0 {
             let a = (6.0 * t).to_radians();
-            st(60.0 * a.sin(), 60.0 * a.cos(), 40.0, -25.0, (6.0 * t + 180.0).rem_euclid(360.0))
+            st(
+                60.0 * a.sin(),
+                60.0 * a.cos(),
+                40.0,
+                -25.0,
+                (6.0 * t + 180.0).rem_euclid(360.0),
+            )
         } else {
             let a = 120f64.to_radians();
-            st(60.0 * a.sin(), 60.0 * a.cos() + 4.0 * (t - 20.0), 40.0, -60.0 + 2.75 * (t - 20.0), 0.0)
+            st(
+                60.0 * a.sin(),
+                60.0 * a.cos() + 4.0 * (t - 20.0),
+                40.0,
+                -60.0 + 2.75 * (t - 20.0),
+                0.0,
+            )
         }
     }
 
     fn sheet() -> (LoadedClip, Sheet) {
         let c = loaded(40.0, &orbit_then_reveal);
-        let ctx = Ctx { aim: None, utc_offset_min: -420, width: c.width, height: c.height };
+        let ctx = Ctx {
+            aim: None,
+            utc_offset_min: -420,
+            width: c.width,
+            height: c.height,
+        };
         let shots = shots::shots_of(&c.series, &c.name, &c.no, &ctx, &|_, _| None);
         let s = sheet_for(&c, &shots, &ctx);
         (c, s)
@@ -805,25 +1136,43 @@ mod tests {
         assert!(t.windows(2).all(|w| w[1] > w[0]), "{t:?}");
         // every shot start is represented
         for sh in s.shots.iter().filter(|x| !x.kind.is_ground()) {
-            assert!(t.iter().any(|x| (x - sh.start_s).abs() <= 0.6), "no frame at {} in {t:?}", sh.start_s);
+            assert!(
+                t.iter().any(|x| (x - sh.start_s).abs() <= 0.6),
+                "no frame at {} in {t:?}",
+                sh.start_s
+            );
         }
         // not a fixed interval: gaps differ
         let gaps: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
-        let (lo, hi) = gaps.iter().fold((f64::MAX, f64::MIN), |(a, b), g| (a.min(*g), b.max(*g)));
+        let (lo, hi) = gaps
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), g| (a.min(*g), b.max(*g)));
         assert!(hi - lo > 0.3, "{gaps:?}");
         // captions carry the telemetry
         let p = &s.picks[3];
         assert_eq!(p.height_ft, Some(131.0));
-        assert!(p.speed_mph.is_some() && p.heading.is_some() && p.pitch.is_some() && p.kind.is_some());
+        assert!(
+            p.speed_mph.is_some() && p.heading.is_some() && p.pitch.is_some() && p.kind.is_some()
+        );
         let (l1, l2) = p.caption();
-        assert!(l1.starts_with("#4 ") && l2.contains("131ft") && l2.contains("mph") && l2.contains('H') && l2.contains('P'), "{l1} / {l2}");
+        assert!(
+            l1.starts_with("#4 ")
+                && l2.contains("131ft")
+                && l2.contains("mph")
+                && l2.contains('H')
+                && l2.contains('P'),
+            "{l1} / {l2}"
+        );
         // strips at 2 Hz over the clip
         assert_eq!(s.strips.t.len(), c.series.samples.len().div_ceil(5));
         assert!(s.strips.on_parcel.iter().all(|v| v.is_none()));
         // a hover gets frames spread out too; a tiny clip gets distinct times
         let few = pick_times(3.0, &[], &[1.0; 31], FRAMES);
         assert_eq!(few.len(), FRAMES);
-        assert!(few.windows(2).all(|w| w[1] - w[0] >= 3.0 / 48.0 - 1e-9), "{few:?}");
+        assert!(
+            few.windows(2).all(|w| w[1] - w[0] >= 3.0 / 48.0 - 1e-9),
+            "{few:?}"
+        );
         assert!(pick_times(0.0, &[], &[], FRAMES).is_empty());
     }
 
@@ -833,7 +1182,12 @@ mod tests {
         // no frames at all: grey cells, still a full picture
         let img = render_sheet(&s, &[]);
         assert_eq!(img.width(), WIDTH);
-        assert!(img.width() <= 1600 && img.height() < 1000, "{}x{}", img.width(), img.height());
+        assert!(
+            img.width() <= 1600 && img.height() < 1000,
+            "{}x{}",
+            img.width(),
+            img.height()
+        );
         // synthetic frames go into their cells, with captions and sharpness
         let mut frames = Vec::new();
         for (i, p) in s.picks.iter_mut().enumerate() {
@@ -853,22 +1207,49 @@ mod tests {
         // the caption band is darkened and has white text in it
         let band_y = HEADER_H + GAP + ch - 10;
         let row: Vec<&Rgb<u8>> = (GAP..GAP + cw).map(|x| img.get_pixel(x, band_y)).collect();
-        assert!(row.iter().any(|p| p.0.iter().all(|c| *c > 180)), "no caption text");
+        assert!(
+            row.iter().any(|p| p.0.iter().all(|c| *c > 180)),
+            "no caption text"
+        );
         // the shots bar uses the move colours
         let y_bar = sheet_height() - 18 - GAP - GAP - SHOTS_H / 2;
         let (x0, x1) = plot_span();
-        let colours: Vec<[u8; 3]> = (x0 as u32..x1 as u32).step_by(7).map(|x| img.get_pixel(x, y_bar).0).collect();
-        assert!(colours.contains(&move_color(Move::Orbit)), "no orbit colour on the bar");
-        assert!(colours.contains(&move_color(Move::Reveal)), "no reveal colour on the bar");
+        let colours: Vec<[u8; 3]> = (x0 as u32..x1 as u32)
+            .step_by(7)
+            .map(|x| img.get_pixel(x, y_bar).0)
+            .collect();
+        assert!(
+            colours.contains(&move_color(Move::Orbit)),
+            "no orbit colour on the bar"
+        );
+        assert!(
+            colours.contains(&move_color(Move::Reveal)),
+            "no reveal colour on the bar"
+        );
         // sharp frames score higher than flat ones
-        assert!(frame_sharpness(&frame(640, 360, 0)) > 10.0 * frame_sharpness(&RgbImage::from_pixel(640, 360, Rgb([90, 90, 90]))).max(0.1));
+        assert!(
+            frame_sharpness(&frame(640, 360, 0))
+                > 10.0
+                    * frame_sharpness(&RgbImage::from_pixel(640, 360, Rgb([90, 90, 90]))).max(0.1)
+        );
     }
 
     #[test]
     fn overview_and_files() {
         let (_, s) = sheet();
-        let frames: Vec<Option<RgbImage>> = (0..s.picks.len()).map(|i| Some(frame(320, 180, i as u8))).collect();
-        let rows = vec![Row { sheet: &s, frames: &frames }, Row { sheet: &s, frames: &[] }];
+        let frames: Vec<Option<RgbImage>> = (0..s.picks.len())
+            .map(|i| Some(frame(320, 180, i as u8)))
+            .collect();
+        let rows = vec![
+            Row {
+                sheet: &s,
+                frames: &frames,
+            },
+            Row {
+                sheet: &s,
+                frames: &[],
+            },
+        ];
         let img = render_overview("Flight-1_1541   2 clips", &rows);
         assert_eq!(img.width(), WIDTH);
         assert_eq!(img.height(), overview_height(2));
@@ -886,26 +1267,48 @@ mod tests {
         let png = d.path().join("o.png");
         write_image(&img, &png, &s).unwrap();
         assert_eq!(&std::fs::read(&png).unwrap()[1..4], b"PNG");
-        assert_eq!(sidecar_path(Path::new("/a/b.png")), PathBuf::from("/a/b.see.json"));
+        assert_eq!(
+            sidecar_path(Path::new("/a/b.png")),
+            PathBuf::from("/a/b.see.json")
+        );
         let text = std::fs::read_to_string(&side).unwrap().to_lowercase();
         assert!(!text.contains("mavic") && !text.contains("hasselblad"));
     }
 
     #[test]
     fn hardware_decode_goes_before_the_seek() {
-        let a: Vec<String> = ["-hide_banner", "-nostdin", "-ss", "3.5", "-i", "/c/a.MP4"].iter().map(|x| x.to_string()).collect();
+        let a: Vec<String> = ["-hide_banner", "-nostdin", "-ss", "3.5", "-i", "/c/a.MP4"]
+            .iter()
+            .map(|x| x.to_string())
+            .collect();
         let h = hw_args(&a).unwrap();
-        assert_eq!(h.join(" "), "-hide_banner -nostdin -hwaccel videotoolbox -ss 3.5 -i /c/a.MP4");
+        assert_eq!(
+            h.join(" "),
+            "-hide_banner -nostdin -hwaccel videotoolbox -ss 3.5 -i /c/a.MP4"
+        );
     }
 
     #[test]
     fn real_ffmpeg_frames_when_available() {
-        let Some(ff) = crate::stills::find_tool("ffmpeg") else { return };
+        let Some(ff) = crate::stills::find_tool("ffmpeg") else {
+            return;
+        };
         let d = tempfile::tempdir().unwrap();
         let clip = d.path().join("DJI_20261128154130_0001_D.MP4");
         // 4 s test pattern
         let ok = std::process::Command::new(&ff)
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30:duration=4", "-pix_fmt", "yuv420p"])
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=640x360:rate=30:duration=4",
+                "-pix_fmt",
+                "yuv420p",
+            ])
             .arg(&clip)
             .status()
             .map(|s| s.success())
@@ -913,20 +1316,36 @@ mod tests {
         if !ok {
             return;
         }
-        let (srt, csv) = synth::srt_and_log(4.0, "15:41:30", &|t| st(0.0, 3.0 * t, 30.0, -30.0, 0.0));
+        let (srt, csv) =
+            synth::srt_and_log(4.0, "15:41:30", &|t| st(0.0, 3.0 * t, 30.0, -30.0, 0.0));
         std::fs::write(clip.with_extension("SRT"), srt).unwrap();
         let logs = synth::logs(&csv);
         let o = Opts {
             target: d.path().to_path_buf(),
             out: None,
-            index: shots::IndexOpts { logs: Some(&logs), aim: None, target_label: None, utc_offset_min: -420, ffmpeg: Some(ff), lut: None, no_frames: false },
+            index: shots::IndexOpts {
+                logs: Some(&logs),
+                aim: None,
+                target_label: None,
+                utc_offset_min: -420,
+                ffmpeg: Some(ff),
+                lut: None,
+                no_frames: false,
+            },
         };
         let written = run(&o, &|_| {}).unwrap();
         assert_eq!(written.len(), 2);
         assert!(written[0].ends_with(".dji-offload/see/flight.see.jpg"));
-        let side: Sheet = serde_json::from_slice(&std::fs::read(sidecar_path(&written[1])).unwrap()).unwrap();
+        let side: Sheet =
+            serde_json::from_slice(&std::fs::read(sidecar_path(&written[1])).unwrap()).unwrap();
         assert_eq!(side.frames_from, "original");
-        assert!(side.picks.iter().all(|p| p.sharpness.is_some_and(|s| s > 0.0)), "{:?}", side.picks);
+        assert!(
+            side.picks
+                .iter()
+                .all(|p| p.sharpness.is_some_and(|s| s > 0.0)),
+            "{:?}",
+            side.picks
+        );
         let img = image::open(&written[1]).unwrap().to_rgb8();
         assert_eq!(img.width(), WIDTH);
         // the test pattern is colourful; a grey placeholder is not

@@ -16,12 +16,18 @@ pub const EXE_NAME: &str = "dji-offload";
 const ICON_FILE: &str = "AppIcon.icns";
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// `Contents/Info.plist` for the given version.
 pub fn info_plist(version: &str, has_icon: bool) -> String {
-    let icon = if has_icon { "  <key>CFBundleIconFile</key><string>AppIcon</string>\n" } else { "" };
+    let icon = if has_icon {
+        "  <key>CFBundleIconFile</key><string>AppIcon</string>\n"
+    } else {
+        ""
+    };
     let v = xml_escape(version);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -48,7 +54,11 @@ pub fn info_plist(version: &str, has_icon: bool) -> String {
 /// `/Applications` when `writable(/Applications)`, else `<home>/Applications`.
 pub fn apps_dir(home: &Path, writable: impl Fn(&Path) -> bool) -> PathBuf {
     let system = Path::new("/Applications");
-    if writable(system) { system.to_path_buf() } else { home.join("Applications") }
+    if writable(system) {
+        system.to_path_buf()
+    } else {
+        home.join("Applications")
+    }
 }
 
 /// Both places an install may have put the bundle.
@@ -89,7 +99,10 @@ pub fn create(exe: &Path, apps: &Path, version: &str, icon: Option<&Path>) -> Re
     } else {
         let _ = fs::remove_file(res.join(ICON_FILE));
     }
-    fs::write(app.join("Contents/Info.plist"), info_plist(version, icon.is_some()))?;
+    fs::write(
+        app.join("Contents/Info.plist"),
+        info_plist(version, icon.is_some()),
+    )?;
     let dest = exe_in(&app);
     if exe != dest {
         let tmp = macos.join(".dji-offload.new");
@@ -110,7 +123,11 @@ pub fn sign(app: &Path) -> std::result::Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
-    match Command::new("codesign").args(["-f", "-s", "-"]).arg(app).output() {
+    match Command::new("codesign")
+        .args(["-f", "-s", "-"])
+        .arg(app)
+        .output()
+    {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
         Err(e) => Err(e.to_string()),
@@ -149,7 +166,9 @@ mod tests {
             assert!(p.contains(want), "{want}\n{p}");
         }
         assert!(!p.contains("CFBundleIconFile"));
-        assert!(info_plist("1", true).contains("<key>CFBundleIconFile</key><string>AppIcon</string>"));
+        assert!(
+            info_plist("1", true).contains("<key>CFBundleIconFile</key><string>AppIcon</string>")
+        );
         assert!(p.starts_with("<?xml") && p.trim_end().ends_with("</plist>"));
     }
 
@@ -157,7 +176,10 @@ mod tests {
     fn applications_when_writable_else_the_home_one() {
         let home = Path::new("/Users/pilot");
         assert_eq!(apps_dir(home, |_| true), Path::new("/Applications"));
-        assert_eq!(apps_dir(home, |_| false), Path::new("/Users/pilot/Applications"));
+        assert_eq!(
+            apps_dir(home, |_| false),
+            Path::new("/Users/pilot/Applications")
+        );
     }
 
     #[test]
@@ -165,7 +187,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert!(dir_writable(d.path()));
         assert!(!dir_writable(&d.path().join("missing")));
-        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "probe file cleaned up");
+        assert_eq!(
+            fs::read_dir(d.path()).unwrap().count(),
+            0,
+            "probe file cleaned up"
+        );
     }
 
     #[test]
@@ -178,11 +204,18 @@ mod tests {
         let app = create(&exe, &apps, "0.4.0", None).unwrap();
         assert_eq!(app, apps.join("Drone Offload.app"));
         assert_eq!(fs::read_to_string(exe_in(&app)).unwrap(), "v1");
-        assert!(fs::read_to_string(app.join("Contents/Info.plist")).unwrap().contains("0.4.0"));
+        assert!(
+            fs::read_to_string(app.join("Contents/Info.plist"))
+                .unwrap()
+                .contains("0.4.0")
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(exe_in(&app)).unwrap().permissions().mode() & 0o111, 0o111);
+            assert_eq!(
+                fs::metadata(exe_in(&app)).unwrap().permissions().mode() & 0o111,
+                0o111
+            );
         }
 
         // re-install with a newer binary and an icon: same bundle, updated
@@ -192,8 +225,15 @@ mod tests {
         let again = create(&exe, &apps, "0.5.0", Some(&icon)).unwrap();
         assert_eq!(again, app);
         assert_eq!(fs::read_to_string(exe_in(&app)).unwrap(), "v2");
-        assert!(fs::read_to_string(app.join("Contents/Info.plist")).unwrap().contains("CFBundleIconFile"));
-        assert_eq!(fs::read_to_string(app.join("Contents/Resources/AppIcon.icns")).unwrap(), "icns");
+        assert!(
+            fs::read_to_string(app.join("Contents/Info.plist"))
+                .unwrap()
+                .contains("CFBundleIconFile")
+        );
+        assert_eq!(
+            fs::read_to_string(app.join("Contents/Resources/AppIcon.icns")).unwrap(),
+            "icns"
+        );
         assert!(!app.join("Contents/MacOS/.dji-offload.new").exists());
 
         // running from inside the bundle: the binary is left alone
@@ -222,12 +262,31 @@ mod macos_signing_tests {
         let me = std::env::current_exe().unwrap();
         let app = create(&me, &apps, env!("CARGO_PKG_VERSION"), None).unwrap();
         sign(&app).expect("ad-hoc signing works on macOS");
-        let out = Command::new("codesign").args(["--verify", "--deep", "--strict", "--verbose=2"]).arg(&app).output().unwrap();
-        assert!(out.status.success(), "codesign --verify failed: {}", String::from_utf8_lossy(&out.stderr));
+        let out = Command::new("codesign")
+            .args(["--verify", "--deep", "--strict", "--verbose=2"])
+            .arg(&app)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "codesign --verify failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         // Signing again (an upgrade over an existing bundle) still verifies.
         sign(&app).unwrap();
-        assert!(Command::new("codesign").args(["--verify", "--deep", "--strict"]).arg(&app).status().unwrap().success());
-        let info = Command::new("codesign").args(["-dv"]).arg(&app).output().unwrap();
+        assert!(
+            Command::new("codesign")
+                .args(["--verify", "--deep", "--strict"])
+                .arg(&app)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let info = Command::new("codesign")
+            .args(["-dv"])
+            .arg(&app)
+            .output()
+            .unwrap();
         let text = String::from_utf8_lossy(&info.stderr).to_string();
         assert!(text.contains("Identifier="), "{text}");
     }

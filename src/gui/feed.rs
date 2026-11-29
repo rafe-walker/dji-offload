@@ -28,11 +28,17 @@ pub struct Stamped {
 pub enum Msg {
     /// A run began (the history starts over).
     RunStart,
-    Ev { e: Event },
+    Ev {
+        e: Event,
+    },
     /// The engine asks before clearing the drone.
-    Wipe { q: WipeQuestion },
+    Wipe {
+        q: WipeQuestion,
+    },
     /// The engine asks what the flights were for.
-    Jobs { qs: Vec<JobQuestion> },
+    Jobs {
+        qs: Vec<JobQuestion>,
+    },
     /// The question was answered (or the panel closed): "wipe" or "jobs".
     /// For "jobs", what was picked per flight (same order as the question).
     Answered {
@@ -41,7 +47,9 @@ pub enum Msg {
         jobs: Option<Vec<Option<JobChoice>>>,
     },
     /// The run is over; `error` when it stopped early.
-    RunEnd { error: Option<String> },
+    RunEnd {
+        error: Option<String>,
+    },
 }
 
 impl Stamped {
@@ -51,7 +59,10 @@ impl Stamped {
 }
 
 pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// What travels from the engine's side to the forwarding thread.
@@ -66,7 +77,12 @@ pub enum Item<T> {
 /// (`file_done`, `copy_progress`, `log`, `wipe_progress`) are held for up to `every` and sent
 /// together; anything else flushes the batch and goes straight through, so
 /// order is kept.
-pub fn pump<T>(rx: Receiver<Item<T>>, every: Duration, mut batch_out: impl FnMut(Vec<Stamped>), mut other_out: impl FnMut(T)) {
+pub fn pump<T>(
+    rx: Receiver<Item<T>>,
+    every: Duration,
+    mut batch_out: impl FnMut(Vec<Stamped>),
+    mut other_out: impl FnMut(T),
+) {
     let mut batch: Vec<Stamped> = Vec::new();
     let mut since = Instant::now();
     let mut flush = |batch: &mut Vec<Stamped>, since: &mut Instant| {
@@ -83,7 +99,15 @@ pub fn pump<T>(rx: Receiver<Item<T>>, every: Duration, mut batch_out: impl FnMut
         };
         match got {
             Ok(Item::Ev(s)) => {
-                let file = matches!(s.msg, Msg::Ev { e: Event::FileDone { .. } | Event::CopyProgress { .. } | Event::Log { .. } | Event::WipeProgress { .. } });
+                let file = matches!(
+                    s.msg,
+                    Msg::Ev {
+                        e: Event::FileDone { .. }
+                            | Event::CopyProgress { .. }
+                            | Event::Log { .. }
+                            | Event::WipeProgress { .. }
+                    }
+                );
                 if batch.is_empty() {
                     since = Instant::now();
                 }
@@ -120,7 +144,10 @@ pub struct GuiUi {
 
 impl GuiUi {
     /// `batch_out` and `ask_out` run on a forwarding thread of their own.
-    pub fn new(batch_out: impl FnMut(Vec<Stamped>) + Send + 'static, ask_out: impl FnMut(Ask) + Send + 'static) -> Self {
+    pub fn new(
+        batch_out: impl FnMut(Vec<Stamped>) + Send + 'static,
+        ask_out: impl FnMut(Ask) + Send + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("ui-feed".into())
@@ -150,7 +177,12 @@ impl Ui for GuiUi {
 
     fn ask_jobs(&self, qs: &[JobQuestion]) -> Vec<Option<JobChoice>> {
         let (tx, rx) = mpsc::channel();
-        if qs.is_empty() || self.tx.send(Item::Other(Ask::Jobs(qs.to_vec(), tx))).is_err() {
+        if qs.is_empty()
+            || self
+                .tx
+                .send(Item::Other(Ask::Jobs(qs.to_vec(), tx)))
+                .is_err()
+        {
             return vec![None; qs.len()];
         }
         let mut v = rx.recv().unwrap_or_default();
@@ -189,17 +221,24 @@ mod tests {
         let (tx, rx) = mpsc::channel::<Item<u8>>();
         let seen = batches.clone();
         let t = std::thread::spawn(move || {
-            pump(rx, Duration::from_millis(40), move |v| b.lock().unwrap().push(v), move |x| {
-                let n = seen.lock().unwrap().iter().map(Vec::len).sum();
-                o.lock().unwrap().push((n, x));
-            })
+            pump(
+                rx,
+                Duration::from_millis(40),
+                move |v| b.lock().unwrap().push(v),
+                move |x| {
+                    let n = seen.lock().unwrap().iter().map(Vec::len).sum();
+                    o.lock().unwrap().push((n, x));
+                },
+            )
         });
         for n in 1..=500 {
-            tx.send(Item::Ev(Stamped::now(Msg::Ev { e: file(n) }))).unwrap();
+            tx.send(Item::Ev(Stamped::now(Msg::Ev { e: file(n) })))
+                .unwrap();
         }
         tx.send(Item::Other(7)).unwrap(); // must arrive after all 500
         for n in 501..=510 {
-            tx.send(Item::Ev(Stamped::now(Msg::Ev { e: file(n) }))).unwrap();
+            tx.send(Item::Ev(Stamped::now(Msg::Ev { e: file(n) })))
+                .unwrap();
         }
         // The tail goes out on its own (after 40 ms); wait for it, however slow the machine.
         let total = || batches.lock().unwrap().iter().map(Vec::len).sum::<usize>();
@@ -208,7 +247,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(total(), 510);
-        tx.send(Item::Ev(Stamped::now(Msg::Ev { e: Event::Finished { safe_to_unplug: true } }))).unwrap();
+        tx.send(Item::Ev(Stamped::now(Msg::Ev {
+            e: Event::Finished {
+                safe_to_unplug: true,
+            },
+        })))
+        .unwrap();
         drop(tx);
         t.join().unwrap();
 
@@ -217,26 +261,60 @@ mod tests {
             .iter()
             .flatten()
             .filter_map(|s| match &s.msg {
-                Msg::Ev { e: Event::FileDone { done_files, .. } } => Some(*done_files),
+                Msg::Ev {
+                    e: Event::FileDone { done_files, .. },
+                } => Some(*done_files),
                 _ => None,
             })
             .collect();
         assert_eq!(all, (1..=510).collect::<Vec<_>>());
-        assert!(batches.len() < 50, "{} batches for 511 events", batches.len());
+        assert!(
+            batches.len() < 50,
+            "{} batches for 511 events",
+            batches.len()
+        );
         assert_eq!(*others.lock().unwrap(), vec![(500, 7)]);
-        assert!(matches!(batches.last().unwrap()[0].msg, Msg::Ev { e: Event::Finished { .. } }));
+        assert!(matches!(
+            batches.last().unwrap()[0].msg,
+            Msg::Ev {
+                e: Event::Finished { .. }
+            }
+        ));
     }
 
     #[test]
     fn questions_block_until_answered_and_default_when_dropped() {
-        let ui = GuiUi::new(|_| {}, |a| match a {
-            Ask::Wipe(_, tx) => tx.send(WipeAnswer::Clear { always: true }).unwrap(),
-            Ask::Jobs(qs, tx) => tx.send(vec![Some(JobChoice { library: true, ..Default::default() }); qs.len() + 1]).unwrap(),
-            Ask::End(_) => {}
-        });
-        let q = WipeQuestion { files: 1, bytes: 1, photos: 1, videos: 0, flights: 1, checked: vec![], kept: vec![] };
+        let ui = GuiUi::new(
+            |_| {},
+            |a| match a {
+                Ask::Wipe(_, tx) => tx.send(WipeAnswer::Clear { always: true }).unwrap(),
+                Ask::Jobs(qs, tx) => tx
+                    .send(vec![
+                        Some(JobChoice {
+                            library: true,
+                            ..Default::default()
+                        });
+                        qs.len() + 1
+                    ])
+                    .unwrap(),
+                Ask::End(_) => {}
+            },
+        );
+        let q = WipeQuestion {
+            files: 1,
+            bytes: 1,
+            photos: 1,
+            videos: 0,
+            flights: 1,
+            checked: vec![],
+            kept: vec![],
+        };
         assert_eq!(ui.confirm_wipe(&q), WipeAnswer::Clear { always: true });
-        let jq = JobQuestion { flight: Default::default(), preset: Default::default(), recent_clients: vec![] };
+        let jq = JobQuestion {
+            flight: Default::default(),
+            preset: Default::default(),
+            recent_clients: vec![],
+        };
         assert_eq!(ui.ask_jobs(&[jq.clone(), jq.clone()]).len(), 2);
 
         // A window that goes away without answering means Keep / later.
@@ -247,8 +325,18 @@ mod tests {
 
     #[test]
     fn messages_serialise_flat() {
-        let s = Stamped { at: 5, msg: Msg::Ev { e: Event::Finished { safe_to_unplug: true } } };
+        let s = Stamped {
+            at: 5,
+            msg: Msg::Ev {
+                e: Event::Finished {
+                    safe_to_unplug: true,
+                },
+            },
+        };
         let j = serde_json::to_string(&s).unwrap();
-        assert_eq!(j, r#"{"at":5,"t":"ev","e":{"type":"finished","safe_to_unplug":true}}"#);
+        assert_eq!(
+            j,
+            r#"{"at":5,"t":"ev","e":{"type":"finished","safe_to_unplug":true}}"#
+        );
     }
 }

@@ -49,21 +49,29 @@ pub fn position(lat: f64, lon: f64, utc_unix: f64) -> SunPos {
     let l0 = (280.46646 + jc * (36000.76983 + jc * 0.0003032)).rem_euclid(360.0);
     let m = 357.52911 + jc * (35999.05029 - 0.0001537 * jc);
     let e = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc);
-    let c = rad(m).sin() * (1.914602 - jc * (0.004817 + 0.000014 * jc)) + rad(2.0 * m).sin() * (0.019993 - 0.000101 * jc) + rad(3.0 * m).sin() * 0.000289;
+    let c = rad(m).sin() * (1.914602 - jc * (0.004817 + 0.000014 * jc))
+        + rad(2.0 * m).sin() * (0.019993 - 0.000101 * jc)
+        + rad(3.0 * m).sin() * 0.000289;
     let true_long = l0 + c;
     let omega = 125.04 - 1934.136 * jc;
     let app_long = true_long - 0.00569 - 0.00478 * rad(omega).sin();
-    let mean_obliq = 23.0 + (26.0 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60.0) / 60.0;
+    let mean_obliq =
+        23.0 + (26.0 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60.0) / 60.0;
     let obliq = mean_obliq + 0.00256 * rad(omega).cos();
     let decl = deg((rad(obliq).sin() * rad(app_long).sin()).asin());
     let y = (rad(obliq / 2.0)).tan().powi(2);
     let eq_time = 4.0
-        * deg(y * (2.0 * rad(l0)).sin() - 2.0 * e * rad(m).sin() + 4.0 * e * y * rad(m).sin() * (2.0 * rad(l0)).cos()
+        * deg(y * (2.0 * rad(l0)).sin() - 2.0 * e * rad(m).sin()
+            + 4.0 * e * y * rad(m).sin() * (2.0 * rad(l0)).cos()
             - 0.5 * y * y * (4.0 * rad(l0)).sin()
             - 1.25 * e * e * (2.0 * rad(m)).sin());
     let minutes_utc = (utc_unix.rem_euclid(86_400.0)) / 60.0;
     let tst = (minutes_utc + eq_time + 4.0 * lon).rem_euclid(1440.0);
-    let ha = if tst / 4.0 < 0.0 { tst / 4.0 + 180.0 } else { tst / 4.0 - 180.0 };
+    let ha = if tst / 4.0 < 0.0 {
+        tst / 4.0 + 180.0
+    } else {
+        tst / 4.0 - 180.0
+    };
     let (la, de) = (rad(lat), rad(decl));
     let cos_zen = (la.sin() * de.sin() + la.cos() * de.cos() * rad(ha).cos()).clamp(-1.0, 1.0);
     let zen = deg(cos_zen.acos());
@@ -74,10 +82,21 @@ pub fn position(lat: f64, lon: f64, utc_unix: f64) -> SunPos {
         // At a pole or the sun overhead: azimuth is undefined; pick south/north.
         if lat >= decl { 180.0 } else { 0.0 }
     } else {
-        let a = deg(((la.sin() * rad(zen).cos() - de.sin()) / denom).clamp(-1.0, 1.0).acos());
-        if ha > 0.0 { (a + 180.0).rem_euclid(360.0) } else { (540.0 - a).rem_euclid(360.0) }
+        let a = deg(((la.sin() * rad(zen).cos() - de.sin()) / denom)
+            .clamp(-1.0, 1.0)
+            .acos());
+        if ha > 0.0 {
+            (a + 180.0).rem_euclid(360.0)
+        } else {
+            (540.0 - a).rem_euclid(360.0)
+        }
     };
-    SunPos { elevation, azimuth, declination: decl, eq_time_min: eq_time }
+    SunPos {
+        elevation,
+        azimuth,
+        declination: decl,
+        eq_time_min: eq_time,
+    }
 }
 
 /// The quality of light from the sun's height.
@@ -119,7 +138,11 @@ impl Light {
 
     /// `golden`, `golden-hour`, `blue`, `harsh`, `midday`… -> a light.
     pub fn parse(s: &str) -> Option<Light> {
-        let s: String = s.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphabetic()).collect();
+        let s: String = s
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphabetic())
+            .collect();
         Some(match s.as_str() {
             "night" => Light::Night,
             "blue" | "bluehour" | "twilight" => Light::BlueHour,
@@ -168,7 +191,11 @@ impl Lit {
     }
 
     pub fn parse(s: &str) -> Option<Lit> {
-        let s: String = s.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphabetic()).collect();
+        let s: String = s
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphabetic())
+            .collect();
         Some(match s.as_str() {
             "backlit" | "back" | "backlight" | "contrejour" => Lit::Backlit,
             "sidelit" | "side" | "sidelight" => Lit::SideLit,
@@ -203,7 +230,10 @@ mod tests {
     use chrono::NaiveDateTime;
 
     fn unix(s: &str) -> f64 {
-        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap().and_utc().timestamp() as f64
+        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S")
+            .unwrap()
+            .and_utc()
+            .timestamp() as f64
     }
 
     #[test]
@@ -246,9 +276,17 @@ mod tests {
         assert!(pm.elevation > 10.0 && pm.elevation < 25.0, "{pm:?}");
         // Late afternoon: golden hour, then below the horizon.
         let late = position(31.91, -110.01, unix("2026-11-29 00:05:00"));
-        assert_eq!(Light::from_elevation(late.elevation), Light::GoldenHour, "{late:?}");
+        assert_eq!(
+            Light::from_elevation(late.elevation),
+            Light::GoldenHour,
+            "{late:?}"
+        );
         let dark = position(31.91, -110.01, unix("2026-11-29 01:30:00"));
-        assert_eq!(Light::from_elevation(dark.elevation), Light::Night, "{dark:?}");
+        assert_eq!(
+            Light::from_elevation(dark.elevation),
+            Light::Night,
+            "{dark:?}"
+        );
         // Southern hemisphere summer midday: sun to the north.
         let syd = position(-33.87, 151.21, unix("2026-01-15 02:00:00"));
         assert!(syd.azimuth < 60.0 || syd.azimuth > 300.0, "{syd:?}");
@@ -278,15 +316,26 @@ mod tests {
         assert_eq!(Light::parse("Golden-Hour"), Some(Light::GoldenHour));
         assert_eq!(Light::parse("harsh"), Some(Light::MiddayHarsh));
         assert_eq!(Light::parse("purple"), None);
-        let sun = SunPos { elevation: 10.0, azimuth: 240.0, declination: 0.0, eq_time_min: 0.0 };
+        let sun = SunPos {
+            elevation: 10.0,
+            azimuth: 240.0,
+            declination: 0.0,
+            eq_time_min: 0.0,
+        };
         assert_eq!(Lit::from(250.0, &sun), Some(Lit::Backlit));
         assert_eq!(Lit::from(60.0, &sun), Some(Lit::FrontLit));
         assert_eq!(Lit::from(150.0, &sun), Some(Lit::SideLit));
         assert_eq!(Lit::from(330.0, &sun), Some(Lit::SideLit));
         // across north: camera 10°, sun 350° -> facing the sun
-        let n = SunPos { azimuth: 350.0, ..sun };
+        let n = SunPos {
+            azimuth: 350.0,
+            ..sun
+        };
         assert_eq!(Lit::from(10.0, &n), Some(Lit::Backlit));
-        let down = SunPos { elevation: -3.0, ..sun };
+        let down = SunPos {
+            elevation: -3.0,
+            ..sun
+        };
         assert_eq!(Lit::from(240.0, &down), None);
         assert_eq!(Lit::parse("side-lit"), Some(Lit::SideLit));
         assert_eq!(Lit::parse("backlit"), Some(Lit::Backlit));
@@ -294,7 +343,12 @@ mod tests {
 
     #[test]
     fn sun_in_frame_geometry() {
-        let sun = SunPos { elevation: 20.0, azimuth: 200.0, declination: 0.0, eq_time_min: 0.0 };
+        let sun = SunPos {
+            elevation: 20.0,
+            azimuth: 200.0,
+            declination: 0.0,
+            eq_time_min: 0.0,
+        };
         // facing the sun, level-ish: in frame
         assert!(in_frame(200.0, 0.0, &sun));
         assert!(in_frame(230.0, 0.0, &sun));
@@ -308,10 +362,16 @@ mod tests {
         assert!(!in_frame(200.0, -60.0, &sun));
         assert!(in_frame(200.0, -5.0, &sun));
         // across north
-        let n = SunPos { azimuth: 355.0, ..sun };
+        let n = SunPos {
+            azimuth: 355.0,
+            ..sun
+        };
         assert!(in_frame(10.0, 0.0, &n));
         // sun below the horizon never flares
-        let down = SunPos { elevation: -5.0, ..sun };
+        let down = SunPos {
+            elevation: -5.0,
+            ..sun
+        };
         assert!(!in_frame(200.0, 0.0, &down));
     }
 }

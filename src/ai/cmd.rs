@@ -25,14 +25,21 @@ pub fn taste_path(home: &Path) -> PathBuf {
 pub fn set_key(remove: bool) -> Result<String> {
     if remove {
         let had = key::keychain_remove()?;
-        return Ok(if had { "Anthropic API key removed from the Keychain".into() } else { "No Anthropic API key was in the Keychain".into() });
+        return Ok(if had {
+            "Anthropic API key removed from the Keychain".into()
+        } else {
+            "No Anthropic API key was in the Keychain".into()
+        });
     }
     let k = key::read_secret()?;
     if k.is_empty() {
         bail!("no key was entered");
     }
     key::keychain_set(&k)?;
-    Ok("Anthropic API key saved in the macOS Keychain. Check it with `dji-offload ai status`.".into())
+    Ok(
+        "Anthropic API key saved in the macOS Keychain. Check it with `dji-offload ai status`."
+            .into(),
+    )
 }
 
 // ---------- status ----------
@@ -42,14 +49,21 @@ pub fn status_text(cfg: &Config, home: &Path) -> String {
     let (spent, calls) = budget::month_spend(home, &budget::month_now());
     let on = super::enabled(cfg, found.is_some());
     let mut t = String::new();
-    t += &format!("AI helper:      {} (setting: {})\n", if on { "on" } else { "off" }, cfg.ai);
+    t += &format!(
+        "AI helper:      {} (setting: {})\n",
+        if on { "on" } else { "off" },
+        cfg.ai
+    );
     t += &match &found {
         Some((_, s)) => format!("API key:        yes, from {}\n", s.label()),
         None => "API key:        no (dji-offload set anthropic-key). Without a key the heuristic picker is used.\n".into(),
     };
     t += &format!("Fast model:     {}\n", cfg.ai_model_fast);
     t += &format!("Smart model:    {}\n", cfg.ai_model_smart);
-    t += &format!("This month:     about ${spent:.2} of ${:.2} budget ({calls} calls; estimated from token counts)\n", cfg.ai_monthly_budget);
+    t += &format!(
+        "This month:     about ${spent:.2} of ${:.2} budget ({calls} calls; estimated from token counts)\n",
+        cfg.ai_monthly_budget
+    );
     t += &format!("Per-run limit:  ${:.2}\n", cfg.ai_per_run_budget);
     t += &format!("Usage log:      {}\n", budget::csv_path(home).display());
     t
@@ -81,8 +95,24 @@ fn pending_path(flight: &Path) -> PathBuf {
 
 fn estimate(req: &Req, batch: bool) -> (f64, f64) {
     let input = req.estimate_input_tokens();
-    let exp = budget::cost(&req.model, &Usage { input, output: EXPECTED_OUT, ..Default::default() }, batch);
-    let worst = budget::cost(&req.model, &Usage { input, output: req.max_tokens as u64, ..Default::default() }, batch);
+    let exp = budget::cost(
+        &req.model,
+        &Usage {
+            input,
+            output: EXPECTED_OUT,
+            ..Default::default()
+        },
+        batch,
+    );
+    let worst = budget::cost(
+        &req.model,
+        &Usage {
+            input,
+            output: req.max_tokens as u64,
+            ..Default::default()
+        },
+        batch,
+    );
     (exp, worst)
 }
 
@@ -96,10 +126,21 @@ fn build_request(job: &PickJob, model: &str) -> Result<Req> {
 
 /// Ask the model for picks. `dry_run` prints size and cost and sends nothing.
 /// With `batch`, submits to the Batch API and returns None (collect later).
-pub fn pick_ai(job: &PickJob, client: &Client, model: &str, dry_run: bool, batch: bool, say: &dyn Fn(&str)) -> Result<Option<(PathBuf, PicksFile)>> {
+pub fn pick_ai(
+    job: &PickJob,
+    client: &Client,
+    model: &str,
+    dry_run: bool,
+    batch: bool,
+    say: &dyn Fn(&str),
+) -> Result<Option<(PathBuf, PicksFile)>> {
     let req = build_request(job, model)?;
     let (exp, worst) = estimate(&req, batch);
-    let imgs = req.blocks.iter().filter(|b| matches!(b, Block::Image { .. })).count();
+    let imgs = req
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, Block::Image { .. }))
+        .count();
     say(&format!(
         "Request to {model}: {imgs} pictures ({} KB), about {} input tokens, estimated ${exp:.3} (at most ${worst:.2}){}",
         req.image_bytes() / 1024,
@@ -110,15 +151,32 @@ pub fn pick_ai(job: &PickJob, client: &Client, model: &str, dry_run: bool, batch
         say("Dry run: nothing was sent.");
         return Ok(None);
     }
-    budget::guard(job.home, &budget::month_now(), worst, job.cfg.ai_monthly_budget, job.cfg.ai_per_run_budget)?;
+    budget::guard(
+        job.home,
+        &budget::month_now(),
+        worst,
+        job.cfg.ai_monthly_budget,
+        job.cfg.ai_per_run_budget,
+    )?;
     if batch {
         let body = json!({"requests": [{"custom_id": "pick", "params": req.body()}]});
         let v = client.post_json("/v1/messages/batches", &body)?;
-        let id = v.get("id").and_then(|i| i.as_str()).context("the API did not return a batch id")?;
-        let p = Pending { batch_id: id.into(), model: model.into(), created: chrono::Local::now().to_rfc3339(), est_cost_usd: exp };
+        let id = v
+            .get("id")
+            .and_then(|i| i.as_str())
+            .context("the API did not return a batch id")?;
+        let p = Pending {
+            batch_id: id.into(),
+            model: model.into(),
+            created: chrono::Local::now().to_rfc3339(),
+            est_cost_usd: exp,
+        };
         std::fs::create_dir_all(job.flight.join(".dji-offload"))?;
         crate::imaging::write_atomic(&pending_path(job.flight), &serde_json::to_vec_pretty(&p)?)?;
-        say(&format!("Batch submitted ({id}). Most finish within an hour. Then: dji-offload ai batch-collect {}", job.flight.display()));
+        say(&format!(
+            "Batch submitted ({id}). Most finish within an hour. Then: dji-offload ai batch-collect {}",
+            job.flight.display()
+        ));
         return Ok(None);
     }
     let reply = client.send(&req)?;
@@ -129,67 +187,142 @@ pub fn pick_ai(job: &PickJob, client: &Client, model: &str, dry_run: bool, batch
         }
         bail!("the model answered in text instead of the structured form");
     };
-    let (file, warn) = pick::validate(&json, job.idx, &pick::flight_name(job.flight), &format!("ai:{model}"))?;
+    let (file, warn) = pick::validate(
+        &json,
+        job.idx,
+        &pick::flight_name(job.flight),
+        &format!("ai:{model}"),
+    )?;
     for w in warn {
         say(&format!("note: {w}"));
     }
     let path = pick::write(job.flight, &file)?;
-    say(&format!("Used {} input and {} output tokens, about ${cost:.3}.", reply.usage.prompt_tokens(), reply.usage.output));
+    say(&format!(
+        "Used {} input and {} output tokens, about ${cost:.3}.",
+        reply.usage.prompt_tokens(),
+        reply.usage.output
+    ));
     Ok(Some((path, file)))
 }
 
 pub fn batch_status(flight: &Path, client: &Client, say: &dyn Fn(&str)) -> Result<()> {
-    let p: Pending = serde_json::from_slice(&std::fs::read(pending_path(flight)).context("no batch is pending for this flight")?)?;
+    let p: Pending = serde_json::from_slice(
+        &std::fs::read(pending_path(flight)).context("no batch is pending for this flight")?,
+    )?;
     let v = client.get_json(&format!("/v1/messages/batches/{}", p.batch_id))?;
-    let st = v.get("processing_status").and_then(|s| s.as_str()).unwrap_or("unknown");
-    let c = |k: &str| v.pointer(&format!("/request_counts/{k}")).and_then(|x| x.as_u64()).unwrap_or(0);
-    say(&format!("Batch {}: {st} ({} working, {} done, {} failed)", p.batch_id, c("processing"), c("succeeded"), c("errored") + c("expired") + c("canceled")));
+    let st = v
+        .get("processing_status")
+        .and_then(|s| s.as_str())
+        .unwrap_or("unknown");
+    let c = |k: &str| {
+        v.pointer(&format!("/request_counts/{k}"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0)
+    };
+    say(&format!(
+        "Batch {}: {st} ({} working, {} done, {} failed)",
+        p.batch_id,
+        c("processing"),
+        c("succeeded"),
+        c("errored") + c("expired") + c("canceled")
+    ));
     Ok(())
 }
 
 /// Fetch a finished batch, write picks.json. Returns false if not ready.
-pub fn batch_collect(flight: &Path, idx: &ShotIndex, home: &Path, client: &Client, say: &dyn Fn(&str)) -> Result<bool> {
-    let p: Pending = serde_json::from_slice(&std::fs::read(pending_path(flight)).context("no batch is pending for this flight")?)?;
+pub fn batch_collect(
+    flight: &Path,
+    idx: &ShotIndex,
+    home: &Path,
+    client: &Client,
+    say: &dyn Fn(&str),
+) -> Result<bool> {
+    let p: Pending = serde_json::from_slice(
+        &std::fs::read(pending_path(flight)).context("no batch is pending for this flight")?,
+    )?;
     let v = client.get_json(&format!("/v1/messages/batches/{}", p.batch_id))?;
     if v.get("processing_status").and_then(|s| s.as_str()) != Some("ended") {
         say("The batch is not finished yet. Try again later.");
         return Ok(false);
     }
     let text = client.get_text(&format!("/v1/messages/batches/{}/results", p.batch_id))?;
-    let line = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|l| l.get("custom_id").and_then(|c| c.as_str()) == Some("pick"));
-    let Some(line) = line else { bail!("the batch has no result for this flight") };
-    let ty = line.pointer("/result/type").and_then(|t| t.as_str()).unwrap_or("");
+    let line = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|l| l.get("custom_id").and_then(|c| c.as_str()) == Some("pick"));
+    let Some(line) = line else {
+        bail!("the batch has no result for this flight")
+    };
+    let ty = line
+        .pointer("/result/type")
+        .and_then(|t| t.as_str())
+        .unwrap_or("");
     if ty != "succeeded" {
         let _ = std::fs::remove_file(pending_path(flight));
-        bail!("the batch request {ty} (nothing was billed); run `dji-offload ai pick` again or use --heuristic");
+        bail!(
+            "the batch request {ty} (nothing was billed); run `dji-offload ai pick` again or use --heuristic"
+        );
     }
     let reply = parse_message(line.pointer("/result/message").unwrap_or(&Value::Null))?;
     let cost = budget::log(home, &p.model, "pick", &reply.usage, true)?;
-    let json = reply.json.context("the model answered in text instead of the structured form")?;
-    let (file, warn) = pick::validate(&json, idx, &pick::flight_name(flight), &format!("ai:{}", p.model))?;
+    let json = reply
+        .json
+        .context("the model answered in text instead of the structured form")?;
+    let (file, warn) = pick::validate(
+        &json,
+        idx,
+        &pick::flight_name(flight),
+        &format!("ai:{}", p.model),
+    )?;
     for w in warn {
         say(&format!("note: {w}"));
     }
     let path = pick::write(flight, &file)?;
     let _ = std::fs::remove_file(pending_path(flight));
-    say(&format!("Wrote {} (batch price, about ${cost:.3}).", path.display()));
+    say(&format!(
+        "Wrote {} (batch price, about ${cost:.3}).",
+        path.display()
+    ));
     Ok(true)
 }
 
 const ASK_SYSTEM: &str = "You look at contact sheets of drone video for a small aerial photography company and answer the editor's question. Each sheet is a grid of frames with small labels (time, height in feet, speed in mph, camera heading, gimbal tilt, sharpness, camera move) over strips of speed, tilt and jitter. Answer only from what you can see and from those numbers. Say which clip and time (or frame number) you mean. If the pictures do not show enough to answer, say so. Be brief and plain. Never name the drone maker or model.";
 
 /// Send sheets with a question; returns the answer.
-pub fn ask(cfg: &Config, home: &Path, client: &Client, model: &str, sheets: &[(String, PathBuf)], question: &str, say: &dyn Fn(&str)) -> Result<String> {
+pub fn ask(
+    cfg: &Config,
+    home: &Path,
+    client: &Client,
+    model: &str,
+    sheets: &[(String, PathBuf)],
+    question: &str,
+    say: &dyn Fn(&str),
+) -> Result<String> {
     let mut blocks = Vec::new();
     for (label, p) in sheets {
         blocks.push(Block::Text(label.clone()));
         blocks.push(prepare_image(p)?);
     }
     blocks.push(Block::Text(format!("Question: {question}")));
-    let req = Req { model: model.into(), max_tokens: 1500, system: ASK_SYSTEM.into(), blocks, tool: None };
+    let req = Req {
+        model: model.into(),
+        max_tokens: 1500,
+        system: ASK_SYSTEM.into(),
+        blocks,
+        tool: None,
+    };
     let (exp, worst) = estimate(&req, false);
-    say(&format!("Asking {model} about {} picture(s), estimated ${exp:.3}.", sheets.len()));
-    budget::guard(home, &budget::month_now(), worst, cfg.ai_monthly_budget, cfg.ai_per_run_budget)?;
+    say(&format!(
+        "Asking {model} about {} picture(s), estimated ${exp:.3}.",
+        sheets.len()
+    ));
+    budget::guard(
+        home,
+        &budget::month_now(),
+        worst,
+        cfg.ai_monthly_budget,
+        cfg.ai_per_run_budget,
+    )?;
     let reply = client.send(&req)?;
     budget::log(home, model, "ask", &reply.usage, false)?;
     if reply.text.trim().is_empty() {
@@ -203,7 +336,11 @@ pub fn ask(cfg: &Config, home: &Path, client: &Client, model: &str, sheets: &[(S
 pub(crate) fn client_if_enabled(cfg: &Config) -> Result<Client, String> {
     let found = key::find();
     if !super::enabled(cfg, found.is_some()) {
-        return Err(if cfg.ai == "off" { "the AI helper is off (dji-offload set ai on)".into() } else { "no API key (dji-offload set anthropic-key)".into() });
+        return Err(if cfg.ai == "off" {
+            "the AI helper is off (dji-offload set ai on)".into()
+        } else {
+            "no API key (dji-offload set anthropic-key)".into()
+        });
     }
     match found {
         Some((k, _)) => Ok(Client::new(&k)),
@@ -222,7 +359,9 @@ pub(crate) fn load_or_build_index(env: &crate::ShotEnv) -> Result<ShotIndex> {
     eprintln!("Indexing the shots of {} first…", env.dir.display());
     env.notes();
     let aim = env.aim();
-    let i = crate::shots::index_flight(&env.dir, &env.opts(aim.as_ref(), false), &|n| eprintln!("  {n}"));
+    let i = crate::shots::index_flight(&env.dir, &env.opts(aim.as_ref(), false), &|n| {
+        eprintln!("  {n}")
+    });
     i.save(&env.dir)?;
     Ok(i)
 }
@@ -232,10 +371,21 @@ pub(crate) fn sheet_labels(written: &[PathBuf]) -> Vec<(String, PathBuf)> {
         .iter()
         .take(pick::MAX_SHEETS + 1)
         .map(|p| {
-            let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let name = n.trim_end_matches(".see.jpg").trim_end_matches(".jpg").to_string();
+            let n = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let name = n
+                .trim_end_matches(".see.jpg")
+                .trim_end_matches(".jpg")
+                .to_string();
             if n == "flight.see.jpg" {
-                ("Flight overview (one row per clip, 8 frames each, shots underneath):".to_string(), p.clone())
+                (
+                    "Flight overview (one row per clip, 8 frames each, shots underneath):"
+                        .to_string(),
+                    p.clone(),
+                )
             } else {
                 (format!("Contact sheet for clip {name}:"), p.clone())
             }
@@ -255,7 +405,11 @@ fn heuristic_pick(flight: &Path, idx: &ShotIndex) -> Result<()> {
     let f = pick::heuristic_for_secs(idx, &pick::flight_name(flight), crate::ai::pick::FILL_SECS);
     let path = pick::write(flight, &f)?;
     println!("{}", path.display());
-    eprintln!("Picked {} shots and {} stills by score (heuristic, no AI).", f.picks.len(), f.stills.len());
+    eprintln!(
+        "Picked {} shots and {} stills by score (heuristic, no AI).",
+        f.picks.len(),
+        f.stills.len()
+    );
     Ok(())
 }
 
@@ -278,7 +432,14 @@ pub fn run_pick(a: &PickArgs) -> Result<()> {
     };
     let model = super::resolve_model(&cfg, a.model.as_deref().unwrap_or("smart"));
     let aim = env.aim();
-    let written = crate::see::run(&crate::see::Opts { target: env.dir.clone(), out: None, index: env.opts(aim.as_ref(), false) }, &|l| eprintln!("{l}"))?;
+    let written = crate::see::run(
+        &crate::see::Opts {
+            target: env.dir.clone(),
+            out: None,
+            index: env.opts(aim.as_ref(), false),
+        },
+        &|l| eprintln!("{l}"),
+    )?;
     let job = PickJob {
         flight: &env.dir,
         idx: &idx,
@@ -287,10 +448,16 @@ pub fn run_pick(a: &PickArgs) -> Result<()> {
         home: &home,
         taste: std::fs::read_to_string(taste_path(&home)).ok(),
     };
-    match pick_ai(&job, &client, &model, a.dry_run, a.batch, &|l| eprintln!("{l}")) {
+    match pick_ai(&job, &client, &model, a.dry_run, a.batch, &|l| {
+        eprintln!("{l}")
+    }) {
         Ok(Some((path, f))) => {
             println!("{}", path.display());
-            eprintln!("Picked {} shots and {} stills with {model}.", f.picks.len(), f.stills.len());
+            eprintln!(
+                "Picked {} shots and {} stills with {model}.",
+                f.picks.len(),
+                f.stills.len()
+            );
             Ok(())
         }
         Ok(None) => Ok(()),
@@ -310,7 +477,8 @@ pub fn run_batch_collect(flight: &Path) -> Result<()> {
     let home = state_dir()?;
     let c = client_if_enabled(&cfg).map_err(|e| anyhow::anyhow!(e))?;
     let dir = pick_dir(flight)?;
-    let idx = ShotIndex::load(&dir).context("no shot index for this flight; run `dji-offload shots` first")?;
+    let idx = ShotIndex::load(&dir)
+        .context("no shot index for this flight; run `dji-offload shots` first")?;
     if batch_collect(&dir, &idx, &home, &c, &|l| eprintln!("{l}"))? {
         println!("{}", pick::picks_path(&dir).display());
     }
@@ -334,7 +502,9 @@ pub fn run_ask(written: &[PathBuf], question: &str, model: Option<&str>) -> Resu
     let client = client_if_enabled(&cfg).map_err(|e| anyhow::anyhow!(e))?;
     let model = super::resolve_model(&cfg, model.unwrap_or("fast"));
     let sheets = sheet_labels(written);
-    let answer = ask(&cfg, &home, &client, &model, &sheets, question, &|l| eprintln!("{l}"))?;
+    let answer = ask(&cfg, &home, &client, &model, &sheets, question, &|l| {
+        eprintln!("{l}")
+    })?;
     println!("{answer}");
     Ok(())
 }

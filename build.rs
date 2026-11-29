@@ -13,13 +13,24 @@ fn main() {
     // ---- help pages: one include_str! per file, sorted by name ----
     let dir = root.join("docs").join("help");
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "md"))
+                .collect()
+        })
         .unwrap_or_default();
     files.sort();
-    let mut table = String::from("/// (file stem, markdown), generated from docs/help by build.rs.\npub const PAGES: &[(&str, &str)] = &[\n");
+    let mut table = String::from(
+        "/// (file stem, markdown), generated from docs/help by build.rs.\npub const PAGES: &[(&str, &str)] = &[\n",
+    );
     for f in &files {
         let stem = f.file_stem().unwrap().to_string_lossy();
-        table.push_str(&format!("    ({:?}, include_str!({:?})),\n", stem, f.display().to_string()));
+        table.push_str(&format!(
+            "    ({:?}, include_str!({:?})),\n",
+            stem,
+            f.display().to_string()
+        ));
     }
     table.push_str("];\n");
     fs::write(out.join("help_pages.rs"), table).expect("write help_pages.rs");

@@ -110,10 +110,18 @@ fn lerp_angle(a: f64, b: f64, w: f64) -> f64 {
 
 fn row(line: &str, c: &Cols) -> Option<LogSample> {
     let f: Vec<&str> = line.split(',').collect();
-    let num = |i: usize| f.get(i)?.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    let num = |i: usize| {
+        f.get(i)?
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
     let opt = |i: Option<usize>| i.and_then(num);
     let (lat, lon) = match (opt(c.lat), opt(c.lon)) {
-        (Some(la), Some(lo)) if crate::coverage::valid_fix(la, lo).is_some() => (Some(la), Some(lo)),
+        (Some(la), Some(lo)) if crate::coverage::valid_fix(la, lo).is_some() => {
+            (Some(la), Some(lo))
+        }
         _ => (None, None),
     };
     Some(LogSample {
@@ -131,7 +139,13 @@ fn row(line: &str, c: &Cols) -> Option<LogSample> {
 fn lerp_opt(a: Option<f64>, b: Option<f64>, w: f64) -> Option<f64> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a + (b - a) * w),
-        (a, b) => if w < 0.5 { a.or(b) } else { b.or(a) },
+        (a, b) => {
+            if w < 0.5 {
+                a.or(b)
+            } else {
+                b.or(a)
+            }
+        }
     }
 }
 
@@ -139,7 +153,11 @@ impl LogSample {
     fn row(&self) -> LogRow {
         LogRow {
             utc: self.utc,
-            pointing: Pointing { gimbal_pitch: self.pitch, gimbal_yaw: self.gyaw, heading: self.heading },
+            pointing: Pointing {
+                gimbal_pitch: self.pitch,
+                gimbal_yaw: self.gyaw,
+                heading: self.heading,
+            },
             lat: self.lat,
             lon: self.lon,
             height_m: self.height,
@@ -165,7 +183,10 @@ impl LogTrack {
     /// First and last sample time (UTC unix seconds).
     #[cfg(test)]
     fn span(&self) -> (f64, f64) {
-        (self.samples[0].utc, self.samples[self.samples.len() - 1].utc)
+        (
+            self.samples[0].utc,
+            self.samples[self.samples.len() - 1].utc,
+        )
     }
 
     /// Pointing at `utc` (unix seconds): interpolated between the two samples
@@ -183,7 +204,9 @@ impl LogTrack {
         let next = s.get(hi).copied();
         let near = |x: &LogSample| (x.utc - utc).abs() <= MAX_GAP_S;
         match (prev, next) {
-            (Some(a), Some(b)) if near(&a) && near(&b) && b.utc - a.utc <= MAX_BRACKET_S && b.utc > a.utc => {
+            (Some(a), Some(b))
+                if near(&a) && near(&b) && b.utc - a.utc <= MAX_BRACKET_S && b.utc > a.utc =>
+            {
                 let w = (utc - a.utc) / (b.utc - a.utc);
                 Some(LogRow {
                     utc,
@@ -253,10 +276,19 @@ impl LogLookup {
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|e| e == "csv"))
-            .filter_map(|path| Some(Entry { span: csv_span(&path)?, path, track: OnceCell::new() }))
+            .filter_map(|path| {
+                Some(Entry {
+                    span: csv_span(&path)?,
+                    path,
+                    track: OnceCell::new(),
+                })
+            })
             .collect();
         entries.sort_by(|a, b| a.span.0.total_cmp(&b.span.0));
-        LogLookup { entries, offset_min }
+        LogLookup {
+            entries,
+            offset_min,
+        }
     }
 
     /// A lookup over logs already in memory.
@@ -268,10 +300,17 @@ impl LogLookup {
                 let cell = OnceCell::new();
                 let span = t.span();
                 let _ = cell.set(Some(t));
-                Entry { path: PathBuf::new(), span, track: cell }
+                Entry {
+                    path: PathBuf::new(),
+                    span,
+                    track: cell,
+                }
             })
             .collect();
-        LogLookup { entries, offset_min }
+        LogLookup {
+            entries,
+            offset_min,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -295,7 +334,11 @@ impl LogLookup {
             .iter()
             .filter(|e| e.span.0 - MAX_GAP_S <= utc && utc <= e.span.1 + MAX_GAP_S)
             .find_map(|e| {
-                let track = e.track.get_or_init(|| fs::read_to_string(&e.path).ok().and_then(|t| LogTrack::from_csv(&t)));
+                let track = e.track.get_or_init(|| {
+                    fs::read_to_string(&e.path)
+                        .ok()
+                        .and_then(|t| LogTrack::from_csv(&t))
+                });
                 track.as_ref()?.row_at(utc)
             })
     }
@@ -319,16 +362,30 @@ mod tests {
     const T0: i64 = 1_700_000_000;
 
     fn csv(rows: &[(f64, f64, f64, f64)]) -> String {
-        let mut s = String::from("t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n");
+        let mut s = String::from(
+            "t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n",
+        );
         for (i, (utc, p, gy, h)) in rows.iter().enumerate() {
-            s += &format!("{:.1},31.91,-110.01,10.0,1.00,90,0,0,0,0,{utc:.2},{p:.1},{gy:.1},{h:.1}\n", i as f64 / 10.0);
+            s += &format!(
+                "{:.1},31.91,-110.01,10.0,1.00,90,0,0,0,0,{utc:.2},{p:.1},{gy:.1},{h:.1}\n",
+                i as f64 / 10.0
+            );
         }
         s
     }
 
     fn ramp() -> Vec<(f64, f64, f64, f64)> {
         // pitch -10 -> -20 over a second, gimbal yaw 350 -> 10 (through north)
-        (0..=10).map(|i| (T0 as f64 + i as f64 / 10.0, -10.0 - i as f64, 350.0 + 2.0 * i as f64, 20.0)).collect()
+        (0..=10)
+            .map(|i| {
+                (
+                    T0 as f64 + i as f64 / 10.0,
+                    -10.0 - i as f64,
+                    350.0 + 2.0 * i as f64,
+                    20.0,
+                )
+            })
+            .collect()
     }
 
     #[test]
@@ -379,12 +436,22 @@ mod tests {
         assert_eq!(r.pointing.gimbal_pitch, -5.0);
         // a zero fix is not a position
         let zero = "utc,lat,lon,gimbal_pitch,gimbal_yaw,heading\n1700000000.0,0,0,-5,10,10\n";
-        assert_eq!(LogTrack::from_csv(zero).unwrap().row_at(T0 as f64).unwrap().lat, None);
+        assert_eq!(
+            LogTrack::from_csv(zero)
+                .unwrap()
+                .row_at(T0 as f64)
+                .unwrap()
+                .lat,
+            None
+        );
     }
 
     #[test]
     fn a_gap_in_the_log_is_not_bridged() {
-        let rows = vec![(T0 as f64, -10.0, 0.0, 0.0), (T0 as f64 + 3.0, -20.0, 0.0, 0.0)];
+        let rows = vec![
+            (T0 as f64, -10.0, 0.0, 0.0),
+            (T0 as f64 + 3.0, -20.0, 0.0, 0.0),
+        ];
         let t = LogTrack::from_csv(&csv(&rows)).unwrap();
         assert_eq!(t.at(T0 as f64 + 0.4).unwrap().gimbal_pitch, -10.0);
         assert!(t.at(T0 as f64 + 1.5).is_none());
@@ -393,7 +460,11 @@ mod tests {
 
     #[test]
     fn repeated_timestamps_do_not_divide_by_zero() {
-        let rows = vec![(T0 as f64, -10.0, 5.0, 5.0), (T0 as f64, -12.0, 5.0, 5.0), (T0 as f64 + 0.1, -14.0, 5.0, 5.0)];
+        let rows = vec![
+            (T0 as f64, -10.0, 5.0, 5.0),
+            (T0 as f64, -12.0, 5.0, 5.0),
+            (T0 as f64 + 0.1, -14.0, 5.0, 5.0),
+        ];
         let t = LogTrack::from_csv(&csv(&rows)).unwrap();
         let p = t.at(T0 as f64).unwrap();
         assert!(p.gimbal_pitch.is_finite());
@@ -403,7 +474,9 @@ mod tests {
     fn local_camera_time_maps_through_the_offset() {
         let l = LogLookup::from_tracks(vec![LogTrack::from_csv(&csv(&ramp())).unwrap()], -420);
         // T0 is 22:13:20 UTC = 15:13:20 local at UTC-7
-        let local = NaiveDateTime::parse_from_str("2023-11-14 15:13:20.550", "%Y-%m-%d %H:%M:%S%.f").unwrap();
+        let local =
+            NaiveDateTime::parse_from_str("2023-11-14 15:13:20.550", "%Y-%m-%d %H:%M:%S%.f")
+                .unwrap();
         assert!((l.local_to_utc(local) - (T0 as f64 + 0.55)).abs() < 1e-6);
         let p = l.at_local(local).unwrap();
         assert!((p.gimbal_pitch - -15.5).abs() < 1e-6);
@@ -416,7 +489,10 @@ mod tests {
     fn opens_a_decoded_folder_and_picks_the_log_by_time() {
         let d = tempfile::tempdir().unwrap();
         let a = csv(&ramp());
-        let later: Vec<_> = ramp().into_iter().map(|(u, p, g, h)| (u + 3600.0, p - 50.0, g, h)).collect();
+        let later: Vec<_> = ramp()
+            .into_iter()
+            .map(|(u, p, g, h)| (u + 3600.0, p - 50.0, g, h))
+            .collect();
         fs::write(d.path().join("FlightRecord_a.csv"), a).unwrap();
         fs::write(d.path().join("FlightRecord_b.csv"), csv(&later)).unwrap();
         fs::write(d.path().join("old.csv"), "t_s,lat,lon\n0.0,1,2\n").unwrap();

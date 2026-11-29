@@ -65,7 +65,11 @@ impl Offloader<'_> {
                     needed = true;
                 }
             }
-            if needed { pending.push(f) } else { sum.skipped += 1 }
+            if needed {
+                pending.push(f)
+            } else {
+                sum.skipped += 1
+            }
         }
         self.ui.emit(Event::DroneFound {
             model: src.model.clone(),
@@ -74,10 +78,18 @@ impl Offloader<'_> {
             new_files: pending.len(),
             new_bytes: pending.iter().map(|f| f.size).sum(),
         });
-        self.log(format!("{}: {} files on the drone, {} new", src.model, files.len(), pending.len()));
+        self.log(format!(
+            "{}: {} files on the drone, {} new",
+            src.model,
+            files.len(),
+            pending.len()
+        ));
         if pending.is_empty() {
             sum.nothing_new = true;
-            self.ui.emit(Event::NothingNew { model: src.model.clone(), files_on_drone: files.len() });
+            self.ui.emit(Event::NothingNew {
+                model: src.model.clone(),
+                files_on_drone: files.len(),
+            });
             return Ok(sum);
         }
 
@@ -103,8 +115,11 @@ impl Offloader<'_> {
         }
         // Positions of the new files: they split flights that move between properties.
         let fresh_gps: Vec<Option<(f64, f64)>> = fresh.iter().map(|f| media::gps(f)).collect();
-        let items: Vec<flights::Item> =
-            fresh.iter().zip(&fresh_gps).map(|(f, &pos)| flights::Item { time: f.taken, pos }).collect();
+        let items: Vec<flights::Item> = fresh
+            .iter()
+            .zip(&fresh_gps)
+            .map(|(f, &pos)| flights::Item { time: f.taken, pos })
+            .collect();
         let mut anchors: Vec<Option<(f64, f64)>> = places.iter().map(|p| p.centre).collect();
         let idx = flights::assign_geo(
             &mut known,
@@ -130,7 +145,11 @@ impl Offloader<'_> {
             let pts = fixes.get(&i).cloned().unwrap_or_default();
             let newer = match self.lookup {
                 Some(l) => l.place(&pts)?,
-                None => Place { centre: crate::geo::centre(&pts), geotagged: pts.len(), ..Place::default() },
+                None => Place {
+                    centre: crate::geo::centre(&pts),
+                    geotagged: pts.len(),
+                    ..Place::default()
+                },
             };
             places[i] = places[i].merge(&newer);
             if known[i].folder.is_none() {
@@ -151,8 +170,11 @@ impl Offloader<'_> {
             self.ledger.commit()?;
         }
 
-        let by_key: BTreeMap<FlightKey, usize> =
-            known.iter().enumerate().map(|(i, f)| ((f.date, f.num), i)).collect();
+        let by_key: BTreeMap<FlightKey, usize> = known
+            .iter()
+            .enumerate()
+            .map(|(i, f)| ((f.date, f.num), i))
+            .collect();
         let folder_of = |k: &FlightKey| -> Option<(PathBuf, usize)> {
             let i = *by_key.get(k)?;
             let f = &known[i];
@@ -169,7 +191,8 @@ impl Offloader<'_> {
                 .filter(|f| assigned.get(&f.key()).and_then(|k| by_key.get(k)) == Some(&i))
                 .collect();
             let info = self.flight_info(infos.len(), &known[i], &places[i], &mine);
-            sum.flight_infos.insert((known[i].date, known[i].num), info.clone());
+            sum.flight_infos
+                .insert((known[i].date, known[i].num), info.clone());
             infos.push(info);
         }
         self.ui.emit(Event::Flights { flights: infos });
@@ -192,7 +215,11 @@ impl Offloader<'_> {
                     }
                 }
             }
-            self.ui.emit(Event::CopyStart { destinations: destination_infos(self.cfg, &self.dests), total_files, total_bytes });
+            self.ui.emit(Event::CopyStart {
+                destinations: destination_infos(self.cfg, &self.dests),
+                total_files,
+                total_bytes,
+            });
         }
         let mut written: BTreeSet<(usize, usize)> = BTreeSet::new(); // (dest, flight)
         for (di, dest) in self.dests.iter().enumerate() {
@@ -203,10 +230,11 @@ impl Offloader<'_> {
                 }
             }
             if !self.dry_run
-                && let Some(msg) = crate::space::shortfall(dest, needed) {
-                    sum.errors.push(msg);
-                    continue;
-                }
+                && let Some(msg) = crate::space::shortfall(dest, needed)
+            {
+                sum.errors.push(msg);
+                continue;
+            }
             for f in &pending {
                 if self.ledger.is_copied(&dest_keys[di], &f.key())? {
                     continue;
@@ -218,34 +246,46 @@ impl Offloader<'_> {
                 let rel = rel_dir.join(&f.name);
                 sum.folders.insert(rel_dir.display().to_string());
                 if self.dry_run {
-                    self.log(format!("would copy {} -> {}", f.name, dest.join(&rel).display()));
+                    self.log(format!(
+                        "would copy {} -> {}",
+                        f.name,
+                        dest.join(&rel).display()
+                    ));
                     continue;
                 }
                 let flight_ix = info_index.get(&fi).copied().unwrap_or(0);
                 let mut last_sent: Option<(std::time::Instant, Phase)> = None;
                 let base_bytes = done_bytes;
                 let ui = self.ui;
-                let result = copy_verified_with(&f.path, &dest.join(&rel), &mut |phase, pass_done, pass_total| {
-                    // At most ~4 events a second, plus the first of each pass.
-                    let now = std::time::Instant::now();
-                    if let Some((t, p)) = last_sent
-                        && p == phase
-                        && now.duration_since(t) < PROGRESS_EVERY
-                    {
-                        return;
-                    }
-                    last_sent = Some((now, phase));
-                    ui.emit(Event::CopyProgress {
-                        dest: di,
-                        flight: flight_ix,
-                        name: f.name.clone(),
-                        phase: if phase == Phase::Copy { CopyPhase::Copy } else { CopyPhase::Check },
-                        pass_done,
-                        pass_total,
-                        file_bytes: f.size,
-                        done_bytes: base_bytes,
-                    });
-                });
+                let result = copy_verified_with(
+                    &f.path,
+                    &dest.join(&rel),
+                    &mut |phase, pass_done, pass_total| {
+                        // At most ~4 events a second, plus the first of each pass.
+                        let now = std::time::Instant::now();
+                        if let Some((t, p)) = last_sent
+                            && p == phase
+                            && now.duration_since(t) < PROGRESS_EVERY
+                        {
+                            return;
+                        }
+                        last_sent = Some((now, phase));
+                        ui.emit(Event::CopyProgress {
+                            dest: di,
+                            flight: flight_ix,
+                            name: f.name.clone(),
+                            phase: if phase == Phase::Copy {
+                                CopyPhase::Copy
+                            } else {
+                                CopyPhase::Check
+                            },
+                            pass_done,
+                            pass_total,
+                            file_bytes: f.size,
+                            done_bytes: base_bytes,
+                        });
+                    },
+                );
                 match result {
                     Ok(out) => {
                         let hash = match out {
@@ -259,14 +299,20 @@ impl Offloader<'_> {
                                 h
                             }
                         };
-                        self.ledger.record_copy(&dest_keys[di], &f.key(), &rel.display().to_string(), &hash)?;
+                        self.ledger.record_copy(
+                            &dest_keys[di],
+                            &f.key(),
+                            &rel.display().to_string(),
+                            &hash,
+                        )?;
                         written.insert((di, fi));
                         if unique.insert(f.key()) {
                             unique_bytes += f.size;
                         }
                         done_files += 1;
                         done_bytes += f.size;
-                        let (lat, lon, yaw, alt_m) = *geo_cache.entry(f.key()).or_insert_with(|| position(f));
+                        let (lat, lon, yaw, alt_m) =
+                            *geo_cache.entry(f.key()).or_insert_with(|| position(f));
                         self.ui.emit(Event::FileDone {
                             dest: di,
                             flight: info_index.get(&fi).copied().unwrap_or(0),
@@ -284,7 +330,11 @@ impl Offloader<'_> {
                     Err(e) => {
                         let error = format!("{e:#}");
                         failed += 1;
-                        self.ui.emit(Event::FileFailed { dest: di, name: f.name.clone(), error: error.clone() });
+                        self.ui.emit(Event::FileFailed {
+                            dest: di,
+                            name: f.name.clone(),
+                            error: error.clone(),
+                        });
                         sum.errors.push(format!("{}: {error}", f.name));
                     }
                 }
@@ -298,19 +348,28 @@ impl Offloader<'_> {
         }
 
         // 4. Summaries.
-        let source_note = self.lookup.and_then(|l| l.updated()).map(|u| u.chars().take(10).collect::<String>());
+        let source_note = self
+            .lookup
+            .and_then(|l| l.updated())
+            .map(|u| u.chars().take(10).collect::<String>());
         for &(di, fi) in &written {
             if di == 0 {
                 let f = &known[fi];
-                let dir = self.dests[0].join(f.date.to_string()).join(f.folder.clone().unwrap_or_default());
+                let dir = self.dests[0]
+                    .join(f.date.to_string())
+                    .join(f.folder.clone().unwrap_or_default());
                 sum.touched.push((f.clone(), places[fi].clone(), dir));
             }
         }
         for (di, fi) in written {
             let f = &known[fi];
-            let dir = self.dests[di].join(f.date.to_string()).join(f.folder.clone().unwrap_or_default());
-            if let Err(e) = report::write(&dir, f, &places[fi], &src.model, source_note.as_deref()) {
-                sum.errors.push(format!("shoot-info.txt in {}: {e:#}", dir.display()));
+            let dir = self.dests[di]
+                .join(f.date.to_string())
+                .join(f.folder.clone().unwrap_or_default());
+            if let Err(e) = report::write(&dir, f, &places[fi], &src.model, source_note.as_deref())
+            {
+                sum.errors
+                    .push(format!("shoot-info.txt in {}: {e:#}", dir.display()));
             }
         }
         if !self.dry_run {
@@ -333,7 +392,13 @@ impl Offloader<'_> {
         self.ui.emit(Event::Log { line });
     }
 
-    fn flight_info(&self, index: usize, f: &Flight, place: &Place, files: &[&&MediaFile]) -> FlightInfo {
+    fn flight_info(
+        &self,
+        index: usize,
+        f: &Flight,
+        place: &Place,
+        files: &[&&MediaFile],
+    ) -> FlightInfo {
         let main = place.main();
         let parcel_rings = match (self.lookup, main) {
             (Some(l), Some(p)) => l.geometry(&p.apn).ok().flatten().unwrap_or_default(),
@@ -347,11 +412,20 @@ impl Offloader<'_> {
             end: f.end.format("%H:%M").to_string(),
             photos: files.iter().filter(|m| m.is_photo()).count(),
             videos: files.iter().filter(|m| m.is_video()).count(),
-            other: files.iter().filter(|m| !m.is_photo() && !m.is_video()).count(),
+            other: files
+                .iter()
+                .filter(|m| !m.is_photo() && !m.is_video())
+                .count(),
             bytes: files.iter().map(|m| m.size).sum(),
-            folder: format!("{}/{}", f.date, f.folder.clone().unwrap_or_else(|| f.default_folder())),
+            folder: format!(
+                "{}/{}",
+                f.date,
+                f.folder.clone().unwrap_or_else(|| f.default_folder())
+            ),
             apn: main.map(|p| p.apn.clone()),
-            address: main.and_then(|p| p.situs.as_deref()).map(crate::geo::title_case),
+            address: main
+                .and_then(|p| p.situs.as_deref())
+                .map(crate::geo::title_case),
             acres: main.and_then(|p| p.acres),
             city: place.city.clone(),
             county: self.lookup.is_some().then(|| "Cochise County".to_string()),
@@ -404,7 +478,11 @@ pub fn destination_infos(cfg: &Config, dests: &[PathBuf]) -> Vec<Destination> {
     dests
         .iter()
         .enumerate()
-        .map(|(i, d)| Destination { label: dest_label(cfg, i, d), path: d.display().to_string(), is_backup: i > 0 })
+        .map(|(i, d)| Destination {
+            label: dest_label(cfg, i, d),
+            path: d.display().to_string(),
+            is_backup: i > 0,
+        })
         .collect()
 }
 
@@ -428,7 +506,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vols = tmp.path().join("Volumes");
         let home = tmp.path().join("Drone");
-        let cfg = Config { destination: home.clone(), volumes_root: vols.clone(), ..Config::default() };
+        let cfg = Config {
+            destination: home.clone(),
+            volumes_root: vols.clone(),
+            ..Config::default()
+        };
         let ledger = Ledger::open(&tmp.path().join("ledger.db")).unwrap();
         let lookup = parcel_db(tmp.path());
         let ui = RecordingUi::default();
@@ -444,39 +526,102 @@ mod tests {
         );
         let day = home.join("2026-04-28");
         let dirs = |p: &std::path::Path| {
-            let mut v: Vec<String> =
-                fs::read_dir(p).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+            let mut v: Vec<String> = fs::read_dir(p)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect();
             v.sort();
             v
         };
-        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: Some(&lookup), dests: vec![home.clone()], dry_run: false, ui: &ui };
+        let mut off = Offloader {
+            cfg: &cfg,
+            ledger: &ledger,
+            lookup: Some(&lookup),
+            dests: vec![home.clone()],
+            dry_run: false,
+            ui: &ui,
+        };
         let s = off.run(&src).unwrap();
         assert!(s.errors.is_empty(), "{:?}", s.errors);
         let d = dirs(&day);
         assert_eq!(d.len(), 2, "{d:?}");
         assert!(d[0].starts_with("Flight-1_1827_APN-999-12-345A"), "{d:?}");
-        assert!(day.join(&d[0]).join("DJI_20260428182706_0001_D.SRT").exists(), "sidecar follows its clip");
-        assert!(day.join(&d[1]).join("DJI_20260428182906_0002_D.SRT").exists());
+        assert!(
+            day.join(&d[0])
+                .join("DJI_20260428182706_0001_D.SRT")
+                .exists(),
+            "sidecar follows its clip"
+        );
+        assert!(
+            day.join(&d[1])
+                .join("DJI_20260428182906_0002_D.SRT")
+                .exists()
+        );
 
         // Next plug-in: a clip still at the second spot joins that flight; one
         // back at the first spot rejoins the first.
-        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428183106_0003_D.MP4"), b"video-3").unwrap();
-        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428183106_0003_D.SRT"), srt(31.9236, -110.0101)).unwrap();
-        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428183306_0004_D.MP4"), b"video-4").unwrap();
-        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428183306_0004_D.SRT"), srt(31.9101, -110.0100)).unwrap();
-        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: Some(&lookup), dests: vec![home.clone()], dry_run: false, ui: &ui };
+        fs::write(
+            src.mount.join("DCIM/DJI_001/DJI_20260428183106_0003_D.MP4"),
+            b"video-3",
+        )
+        .unwrap();
+        fs::write(
+            src.mount.join("DCIM/DJI_001/DJI_20260428183106_0003_D.SRT"),
+            srt(31.9236, -110.0101),
+        )
+        .unwrap();
+        fs::write(
+            src.mount.join("DCIM/DJI_001/DJI_20260428183306_0004_D.MP4"),
+            b"video-4",
+        )
+        .unwrap();
+        fs::write(
+            src.mount.join("DCIM/DJI_001/DJI_20260428183306_0004_D.SRT"),
+            srt(31.9101, -110.0100),
+        )
+        .unwrap();
+        let mut off = Offloader {
+            cfg: &cfg,
+            ledger: &ledger,
+            lookup: Some(&lookup),
+            dests: vec![home.clone()],
+            dry_run: false,
+            ui: &ui,
+        };
         let s = off.run(&src).unwrap();
         assert!(s.errors.is_empty(), "{:?}", s.errors);
         assert_eq!(dirs(&day), d, "no new flight folders");
-        assert!(day.join(&d[1]).join("DJI_20260428183106_0003_D.MP4").exists());
-        assert!(day.join(&d[0]).join("DJI_20260428183306_0004_D.MP4").exists());
+        assert!(
+            day.join(&d[1])
+                .join("DJI_20260428183106_0003_D.MP4")
+                .exists()
+        );
+        assert!(
+            day.join(&d[0])
+                .join("DJI_20260428183306_0004_D.MP4")
+                .exists()
+        );
 
         // With splitting off, a fresh day stays one flight.
-        let cfg0 = Config { flight_split_meters: 0, ..cfg.clone() };
+        let cfg0 = Config {
+            flight_split_meters: 0,
+            ..cfg.clone()
+        };
         let ledger0 = Ledger::open(&tmp.path().join("ledger0.db")).unwrap();
         let home0 = tmp.path().join("Drone0");
-        let cfg0 = Config { destination: home0.clone(), ..cfg0 };
-        let mut off = Offloader { cfg: &cfg0, ledger: &ledger0, lookup: Some(&lookup), dests: vec![home0.clone()], dry_run: false, ui: &ui };
+        let cfg0 = Config {
+            destination: home0.clone(),
+            ..cfg0
+        };
+        let mut off = Offloader {
+            cfg: &cfg0,
+            ledger: &ledger0,
+            lookup: Some(&lookup),
+            dests: vec![home0.clone()],
+            dry_run: false,
+            ui: &ui,
+        };
         off.run(&src).unwrap();
         assert_eq!(dirs(&home0.join("2026-04-28")).len(), 1);
     }
@@ -486,7 +631,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vols = tmp.path().join("Volumes");
         let home = tmp.path().join("Drone");
-        let cfg = Config { destination: home.clone(), volumes_root: vols.clone(), ..Config::default() };
+        let cfg = Config {
+            destination: home.clone(),
+            volumes_root: vols.clone(),
+            ..Config::default()
+        };
         let ledger = Ledger::open(&tmp.path().join("ledger.db")).unwrap();
         let lookup = parcel_db(tmp.path());
         let ui = RecordingUi::default();
@@ -496,13 +645,23 @@ mod tests {
             &vols,
             &[
                 ("DJI_20260428182706_0001_D.MP4", b"video-1"),
-                ("DJI_20260428182706_0001_D.SRT", &srt(31.912345, -110.012345)),
+                (
+                    "DJI_20260428182706_0001_D.SRT",
+                    &srt(31.912345, -110.012345),
+                ),
                 ("DJI_20260428182706_0001_D.LRF", b"preview"),
                 ("DJI_20260428183000_0002_D.JPG", b"photo-2"),
                 ("DJI_20260428190500_0003_D.JPG", b"photo-3"),
             ],
         );
-        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: Some(&lookup), dests: vec![home.clone()], dry_run: false, ui: &ui };
+        let mut off = Offloader {
+            cfg: &cfg,
+            ledger: &ledger,
+            lookup: Some(&lookup),
+            dests: vec![home.clone()],
+            dry_run: false,
+            ui: &ui,
+        };
         let s = off.run(&src).unwrap();
         assert!(s.errors.is_empty(), "{:?}", s.errors);
         assert_eq!(s.copied, 4); // LRF skipped
@@ -510,16 +669,38 @@ mod tests {
         assert!(f1.join("DJI_20260428182706_0001_D.MP4").exists());
         assert!(f1.join("DJI_20260428183000_0002_D.JPG").exists());
         assert!(!f1.join("DJI_20260428182706_0001_D.LRF").exists());
-        assert!(home.join("2026-04-28/Flight-2_1905/DJI_20260428190500_0003_D.JPG").exists());
+        assert!(
+            home.join("2026-04-28/Flight-2_1905/DJI_20260428190500_0003_D.JPG")
+                .exists()
+        );
         let info = fs::read_to_string(f1.join("shoot-info.txt")).unwrap();
-        assert!(info.contains("999-12-345A") && info.contains("100 Example Rd") && info.contains("Unincorporated"), "{info}");
+        assert!(
+            info.contains("999-12-345A")
+                && info.contains("100 Example Rd")
+                && info.contains("Unincorporated"),
+            "{info}"
+        );
 
         // Plug in again after another flight: only the new file moves, into Flight-3.
-        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428194000_0004_D.JPG"), b"photo-4").unwrap();
-        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: Some(&lookup), dests: vec![home.clone()], dry_run: false, ui: &ui };
+        fs::write(
+            src.mount.join("DCIM/DJI_001/DJI_20260428194000_0004_D.JPG"),
+            b"photo-4",
+        )
+        .unwrap();
+        let mut off = Offloader {
+            cfg: &cfg,
+            ledger: &ledger,
+            lookup: Some(&lookup),
+            dests: vec![home.clone()],
+            dry_run: false,
+            ui: &ui,
+        };
         let s = off.run(&src).unwrap();
         assert_eq!((s.copied, s.skipped), (1, 4));
-        assert!(home.join("2026-04-28/Flight-3_1940/DJI_20260428194000_0004_D.JPG").exists());
+        assert!(
+            home.join("2026-04-28/Flight-3_1940/DJI_20260428194000_0004_D.JPG")
+                .exists()
+        );
 
         // A backup drive marked later receives everything, in the same folders.
         let t7 = vols.join("T7");
@@ -527,13 +708,31 @@ mod tests {
         fs::write(t7.join(crate::detect::DEST_MARKER), b"").unwrap();
         let dests = destinations(&cfg);
         assert_eq!(dests.len(), 2);
-        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: Some(&lookup), dests, dry_run: false, ui: &ui };
+        let mut off = Offloader {
+            cfg: &cfg,
+            ledger: &ledger,
+            lookup: Some(&lookup),
+            dests,
+            dry_run: false,
+            ui: &ui,
+        };
         let s = off.run(&src).unwrap();
         assert_eq!(s.copied, 5);
-        assert!(t7.join("Drone/2026-04-28/Flight-1_1827_APN-999-12-345A/DJI_20260428182706_0001_D.SRT").exists());
-        assert!(t7.join("Drone/2026-04-28/Flight-3_1940/shoot-info.txt").exists());
+        assert!(
+            t7.join("Drone/2026-04-28/Flight-1_1827_APN-999-12-345A/DJI_20260428182706_0001_D.SRT")
+                .exists()
+        );
+        assert!(
+            t7.join("Drone/2026-04-28/Flight-3_1940/shoot-info.txt")
+                .exists()
+        );
         // The drone itself is never modified.
-        assert_eq!(fs::read_dir(src.mount.join("DCIM/DJI_001")).unwrap().count(), 6);
+        assert_eq!(
+            fs::read_dir(src.mount.join("DCIM/DJI_001"))
+                .unwrap()
+                .count(),
+            6
+        );
     }
 
     #[test]
@@ -541,12 +740,20 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vols = tmp.path().join("Volumes");
         let home = tmp.path().join("Drone");
-        let cfg = Config { destination: home.clone(), volumes_root: vols.clone(), parcels: false, ..Config::default() };
+        let cfg = Config {
+            destination: home.clone(),
+            volumes_root: vols.clone(),
+            parcels: false,
+            ..Config::default()
+        };
         let ledger = Ledger::open(&tmp.path().join("ledger.db")).unwrap();
         let ui = RecordingUi::default();
         let src = drone(
             &vols,
-            &[("DJI_20260428183000_0001_D.JPG", b"photo-1"), ("DJI_20260428183100_0002_D.JPG", b"photo-2")],
+            &[
+                ("DJI_20260428183000_0001_D.JPG", b"photo-1"),
+                ("DJI_20260428183100_0002_D.JPG", b"photo-2"),
+            ],
         );
 
         // A drive marked as an offload drive is a destination; a sweep-only
@@ -559,53 +766,124 @@ mod tests {
         fs::write(sweep.join(crate::detect::BACKUP_MARKER), b"").unwrap();
         let dests = destinations(&cfg);
         assert_eq!(dests, vec![home.clone(), t7.join("Drone")]);
-        let labels: Vec<String> = destination_infos(&cfg, &dests).into_iter().map(|d| d.label).collect();
+        let labels: Vec<String> = destination_infos(&cfg, &dests)
+            .into_iter()
+            .map(|d| d.label)
+            .collect();
         assert_eq!(labels, ["Mac", "T7"]);
 
         // Both get every file, copied and checked.
-        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: None, dests: dests.clone(), dry_run: false, ui: &ui };
+        let mut off = Offloader {
+            cfg: &cfg,
+            ledger: &ledger,
+            lookup: None,
+            dests: dests.clone(),
+            dry_run: false,
+            ui: &ui,
+        };
         let s = off.run(&src).unwrap();
         assert!(s.errors.is_empty(), "{:?}", s.errors);
         assert_eq!(s.copied, 4); // 2 files x 2 destinations
         for d in &dests {
-            assert!(d.join("2026-04-28/Flight-1_1830/DJI_20260428183000_0001_D.JPG").exists(), "{}", d.display());
+            assert!(
+                d.join("2026-04-28/Flight-1_1830/DJI_20260428183000_0001_D.JPG")
+                    .exists(),
+                "{}",
+                d.display()
+            );
         }
-        let done = ui.events().into_iter().filter(|e| matches!(e, Event::FileDone { .. })).count();
+        let done = ui
+            .events()
+            .into_iter()
+            .filter(|e| matches!(e, Event::FileDone { .. }))
+            .count();
         assert_eq!(done, 4);
         // CopyDone counts copies and, separately, each file once.
         let cd = ui.events().into_iter().find_map(|e| match e {
-            Event::CopyDone { copied, unique_files, unique_bytes, drives, .. } => Some((copied, unique_files, unique_bytes, drives)),
+            Event::CopyDone {
+                copied,
+                unique_files,
+                unique_bytes,
+                drives,
+                ..
+            } => Some((copied, unique_files, unique_bytes, drives)),
             _ => None,
         });
         assert_eq!(cd, Some((4, 2, 14, 2)));
         // Progress events come before their file's FileDone and never run backwards within a pass.
         let evs = ui.events();
         for (i, e) in evs.iter().enumerate() {
-            if let Event::CopyProgress { name, pass_done, pass_total, file_bytes, .. } = e {
+            if let Event::CopyProgress {
+                name,
+                pass_done,
+                pass_total,
+                file_bytes,
+                ..
+            } = e
+            {
                 assert!(pass_done <= pass_total && *file_bytes == 7, "{e:?}");
-                assert!(evs[i..].iter().any(|l| matches!(l, Event::FileDone { name: n, .. } if n == name)));
+                assert!(
+                    evs[i..]
+                        .iter()
+                        .any(|l| matches!(l, Event::FileDone { name: n, .. } if n == name))
+                );
             }
         }
-        assert!(evs.iter().any(|e| matches!(e, Event::CopyProgress { phase: CopyPhase::Copy, .. })));
-        assert!(evs.iter().any(|e| matches!(e, Event::CopyProgress { phase: CopyPhase::Check, .. })));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            Event::CopyProgress {
+                phase: CopyPhase::Copy,
+                ..
+            }
+        )));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            Event::CopyProgress {
+                phase: CopyPhase::Check,
+                ..
+            }
+        )));
         let plan = crate::wipe::plan(&ledger, &src.mount, &dests, &cfg.skip_extensions).unwrap();
         assert_eq!((plan.delete.len(), plan.keep.len()), (2, 0));
         assert_eq!(plan.checked, vec![2, 2]);
 
         // A file that reached the Mac but not the mounted drive stays on the drone.
-        fs::write(src.mount.join("DCIM/DJI_001/DJI_20260428184000_0003_D.JPG"), b"photo-3").unwrap();
-        let mut off = Offloader { cfg: &cfg, ledger: &ledger, lookup: None, dests: vec![home.clone()], dry_run: false, ui: &ui };
+        fs::write(
+            src.mount.join("DCIM/DJI_001/DJI_20260428184000_0003_D.JPG"),
+            b"photo-3",
+        )
+        .unwrap();
+        let mut off = Offloader {
+            cfg: &cfg,
+            ledger: &ledger,
+            lookup: None,
+            dests: vec![home.clone()],
+            dry_run: false,
+            ui: &ui,
+        };
         off.run(&src).unwrap();
         let plan = crate::wipe::plan(&ledger, &src.mount, &dests, &cfg.skip_extensions).unwrap();
         assert_eq!(plan.delete.len(), 2);
         assert_eq!(plan.keep.len(), 1);
-        assert!(plan.keep[0].0.contains("0003") && plan.keep[0].1.contains("not copied to"), "{:?}", plan.keep);
+        assert!(
+            plan.keep[0].0.contains("0003") && plan.keep[0].1.contains("not copied to"),
+            "{:?}",
+            plan.keep
+        );
         assert_eq!(plan.checked, vec![3, 2]);
 
         // A copy on the drive that no longer matches also keeps the original.
-        fs::write(t7.join("Drone/2026-04-28/Flight-1_1830/DJI_20260428183000_0001_D.JPG"), b"rotten!!").unwrap();
+        fs::write(
+            t7.join("Drone/2026-04-28/Flight-1_1830/DJI_20260428183000_0001_D.JPG"),
+            b"rotten!!",
+        )
+        .unwrap();
         let plan = crate::wipe::plan(&ledger, &src.mount, &dests, &cfg.skip_extensions).unwrap();
         assert_eq!(plan.delete.len(), 1);
-        assert!(plan.keep.iter().any(|(n, why)| n.contains("0001") && why.contains("no longer matches")));
+        assert!(
+            plan.keep
+                .iter()
+                .any(|(n, why)| n.contains("0001") && why.contains("no longer matches"))
+        );
     }
 }

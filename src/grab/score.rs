@@ -39,12 +39,20 @@ pub fn frame_secs(n: u64, fps: f64) -> f64 {
 /// first frame whose timestamp is at or after `-ss`, so aim a quarter frame
 /// early: rounding can then never skip to the next frame.
 pub fn seek_secs(n: u64, fps: f64) -> f64 {
-    if n == 0 || fps <= 0.0 { 0.0 } else { (n as f64 - 0.25) / fps }
+    if n == 0 || fps <= 0.0 {
+        0.0
+    } else {
+        (n as f64 - 0.25) / fps
+    }
 }
 
 /// Frames in a clip of `secs` at `fps`.
 pub fn frame_count(secs: f64, fps: f64) -> u64 {
-    if secs.is_finite() && secs > 0.0 && fps > 0.0 { ((secs * fps).round() as u64).max(1) } else { 1 }
+    if secs.is_finite() && secs > 0.0 && fps > 0.0 {
+        ((secs * fps).round() as u64).max(1)
+    } else {
+        1
+    }
 }
 
 /// `01:12.43`.
@@ -56,7 +64,11 @@ pub fn clock(t: f64) -> String {
 /// `60p`, `59.94p`, `29.97p`.
 #[cfg_attr(not(test), allow(dead_code))] // the page does the same in JS; this is the tested reference
 pub fn fps_label(fps: f64) -> String {
-    if (fps - fps.round()).abs() < 0.005 { format!("{}p", fps.round() as u64) } else { format!("{:.2}p", fps) }
+    if (fps - fps.round()).abs() < 0.005 {
+        format!("{}p", fps.round() as u64)
+    } else {
+        format!("{:.2}p", fps)
+    }
 }
 
 // ---------- the flight path ----------
@@ -94,13 +106,25 @@ pub fn path(frames: &[SrtFrame], logs: Option<&LogLookup>, step: f64) -> Vec<Pat
     let mut raw: Vec<Raw> = Vec::new();
     let mut last: Option<u64> = None;
     for f in frames {
-        let (Some(lat), Some(lon)) = (f.lat, f.lon) else { continue };
+        let (Some(lat), Some(lon)) = (f.lat, f.lon) else {
+            continue;
+        };
         if last.is_some_and(|l| f.start_ms < l + step_ms) {
             continue;
         }
         last = Some(f.start_ms);
-        let head = f.gimbal_yaw.or_else(|| f.time.and_then(|t| logs?.at_local(t)).map(|p| p.camera_heading()));
-        raw.push((f.start_ms as f64 / 1000.0, lat, lon, f.rel_alt_m, head.map(|h| h.rem_euclid(360.0))));
+        let head = f.gimbal_yaw.or_else(|| {
+            f.time
+                .and_then(|t| logs?.at_local(t))
+                .map(|p| p.camera_heading())
+        });
+        raw.push((
+            f.start_ms as f64 / 1000.0,
+            lat,
+            lon,
+            f.rel_alt_m,
+            head.map(|h| h.rem_euclid(360.0)),
+        ));
     }
     let span = ((1.0 / step).round() as usize / 2).max(1);
     (0..raw.len())
@@ -122,7 +146,16 @@ pub fn path(frames: &[SrtFrame], logs: Option<&LogLookup>, step: f64) -> Vec<Pat
             } else {
                 (0.0, 0.0, 0.0)
             };
-            PathPt { t, lat, lon, ft: alt.map(|m| m * 3.28084), head, speed, climb, turn }
+            PathPt {
+                t,
+                lat,
+                lon,
+                ft: alt.map(|m| m * 3.28084),
+                head,
+                speed,
+                climb,
+                turn,
+            }
         })
         .collect()
 }
@@ -134,7 +167,10 @@ pub fn at(path: &[PathPt], t: f64) -> Option<&PathPt> {
     }
     let i = path.partition_point(|p| p.t <= t);
     let cand = [i.checked_sub(1), (i < path.len()).then_some(i)];
-    cand.into_iter().flatten().map(|i| &path[i]).min_by(|a, b| (a.t - t).abs().total_cmp(&(b.t - t).abs()))
+    cand.into_iter()
+        .flatten()
+        .map(|i| &path[i])
+        .min_by(|a, b| (a.t - t).abs().total_cmp(&(b.t - t).abs()))
 }
 
 /// 1 when hovering still, towards 0 when flying fast, climbing or turning.
@@ -194,19 +230,37 @@ pub fn normalize(raw: &[f64]) -> Vec<f64> {
     }
     v.sort_by(f64::total_cmp);
     let p90 = v[((v.len() - 1) as f64 * 0.9).round() as usize].max(1e-9);
-    raw.iter().map(|x| if x.is_finite() { (x / p90).min(1.25) } else { 0.0 }).collect()
+    raw.iter()
+        .map(|x| {
+            if x.is_finite() {
+                (x / p90).min(1.25)
+            } else {
+                0.0
+            }
+        })
+        .collect()
 }
 
 /// Score of every frame: sharpness x steadiness, and a bit less when the
 /// drone is not over the parcel (only when there is a parcel).
-pub fn frame_scores(sharp: &[f64], fps: f64, path: &[PathPt], spans: &[(f64, f64)], have_parcel: bool) -> Vec<f64> {
+pub fn frame_scores(
+    sharp: &[f64],
+    fps: f64,
+    path: &[PathPt],
+    spans: &[(f64, f64)],
+    have_parcel: bool,
+) -> Vec<f64> {
     sharp
         .iter()
         .enumerate()
         .map(|(n, s)| {
             let t = frame_secs(n as u64, fps);
             let steady = at(path, t).map(steadiness).unwrap_or(1.0);
-            let place = if have_parcel && !over(spans, t) { 0.7 } else { 1.0 };
+            let place = if have_parcel && !over(spans, t) {
+                0.7
+            } else {
+                1.0
+            };
             s * steady * place
         })
         .collect()
@@ -252,8 +306,18 @@ pub fn snap(scores: &[f64], pressed: u64, fps: f64) -> u64 {
     let (lo, hi) = (p.saturating_sub(reach), (p + reach).min(last));
     let here = scores[p as usize];
     // Nearest wins a tie, so the snap never wanders for nothing.
-    let best = (lo..=hi).max_by(|&a, &b| scores[a as usize].total_cmp(&scores[b as usize]).then(b.abs_diff(p).cmp(&a.abs_diff(p)))).unwrap_or(p);
-    if scores[best as usize] > here * SNAP_MARGIN && scores[best as usize] > here + 1e-6 { best } else { pressed }
+    let best = (lo..=hi)
+        .max_by(|&a, &b| {
+            scores[a as usize]
+                .total_cmp(&scores[b as usize])
+                .then(b.abs_diff(p).cmp(&a.abs_diff(p)))
+        })
+        .unwrap_or(p);
+    if scores[best as usize] > here * SNAP_MARGIN && scores[best as usize] > here + 1e-6 {
+        best
+    } else {
+        pressed
+    }
 }
 
 /// Mean score in `n` equal bins, 0-100.
@@ -263,7 +327,12 @@ pub fn bins(scores: &[f64], n: usize) -> Vec<u8> {
     }
     (0..n)
         .map(|b| {
-            let (a, z) = (b * scores.len() / n, ((b + 1) * scores.len() / n).max(b * scores.len() / n + 1).min(scores.len()));
+            let (a, z) = (
+                b * scores.len() / n,
+                ((b + 1) * scores.len() / n)
+                    .max(b * scores.len() / n + 1)
+                    .min(scores.len()),
+            );
             let m = scores[a..z].iter().sum::<f64>() / (z - a) as f64;
             (m * 100.0).round().clamp(0.0, 100.0) as u8
         })
@@ -303,7 +372,15 @@ mod tests {
         (0..n)
             .map(|i| {
                 let (lat, lon, alt) = f(i);
-                SrtFrame { start_ms: i as u64 * 100, end_ms: (i as u64 + 1) * 100, lat: Some(lat), lon: Some(lon), rel_alt_m: Some(alt), gimbal_yaw: Some(214.0), ..Default::default() }
+                SrtFrame {
+                    start_ms: i as u64 * 100,
+                    end_ms: (i as u64 + 1) * 100,
+                    lat: Some(lat),
+                    lon: Some(lon),
+                    rel_alt_m: Some(alt),
+                    gimbal_yaw: Some(214.0),
+                    ..Default::default()
+                }
             })
             .collect()
     }
@@ -344,7 +421,13 @@ mod tests {
     #[test]
     fn spans_over_the_parcel() {
         // the drone flies west to east through a square parcel
-        let ring: Ring = vec![(-110.011, 31.909), (-110.009, 31.909), (-110.009, 31.911), (-110.011, 31.911), (-110.011, 31.909)];
+        let ring: Ring = vec![
+            (-110.011, 31.909),
+            (-110.009, 31.909),
+            (-110.009, 31.911),
+            (-110.011, 31.911),
+            (-110.011, 31.909),
+        ];
         let frames = srt(60, |i| (31.91, -110.012 + i as f64 * 0.0001, 40.0));
         let p = path(&frames, None, 0.1);
         let s = over_spans(&p, std::slice::from_ref(&ring));
@@ -360,7 +443,9 @@ mod tests {
 
     #[test]
     fn scores_and_best_moments() {
-        let raw: Vec<f64> = (0..600).map(|i| 100.0 + 50.0 * ((i as f64) / 40.0).sin()).collect();
+        let raw: Vec<f64> = (0..600)
+            .map(|i| 100.0 + 50.0 * ((i as f64) / 40.0).sin())
+            .collect();
         let n = normalize(&raw);
         assert!(n.iter().all(|v| *v <= 1.25 && *v >= 0.0));
         assert!(n.iter().filter(|v| **v > 1.0).count() > 0);

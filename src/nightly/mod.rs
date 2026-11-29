@@ -76,7 +76,10 @@ impl State {
     }
 
     pub fn load(home: &Path) -> State {
-        std::fs::read(Self::path(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        std::fs::read(Self::path(home))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
 
     pub fn save(&self, home: &Path) -> Result<()> {
@@ -94,11 +97,15 @@ impl State {
     }
 
     fn exhausted(&self, key: &str) -> bool {
-        self.flights.get(key).is_some_and(|f| f.status == "error" && f.attempts >= MAX_ATTEMPTS)
+        self.flights
+            .get(key)
+            .is_some_and(|f| f.status == "error" && f.attempts >= MAX_ATTEMPTS)
     }
 
     fn retry(&self, key: &str) -> bool {
-        self.flights.get(key).is_some_and(|f| f.status == "error" && f.attempts < MAX_ATTEMPTS)
+        self.flights
+            .get(key)
+            .is_some_and(|f| f.status == "error" && f.attempts < MAX_ATTEMPTS)
     }
 }
 
@@ -117,16 +124,32 @@ pub struct FlightRef {
 impl FlightRef {
     /// A flight folder given by path, outside the ledger.
     pub fn from_dir(dir: &Path) -> FlightRef {
-        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let parent = dir.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let date = parent.parse::<NaiveDate>().unwrap_or_else(|_| Local::now().date_naive());
-        FlightRef { key: format!("{parent}/{name}"), name, dir: dir.to_path_buf(), date }
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let parent = dir
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let date = parent
+            .parse::<NaiveDate>()
+            .unwrap_or_else(|_| Local::now().date_naive());
+        FlightRef {
+            key: format!("{parent}/{name}"),
+            name,
+            dir: dir.to_path_buf(),
+            date,
+        }
     }
 }
 
 /// The flights the ledger knows, with their folders under `destination`.
 pub fn ledger_flights(cfg: &Config, home: &Path) -> Vec<FlightRef> {
-    let Ok(l) = crate::ledger::Ledger::open(&home.join("ledger.db")) else { return Vec::new() };
+    let Ok(l) = crate::ledger::Ledger::open(&home.join("ledger.db")) else {
+        return Vec::new();
+    };
     let mut v: Vec<FlightRef> = l
         .all_flights()
         .unwrap_or_default()
@@ -134,9 +157,21 @@ pub fn ledger_flights(cfg: &Config, home: &Path) -> Vec<FlightRef> {
         .map(|(f, _)| {
             let name = f.folder.clone().unwrap_or_else(|| f.default_folder());
             // A folder name may already carry the date (`2026-04-28/Flight-1...`).
-            let rel = if name.contains('/') { PathBuf::from(&name) } else { PathBuf::from(f.date.to_string()).join(&name) };
-            let leaf = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            FlightRef { key: format!("{}/{}", f.date, leaf), name: leaf, dir: cfg.destination.join(rel), date: f.date }
+            let rel = if name.contains('/') {
+                PathBuf::from(&name)
+            } else {
+                PathBuf::from(f.date.to_string()).join(&name)
+            };
+            let leaf = rel
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            FlightRef {
+                key: format!("{}/{}", f.date, leaf),
+                name: leaf,
+                dir: cfg.destination.join(rel),
+                date: f.date,
+            }
         })
         .collect();
     v.sort_by(|a, b| a.key.cmp(&b.key));
@@ -150,13 +185,26 @@ pub fn ledger_flights(cfg: &Config, home: &Path) -> Vec<FlightRef> {
 /// [`LOOKBACK_DAYS`]; plus flights that failed before and are still within
 /// [`MAX_ATTEMPTS`]. With `force` everything in that window is redone.
 /// `only` names one flight and ignores the window.
-pub fn select(all: &[FlightRef], st: &State, today: NaiveDate, force: bool, only: Option<&FlightRef>) -> Vec<FlightRef> {
+pub fn select(
+    all: &[FlightRef],
+    st: &State,
+    today: NaiveDate,
+    force: bool,
+    only: Option<&FlightRef>,
+) -> Vec<FlightRef> {
     let has_video = |f: &FlightRef| !crate::grab::find_clips(&f.dir).is_empty();
     if let Some(o) = only {
         let skip = !force && st.done(&o.key);
-        return if skip || !has_video(o) { Vec::new() } else { vec![o.clone()] };
+        return if skip || !has_video(o) {
+            Vec::new()
+        } else {
+            vec![o.clone()]
+        };
     }
-    let cutoff = st.last_success_date().map(|d| d - Duration::days(1)).unwrap_or(today - Duration::days(LOOKBACK_DAYS));
+    let cutoff = st
+        .last_success_date()
+        .map(|d| d - Duration::days(1))
+        .unwrap_or(today - Duration::days(LOOKBACK_DAYS));
     let mut v: Vec<FlightRef> = all
         .iter()
         .filter(|f| {
@@ -180,11 +228,26 @@ pub fn select(all: &[FlightRef], st: &State, today: NaiveDate, force: bool, only
 /// One piece of work, run as this program with arguments.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
-    Shots { flight: PathBuf },
-    See { flight: PathBuf },
-    Pick { flight: PathBuf, heuristic: bool },
-    Cut { flight: PathBuf, preset: String, out: PathBuf },
-    Still { clip: PathBuf, t: f64, out_dir: PathBuf },
+    Shots {
+        flight: PathBuf,
+    },
+    See {
+        flight: PathBuf,
+    },
+    Pick {
+        flight: PathBuf,
+        heuristic: bool,
+    },
+    Cut {
+        flight: PathBuf,
+        preset: String,
+        out: PathBuf,
+    },
+    Still {
+        clip: PathBuf,
+        t: f64,
+        out_dir: PathBuf,
+    },
 }
 
 impl Step {
@@ -200,8 +263,27 @@ impl Step {
                 }
                 v
             }
-            Step::Cut { flight, preset, out } => vec!["cut".into(), "--picks".into(), s(&Picks::path(flight)), "--preset".into(), preset.clone(), "-o".into(), s(out)],
-            Step::Still { clip, t, out_dir } => vec!["stills".into(), s(clip), "--at".into(), format!("{t:.1}"), "--out".into(), s(out_dir)],
+            Step::Cut {
+                flight,
+                preset,
+                out,
+            } => vec![
+                "cut".into(),
+                "--picks".into(),
+                s(&Picks::path(flight)),
+                "--preset".into(),
+                preset.clone(),
+                "-o".into(),
+                s(out),
+            ],
+            Step::Still { clip, t, out_dir } => vec![
+                "stills".into(),
+                s(clip),
+                "--at".into(),
+                format!("{t:.1}"),
+                "--out".into(),
+                s(out_dir),
+            ],
         }
     }
 }
@@ -237,7 +319,10 @@ pub struct RealHost {
 
 impl RealHost {
     pub fn new(home: &Path) -> Result<RealHost> {
-        Ok(RealHost { exe: std::env::current_exe()?, home: home.to_path_buf() })
+        Ok(RealHost {
+            exe: std::env::current_exe()?,
+            home: home.to_path_buf(),
+        })
     }
 }
 
@@ -267,14 +352,22 @@ impl Host for RealHost {
             } else {
                 Command::new(&self.exe)
             };
-            c.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output()
+            c.args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
         };
         let out = match run(true) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => run(false)?,
             r => r?,
         };
         if !out.status.success() {
-            bail!("{} failed: {}", args.first().map(String::as_str).unwrap_or("step"), tail(&out.stderr));
+            bail!(
+                "{} failed: {}",
+                args.first().map(String::as_str).unwrap_or("step"),
+                tail(&out.stderr)
+            );
         }
         Ok(())
     }
@@ -341,7 +434,12 @@ pub fn skip_reason(host: &dyn Host, env: &Env) -> Option<String> {
             if let Some(free) = host.free_bytes(p)
                 && (free as f64) < env.low_space_gb * 1e9
             {
-                return Some(format!("low disk space on {} ({} free, the low-space setting is {} GB)", p.display(), crate::space::gb(free), env.low_space_gb));
+                return Some(format!(
+                    "low disk space on {} ({} free, the low-space setting is {} GB)",
+                    p.display(),
+                    crate::space::gb(free),
+                    env.low_space_gb
+                ));
             }
         }
     }
@@ -351,7 +449,12 @@ pub fn skip_reason(host: &dyn Host, env: &Env) -> Option<String> {
 /// Seconds of footage worth cutting from: shots that are not take-off,
 /// landing or transit and last at least 3 s (the picker's own rule).
 pub fn usable_secs(idx: &ShotIndex) -> f64 {
-    idx.shots().filter(|s| !matches!(s.kind, Move::Takeoff | Move::Landing | Move::Transit) && s.dur_s >= 3.0).map(|s| s.dur_s).sum()
+    idx.shots()
+        .filter(|s| {
+            !matches!(s.kind, Move::Takeoff | Move::Landing | Move::Transit) && s.dur_s >= 3.0
+        })
+        .map(|s| s.dur_s)
+        .sum()
 }
 
 fn speed_word(ms: f64) -> &'static str {
@@ -385,9 +488,18 @@ fn say(host: &dyn Host, line: &str) {
 
 /// Draft one flight. Failures of single drafts or stills are notes; a flight
 /// with no picks or no draft at all is an error (and is tried again).
-fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Result<(FlightReview, FlightResult)> {
+fn draft_flight(
+    host: &dyn Host,
+    env: &Env,
+    f: &FlightRef,
+    out_dir: &Path,
+) -> Result<(FlightReview, FlightResult)> {
     let clips = crate::grab::find_clips(&f.dir);
-    let mut res = FlightResult { key: f.key.clone(), status: "ok".into(), ..Default::default() };
+    let mut res = FlightResult {
+        key: f.key.clone(),
+        status: "ok".into(),
+        ..Default::default()
+    };
     let mut notes: Vec<String> = Vec::new();
     std::fs::create_dir_all(out_dir)?;
 
@@ -395,13 +507,18 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
     let current = ShotIndex::load(&f.dir).is_some_and(|i| i.is_current(&clips));
     if !current || env.force {
         say(host, &format!("{}: shot index", f.name));
-        host.run_step(&Step::Shots { flight: f.dir.clone() }).context("shot index")?;
+        host.run_step(&Step::Shots {
+            flight: f.dir.clone(),
+        })
+        .context("shot index")?;
     }
     // 2. see sheets (the picker draws its own if this fails)
     let overview_src = crate::see::see_dir(&f.dir).join("flight.see.jpg");
     if !overview_src.is_file() || env.force {
         say(host, &format!("{}: contact sheets", f.name));
-        if let Err(e) = host.run_step(&Step::See { flight: f.dir.clone() }) {
+        if let Err(e) = host.run_step(&Step::See {
+            flight: f.dir.clone(),
+        }) {
             notes.push(format!("contact sheets: {e:#}"));
         }
     }
@@ -412,14 +529,25 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
         say(host, &format!("{}: picking shots", f.name));
         // `ai pick` falls back to the heuristic by itself when AI is not
         // available; if it fails outright, try the heuristic directly.
-        if let Err(e) = host.run_step(&Step::Pick { flight: f.dir.clone(), heuristic: false }) {
+        if let Err(e) = host.run_step(&Step::Pick {
+            flight: f.dir.clone(),
+            heuristic: false,
+        }) {
             notes.push(format!("pick: {e:#}; used the scoring rule"));
-            host.run_step(&Step::Pick { flight: f.dir.clone(), heuristic: true }).context("pick")?;
+            host.run_step(&Step::Pick {
+                flight: f.dir.clone(),
+                heuristic: true,
+            })
+            .context("pick")?;
         }
     }
     let picks = Picks::load(&picks_file).context("reading picks.json")?;
     res.source = picks.source.clone();
-    res.ai_cost_usd = if picks.source.starts_with("ai:") { (host.ai_spend() - before).max(0.0) } else { 0.0 };
+    res.ai_cost_usd = if picks.source.starts_with("ai:") {
+        (host.ai_spend() - before).max(0.0)
+    } else {
+        0.0
+    };
     let idx = ShotIndex::load(&f.dir);
 
     // 4. drafts
@@ -437,7 +565,11 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
     for old in ALL_PRESETS.iter().filter(|p| !presets.contains(p)) {
         let _ = std::fs::remove_file(out_dir.join(format!("{old}.mp4")));
     }
-    let pick_text: Vec<String> = picks.picks.iter().map(|p| describe_pick(idx.as_ref(), &p.shot, &p.role)).collect();
+    let pick_text: Vec<String> = picks
+        .picks
+        .iter()
+        .map(|p| describe_pick(idx.as_ref(), &p.shot, &p.role))
+        .collect();
     let mut drafts = Vec::new();
     for preset in presets {
         let rel = format!("{}/{preset}.mp4", f.name);
@@ -447,14 +579,25 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
             say(host, &format!("{}: rendering {preset}", f.name));
             let part = out_dir.join(format!("{preset}.partial.mp4"));
             let _ = std::fs::remove_file(&part);
-            let r = host.run_step(&Step::Cut { flight: f.dir.clone(), preset: preset.into(), out: part.clone() }).and_then(|_| std::fs::rename(&part, &final_path).map_err(Into::into));
+            let r = host
+                .run_step(&Step::Cut {
+                    flight: f.dir.clone(),
+                    preset: preset.into(),
+                    out: part.clone(),
+                })
+                .and_then(|_| std::fs::rename(&part, &final_path).map_err(Into::into));
             if let Err(e) = r {
                 let _ = std::fs::remove_file(&part);
                 notes.push(format!("{preset} draft: {e:#}"));
                 continue;
             }
         }
-        drafts.push(Draft { preset: preset.into(), file: rel, secs: None, picks: pick_text.clone() });
+        drafts.push(Draft {
+            preset: preset.into(),
+            file: rel,
+            secs: None,
+            picks: pick_text.clone(),
+        });
     }
     if drafts.is_empty() {
         bail!("no draft could be rendered ({})", notes.join("; "));
@@ -479,12 +622,21 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
         let path = stills_dir.join(&name);
         if !path.is_file() || env.force {
             std::fs::create_dir_all(&stills_dir)?;
-            if let Err(e) = host.run_step(&Step::Still { clip: clip.clone(), t, out_dir: stills_dir.clone() }) {
+            if let Err(e) = host.run_step(&Step::Still {
+                clip: clip.clone(),
+                t,
+                out_dir: stills_dir.clone(),
+            }) {
                 notes.push(format!("still at {t:.1}s: {e:#}"));
                 continue;
             }
         }
-        stills.push(StillItem { file: format!("{}/stills/{name}", f.name), clip: sp.clip.clone(), t, reason: sp.reason.clone() });
+        stills.push(StillItem {
+            file: format!("{}/stills/{name}", f.name),
+            clip: sp.clip.clone(),
+            t,
+            reason: sp.reason.clone(),
+        });
     }
     // 6. overview
     let overview = if overview_src.is_file() {
@@ -503,13 +655,26 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
     res.drafts = drafts.iter().map(|d| d.file.clone()).collect();
     res.stills = stills.len();
     res.notes = notes.clone();
-    let review = FlightReview { name: f.name.clone(), source: picks.source, ai_cost_usd: res.ai_cost_usd, overview, drafts, stills, captions: picks.captions, notes };
+    let review = FlightReview {
+        name: f.name.clone(),
+        source: picks.source,
+        ai_cost_usd: res.ai_cost_usd,
+        overview,
+        drafts,
+        stills,
+        captions: picks.captions,
+        notes,
+    };
     Ok((review, res))
 }
 
 /// The whole job. Never fails because one flight (or the AI) did.
 pub fn run(host: &dyn Host, env: &Env) -> Result<Summary> {
-    let mut sum = Summary { version: 1, started: env.now.format(TS).to_string(), ..Default::default() };
+    let mut sum = Summary {
+        version: 1,
+        started: env.now.format(TS).to_string(),
+        ..Default::default()
+    };
     let mut st = State::load(env.home);
     let date = env.now.format("%Y-%m-%d").to_string();
     let review_dir = env.drafts_root.join(&date);
@@ -525,11 +690,25 @@ pub fn run(host: &dyn Host, env: &Env) -> Result<Summary> {
         return Ok(sum);
     }
 
-    let todo = select(&env.flights, &st, env.now.date(), env.force, env.only.as_ref());
+    let todo = select(
+        &env.flights,
+        &st,
+        env.now.date(),
+        env.force,
+        env.only.as_ref(),
+    );
     if env.dry_run {
         for f in &todo {
-            host.log(&format!("would draft {} -> {}", f.key, review_dir.join(&f.name).display()));
-            sum.flights.push(FlightResult { key: f.key.clone(), status: "planned".into(), ..Default::default() });
+            host.log(&format!(
+                "would draft {} -> {}",
+                f.key,
+                review_dir.join(&f.name).display()
+            ));
+            sum.flights.push(FlightResult {
+                key: f.key.clone(),
+                status: "planned".into(),
+                ..Default::default()
+            });
         }
         if todo.is_empty() {
             host.log("Dry run: no new flights to draft.");
@@ -545,30 +724,62 @@ pub fn run(host: &dyn Host, env: &Env) -> Result<Summary> {
         sum.status = "ok".into();
         std::fs::create_dir_all(&review_dir)?;
         sum.review_dir = Some(review_dir.display().to_string());
-        let mut review = Review::load(&review_dir).unwrap_or_else(|_| Review::new(&date, &env.now.format(TS).to_string()));
+        let mut review = Review::load(&review_dir)
+            .unwrap_or_else(|_| Review::new(&date, &env.now.format(TS).to_string()));
         review.generated = env.now.format(TS).to_string();
         for f in &todo {
             if !env.force
                 && env.only.is_none()
                 && let Some(why) = skip_reason(host, env)
             {
-                host.log(&format!("Stopping: {why}. Remaining flights wait for tomorrow."));
+                host.log(&format!(
+                    "Stopping: {why}. Remaining flights wait for tomorrow."
+                ));
                 break;
             }
             let attempts = st.flights.get(&f.key).map(|s| s.attempts).unwrap_or(0) + 1;
             let stamp = Local::now().naive_local().format(TS).to_string();
             match draft_flight(host, env, f, &review_dir.join(&f.name)) {
                 Ok((fr, res)) => {
-                    host.log(&format!("{}: done ({} drafts, {} stills, {})", f.name, fr.drafts.len(), fr.stills.len(), fr.source));
+                    host.log(&format!(
+                        "{}: done ({} drafts, {} stills, {})",
+                        f.name,
+                        fr.drafts.len(),
+                        fr.stills.len(),
+                        fr.source
+                    ));
                     review.upsert(fr);
-                    st.flights.insert(f.key.clone(), FlightState { status: "ok".into(), at: stamp, attempts, review_date: date.clone(), error: None });
+                    st.flights.insert(
+                        f.key.clone(),
+                        FlightState {
+                            status: "ok".into(),
+                            at: stamp,
+                            attempts,
+                            review_date: date.clone(),
+                            error: None,
+                        },
+                    );
                     sum.flights.push(res);
                 }
                 Err(e) => {
                     let msg = format!("{e:#}");
                     host.log(&format!("{}: FAILED, skipping: {msg}", f.name));
-                    st.flights.insert(f.key.clone(), FlightState { status: "error".into(), at: stamp, attempts, review_date: date.clone(), error: Some(msg.clone()) });
-                    sum.flights.push(FlightResult { key: f.key.clone(), status: "error".into(), error: Some(msg), ..Default::default() });
+                    st.flights.insert(
+                        f.key.clone(),
+                        FlightState {
+                            status: "error".into(),
+                            at: stamp,
+                            attempts,
+                            review_date: date.clone(),
+                            error: Some(msg.clone()),
+                        },
+                    );
+                    sum.flights.push(FlightResult {
+                        key: f.key.clone(),
+                        status: "error".into(),
+                        error: Some(msg),
+                        ..Default::default()
+                    });
                 }
             }
             // Saved after every flight so a crash keeps what is done.
@@ -577,7 +788,10 @@ pub fn run(host: &dyn Host, env: &Env) -> Result<Summary> {
         }
         let ok = sum.flights.iter().filter(|f| f.status == "ok").count();
         if ok > 0 {
-            host.notify(&format!("Morning drafts ready: {ok} flight{}", if ok == 1 { "" } else { "s" }));
+            host.notify(&format!(
+                "Morning drafts ready: {ok} flight{}",
+                if ok == 1 { "" } else { "s" }
+            ));
         }
     }
     if env.only.is_none() {
@@ -596,7 +810,12 @@ fn write_summary(home: &Path, sum: &Summary) {
     if let Ok(b) = serde_json::to_vec_pretty(sum) {
         let _ = crate::imaging::write_atomic(&dir.join(name), &b);
     }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
     files.sort();
     let extra = files.len().saturating_sub(KEEP_RUN_FILES);
     for p in files.into_iter().take(extra) {
@@ -622,7 +841,10 @@ pub fn run_cmd(o: &Opts) -> Result<()> {
         None => None,
         Some(p) if p.is_dir() => Some(FlightRef::from_dir(p)),
         Some(p) => {
-            let want = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let want = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             Some(flights.iter().find(|f| f.name == want).cloned().with_context(|| format!("{} is not a flight folder (and no flight by that name is in the ledger)", p.display()))?)
         }
     };
@@ -630,7 +852,11 @@ pub fn run_cmd(o: &Opts) -> Result<()> {
     let _lock = if o.dry_run {
         None
     } else {
-        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(home.join("nightly.lock"))?;
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(home.join("nightly.lock"))?;
         match f.try_lock() {
             Ok(()) => Some(f),
             Err(std::fs::TryLockError::WouldBlock) => {
@@ -653,7 +879,12 @@ pub fn run_cmd(o: &Opts) -> Result<()> {
     };
     let sum = run(&host, &env)?;
     let bad = sum.flights.iter().filter(|f| f.status == "error").count();
-    println!("Nightly: {} ({} flight(s), {} failed).", sum.status, sum.flights.len(), bad);
+    println!(
+        "Nightly: {} ({} flight(s), {} failed).",
+        sum.status,
+        sum.flights.len(),
+        bad
+    );
     if let Some(d) = &sum.review_dir {
         println!("Review: {d}/{}", review::INDEX_FILE);
     }

@@ -13,6 +13,7 @@ pub mod matching;
 pub mod mtp;
 pub mod parser;
 pub mod store;
+pub mod usb;
 
 use std::path::{Path, PathBuf};
 
@@ -67,7 +68,14 @@ pub struct Paths {
 impl Paths {
     pub fn from_config(cfg: &Config) -> Self {
         let dests = crate::offload::destinations(cfg);
-        Paths { root: cfg.destination.join("flight-logs"), mirrors: dests.iter().skip(1).map(|d| d.join("flight-logs")).collect() }
+        Paths {
+            root: cfg.destination.join("flight-logs"),
+            mirrors: dests
+                .iter()
+                .skip(1)
+                .map(|d| d.join("flight-logs"))
+                .collect(),
+        }
     }
     /// Archived log files.
     pub fn records_dir(&self) -> PathBuf {
@@ -117,8 +125,16 @@ fn do_import(store: &Store, paths: &Paths, dir: &Path) -> Result<()> {
         dir.display(),
         r.new,
         r.known,
-        if r.skipped > 0 { format!(", {} other files ignored", r.skipped) } else { String::new() },
-        if r.mirrored > 0 { format!("; {} copies to marked drives", r.mirrored) } else { String::new() },
+        if r.skipped > 0 {
+            format!(", {} other files ignored", r.skipped)
+        } else {
+            String::new()
+        },
+        if r.mirrored > 0 {
+            format!("; {} copies to marked drives", r.mirrored)
+        } else {
+            String::new()
+        },
     );
     for e in &r.errors {
         warn_say!("  error: {e}");
@@ -131,9 +147,16 @@ fn do_import(store: &Store, paths: &Paths, dir: &Path) -> Result<()> {
 
 /// `None` if the controller could not be reached (not an error for `run`),
 /// else what the listing learned about its storage.
-fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools, cache_warn_gb: f64) -> Result<Option<mtp::ControllerUsage>> {
+fn do_pull(
+    store: &Store,
+    paths: &Paths,
+    tools: &mtp::Tools,
+    cache_warn_gb: f64,
+) -> Result<Option<mtp::ControllerUsage>> {
     let staging = state_dir()?.join("log-staging");
-    let rep = match mtp::pull(tools, &staging, &|n, s| store.knows_name_size(n, s).unwrap_or(false)) {
+    let rep = match mtp::pull(tools, &staging, &|n, s| {
+        store.knows_name_size(n, s).unwrap_or(false)
+    }) {
         Ok(r) => r,
         Err(e @ (mtp::PullError::MissingTools(_) | mtp::PullError::NoDevice)) => {
             say!("{e}");
@@ -143,7 +166,10 @@ fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools, cache_warn_gb: f64)
     };
     say!(
         "Controller: {}. {} logs on it, {} already archived, {} downloaded.",
-        rep.device, rep.listed, rep.skipped_known, rep.downloaded
+        rep.device,
+        rep.listed,
+        rep.skipped_known,
+        rep.downloaded
     );
     for l in mtp::usage_lines(&rep.usage, cache_warn_gb) {
         say(false, l);
@@ -171,13 +197,22 @@ fn remove_staged(staging: &Path) {
 }
 
 fn do_decode(store: &Store, paths: &Paths, force: bool) -> Result<()> {
-    let todo = if force { store.logs()?.len() } else { store.undecoded()?.len() };
+    let todo = if force {
+        store.logs()?.len()
+    } else {
+        store.undecoded()?.len()
+    };
     if todo == 0 {
         say!("Decode: nothing to do.");
         return Ok(());
     }
     let rep = decode::decode_all(store, paths, &parser::DjiParser, &keys::api_key, force)?;
-    say!("Decode: {} decoded, {} keychain request(s) to DJI, {} failed.", rep.decoded, rep.fetched, rep.failed.len());
+    say!(
+        "Decode: {} decoded, {} keychain request(s) to DJI, {} failed.",
+        rep.decoded,
+        rep.fetched,
+        rep.failed.len()
+    );
     for (name, why) in &rep.failed {
         warn_say!("  {name}: {why}");
     }
@@ -191,20 +226,38 @@ fn do_match(cfg: &Config, ledger: &Ledger, store: &Store) -> Result<()> {
     let lookup = crate::pipeline::open_lookup(cfg, &state_dir()?);
     if let Some(l) = &lookup {
         for m in rows.iter_mut().filter(|m| m.flight.is_none()) {
-            if let Some(c) = logs.iter().find(|s| s.hash == m.hash).and_then(|s| s.centre) {
+            if let Some(c) = logs
+                .iter()
+                .find(|s| s.hash == m.hash)
+                .and_then(|s| s.centre)
+            {
                 m.place = l.place(&[c]).ok();
             }
         }
     }
     store.replace_matches(&rows)?;
-    let matched = rows.iter().filter(|m| m.flight.is_some()).count();
-    say!("Match: {matched} of {} logs matched to a flight, {} unmatched (flight without footage).", rows.len(), rows.len() - matched);
+    // a log of a split flight has one row per part: count logs, not rows
+    let hashes: std::collections::BTreeSet<&str> = rows.iter().map(|m| m.hash.as_str()).collect();
+    let matched_hashes: std::collections::BTreeSet<&str> = rows
+        .iter()
+        .filter(|m| m.flight.is_some())
+        .map(|m| m.hash.as_str())
+        .collect();
+    let (total, matched) = (hashes.len(), matched_hashes.len());
+    say!(
+        "Match: {matched} of {total} logs matched to a flight, {} unmatched (flight without footage).",
+        total - matched
+    );
     Ok(())
 }
 
 fn do_export(cfg: &Config, ledger: &Ledger) -> Result<()> {
     let changed = export::rebuild(cfg, ledger)?;
-    say!("{} {}", if changed { "Updated" } else { "Up to date:" }, cfg.destination.join("flights.csv").display());
+    say!(
+        "{} {}",
+        if changed { "Updated" } else { "Up to date:" },
+        cfg.destination.join("flights.csv").display()
+    );
     Ok(())
 }
 
@@ -212,7 +265,11 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
     let logs = store.logs()?;
     let sums = store.summaries()?;
     let matches = store.matches()?;
-    say!("Log archive:   {} ({} logs)", paths.records_dir().display(), logs.len());
+    say!(
+        "Log archive:   {} ({} logs)",
+        paths.records_dir().display(),
+        logs.len()
+    );
     for m in &paths.mirrors {
         say!("Mirror:        {}", m.display());
     }
@@ -223,7 +280,10 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
         matches.iter().filter(|m| m.flight.is_none()).count()
     );
     say!("Undecoded:     {}", logs.len() - sums.len().min(logs.len()));
-    say!("Local time:    UTC{:+} min (dji-offload set log-utc-offset N)", cfg.log_utc_offset_minutes);
+    say!(
+        "Local time:    UTC{:+} min (dji-offload set log-utc-offset N)",
+        cfg.log_utc_offset_minutes
+    );
     say!(
         "DJI app key:   {}",
         match keys::key_state() {
@@ -234,7 +294,10 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
     );
     match mtp::Tools::default().resolve() {
         Ok(_) => say!("libmtp tools:  installed"),
-        Err(m) => say!("libmtp tools:  missing {} (brew install libmtp)", m.join(", ")),
+        Err(m) => say!(
+            "libmtp tools:  missing {} (brew install libmtp)",
+            m.join(", ")
+        ),
     }
     // Only when a controller answers mtp-detect; no controller costs one quick call.
     let tools = mtp::Tools::default();
@@ -242,7 +305,11 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
         match mtp::list_controller(&tools) {
             Ok(l) => {
                 match clear::plan(store, paths, l.logs) {
-                    Ok(p) => say!("On controller: {} logs, {} clearable", p.clearable.len() + p.kept.len(), p.clearable.len()),
+                    Ok(p) => say!(
+                        "On controller: {} logs, {} clearable",
+                        p.clearable.len() + p.kept.len(),
+                        p.clearable.len()
+                    ),
                     Err(e) => say!("On controller: could not list ({e})"),
                 }
                 for line in mtp::usage_lines(&l.usage, cfg.rc_cache_warn_gb) {
@@ -282,8 +349,14 @@ fn do_clear(store: &Store, paths: &Paths, tools: &mtp::Tools, yes: bool) -> Resu
         warn_say!("  error: {f}");
     }
     match rep.gone {
-        Some(g) => say!("Cleared: {g} of {} planned log(s) are gone from the controller.", plan.clearable.len()),
-        None => say!("Sent {} delete request(s); could not re-list the controller to confirm.", rep.attempted),
+        Some(g) => say!(
+            "Cleared: {g} of {} planned log(s) are gone from the controller.",
+            plan.clearable.len()
+        ),
+        None => say!(
+            "Sent {} delete request(s); could not re-list the controller to confirm.",
+            rep.attempted
+        ),
     }
     if rep.gone != Some(plan.clearable.len()) {
         bail!("not every planned log was cleared");
@@ -314,7 +387,12 @@ pub struct RunOutcome {
 }
 
 /// Pull (if a controller is attached), import, decode, match and export.
-fn run_all(cfg: &Config, ledger: &Ledger, store: &Store, paths: &Paths) -> Result<Option<mtp::ControllerUsage>> {
+fn run_all(
+    cfg: &Config,
+    ledger: &Ledger,
+    store: &Store,
+    paths: &Paths,
+) -> Result<Option<mtp::ControllerUsage>> {
     // A missing controller is normal (logs may already be copied in by hand).
     let pulled = do_pull(store, paths, &mtp::Tools::default(), cfg.rc_cache_warn_gb)?;
     if paths.records_dir().is_dir() {
@@ -361,15 +439,95 @@ pub fn run_with(on_line: impl FnMut(bool, &str) + 'static) -> Result<RunOutcome>
 pub fn summarize(lines: &[(bool, String)]) -> String {
     let keep: Vec<&str> = lines
         .iter()
-        .filter(|(w, l)| !w && !l.starts_with("Controller storage:") && !l.starts_with("Tip:") && !l.starts_with("Import from"))
+        .filter(|(w, l)| {
+            !w && !l.starts_with("Controller storage:")
+                && !l.starts_with("Tip:")
+                && !l.starts_with("Import from")
+        })
         .map(|(_, l)| l.trim())
         .collect();
     let warns = lines.iter().filter(|(w, _)| *w).count();
     let mut s = keep.join(" ");
     if warns > 0 {
-        s.push_str(&format!(" ({warns} problem{}; see the log)", if warns == 1 { "" } else { "s" }));
+        s.push_str(&format!(
+            " ({warns} problem{}; see the log)",
+            if warns == 1 { "" } else { "s" }
+        ));
     }
     s
+}
+
+/// One line for the notification after a menu-bar pull, always starting
+/// "Controller:": what arrived, what it did, or what went wrong.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+pub fn controller_summary(lines: &[(bool, String)]) -> String {
+    let text = |p: &str| {
+        lines
+            .iter()
+            .find(|(_, l)| l.starts_with(p))
+            .map(|(_, l)| l.as_str())
+    };
+    if text("No controller found").is_some() {
+        return "Controller: problem: not found over USB (unlock it and choose file transfer)"
+            .into();
+    }
+    if text("missing ").is_some() {
+        return "Controller: problem: USB helper not installed (brew install libmtp)".into();
+    }
+    if let Some((_, w)) = lines.iter().find(|(w, _)| *w) {
+        return format!("Controller: problem: {}", short_reason(w));
+    }
+    let downloaded = text("Controller: ")
+        .and_then(|l| {
+            l.split(", ").find_map(|p| {
+                p.trim()
+                    .strip_suffix(" downloaded.")?
+                    .rsplit(' ')
+                    .next()?
+                    .parse::<u32>()
+                    .ok()
+            })
+        })
+        .unwrap_or(0);
+    if downloaded == 0 {
+        return "Controller: nothing new".into();
+    }
+    let decoded = text("Decode: ")
+        .and_then(|l| {
+            l.strip_prefix("Decode: ")?
+                .split(' ')
+                .next()?
+                .parse::<u32>()
+                .ok()
+        })
+        .unwrap_or(0);
+    let mut s = format!(
+        "Controller: {downloaded} new flight log{}",
+        if downloaded == 1 { "" } else { "s" }
+    );
+    if decoded > 0 {
+        s.push_str(", decoded");
+    }
+    if text("Updated").is_some() {
+        s.push_str(", flight log updated");
+    }
+    s
+}
+
+/// A failed pull as the same one-line notification.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+pub fn problem_summary(e: &anyhow::Error) -> String {
+    format!("Controller: problem: {}", short_reason(&format!("{e:#}")))
+}
+
+/// First line, trimmed and capped, for a one-line notification.
+fn short_reason(s: &str) -> String {
+    let first = s.lines().next().unwrap_or("").trim();
+    let mut r: String = first.chars().take(110).collect();
+    if first.chars().count() > 110 {
+        r.push('…');
+    }
+    r
 }
 
 pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
@@ -383,7 +541,9 @@ pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
     let store = Store::new(&ledger)?;
     let paths = Paths::from_config(&cfg);
     match cmd {
-        LogsCmd::Import { dir } => do_import(&store, &paths, &dir.unwrap_or_else(|| paths.records_dir())),
+        LogsCmd::Import { dir } => {
+            do_import(&store, &paths, &dir.unwrap_or_else(|| paths.records_dir()))
+        }
         LogsCmd::Pull => {
             if do_pull(&store, &paths, &mtp::Tools::default(), cfg.rc_cache_warn_gb)?.is_none() {
                 bail!("could not pull from the controller");
@@ -424,7 +584,11 @@ mod tests {
     #[test]
     fn import_decode_match_export() {
         let d = tempfile::tempdir().unwrap();
-        let cfg = Config { destination: d.path().join("Drone"), volumes_root: d.path().join("Volumes"), ..Config::default() };
+        let cfg = Config {
+            destination: d.path().join("Drone"),
+            volumes_root: d.path().join("Volumes"),
+            ..Config::default()
+        };
         let ledger = Ledger::open(&d.path().join("ledger.db")).unwrap();
         let store = Store::new(&ledger).unwrap();
         let paths = Paths::from_config(&cfg);
@@ -439,20 +603,36 @@ mod tests {
                     end: t("2023-11-14 15:13:50"),
                     folder: Some("Flight-1_1513".into()),
                 },
-                &Place { centre: Some((31.9102, -110.01)), geotagged: 1, ..Default::default() },
+                &Place {
+                    centre: Some((31.9102, -110.01)),
+                    geotagged: 1,
+                    ..Default::default()
+                },
             )
             .unwrap();
 
         let inc = d.path().join("incoming");
         fs::create_dir_all(&inc).unwrap();
-        fs::write(inc.join("FlightRecord_2023-11-14_[15-13-20].txt"), "1700000000\none").unwrap(); // matches flight 1
-        fs::write(inc.join("FlightRecord_2023-11-20_[09-00-00].txt"), "1700470800\ntwo").unwrap(); // no flight, near the fictional parcel
+        fs::write(
+            inc.join("FlightRecord_2023-11-14_[15-13-20].txt"),
+            "1700000000\none",
+        )
+        .unwrap(); // matches flight 1
+        fs::write(
+            inc.join("FlightRecord_2023-11-20_[09-00-00].txt"),
+            "1700470800\ntwo",
+        )
+        .unwrap(); // no flight, near the fictional parcel
         do_import(&store, &paths, &inc).unwrap();
         // re-import: nothing new
         assert_eq!(archive::import(&store, &paths, &inc).unwrap().new, 0);
 
         let fetches = Rc::new(Cell::new(0));
-        let parser = FakeParser { version: 14, fetches: fetches.clone(), samples: track() };
+        let parser = FakeParser {
+            version: 14,
+            fetches: fetches.clone(),
+            samples: track(),
+        };
         let key = || -> Result<String> { Ok("test-key".into()) };
         let rep = decode::decode_all(&store, &paths, &parser, &key, false).unwrap();
         assert_eq!((rep.decoded, rep.failed.len()), (2, 0));
@@ -460,19 +640,33 @@ mod tests {
         // parcel lookup for the unmatched log (fictional parcel around 31.91, -110.01)
         let lookup = parcel_db(d.path());
         let logs = store.summaries().unwrap();
-        let mut rows = matching::match_logs(&logs, &ledger.all_flights().unwrap(), cfg.log_utc_offset_minutes);
+        let mut rows = matching::match_logs(
+            &logs,
+            &ledger.all_flights().unwrap(),
+            cfg.log_utc_offset_minutes,
+        );
         for m in rows.iter_mut().filter(|m| m.flight.is_none()) {
-            let c = logs.iter().find(|s| s.hash == m.hash).and_then(|s| s.centre).unwrap();
+            let c = logs
+                .iter()
+                .find(|s| s.hash == m.hash)
+                .and_then(|s| s.centre)
+                .unwrap();
             m.place = Some(lookup.place(&[c]).unwrap());
         }
         store.replace_matches(&rows).unwrap();
         let back = store.matches().unwrap();
         assert_eq!(back.iter().filter(|m| m.flight.is_some()).count(), 1);
         let loose = back.iter().find(|m| m.flight.is_none()).unwrap();
-        assert_eq!(loose.place.as_ref().unwrap().main().unwrap().apn, "999-12-345A");
+        assert_eq!(
+            loose.place.as_ref().unwrap().main().unwrap().apn,
+            "999-12-345A"
+        );
 
         assert!(export::rebuild(&cfg, &ledger).unwrap());
-        assert!(!export::rebuild(&cfg, &ledger).unwrap(), "second export changes nothing");
+        assert!(
+            !export::rebuild(&cfg, &ledger).unwrap(),
+            "second export changes nothing"
+        );
         let csv = fs::read_to_string(cfg.destination.join("flights.csv")).unwrap();
         assert_eq!(csv.lines().count(), 3, "{csv}");
         assert!(csv.contains("2023-11-14,1,15:13,15:13,2023-11-14 15:13:20,"));
@@ -489,7 +683,10 @@ mod tests {
     #[test]
     fn the_offload_hook_does_nothing_without_logs() {
         let d = tempfile::tempdir().unwrap();
-        let cfg = Config { destination: d.path().join("Drone"), ..Config::default() };
+        let cfg = Config {
+            destination: d.path().join("Drone"),
+            ..Config::default()
+        };
         let ledger = Ledger::open(&d.path().join("ledger.db")).unwrap();
         export::refresh(&cfg, &ledger).unwrap();
         assert!(!cfg.destination.join("flights.csv").exists());
@@ -501,7 +698,11 @@ mod tests {
         let vols = d.path().join("Volumes");
         fs::create_dir_all(vols.join("T7")).unwrap();
         fs::write(vols.join("T7").join(crate::detect::DEST_MARKER), "x").unwrap();
-        let cfg = Config { destination: d.path().join("Drone"), volumes_root: vols.clone(), ..Config::default() };
+        let cfg = Config {
+            destination: d.path().join("Drone"),
+            volumes_root: vols.clone(),
+            ..Config::default()
+        };
         let p = Paths::from_config(&cfg);
         assert_eq!(p.root, d.path().join("Drone/flight-logs"));
         assert_eq!(p.mirrors, vec![vols.join("T7/Drone/flight-logs")]);
@@ -512,15 +713,24 @@ mod tests {
     fn summary_hides_storage_lines_and_counts_problems() {
         let l = |w: bool, t: &str| (w, t.to_string());
         let lines = vec![
-            l(false, "Controller: Fictional RC. 4 logs on it, 1 already archived, 3 downloaded."),
+            l(
+                false,
+                "Controller: Fictional RC. 4 logs on it, 1 already archived, 3 downloaded.",
+            ),
             l(false, "Controller storage: 1.0 of 8.0 GB free."),
             l(false, "Import from /x: 3 new, 0 already known."),
             l(true, "  error: one.txt: bad"),
-            l(false, "Match: 3 of 3 logs matched to a flight, 0 unmatched (flight without footage)."),
+            l(
+                false,
+                "Match: 3 of 3 logs matched to a flight, 0 unmatched (flight without footage).",
+            ),
             l(false, "Tip: clear DJI Fly's cache"),
         ];
         let s = summarize(&lines);
-        assert_eq!(s, "Controller: Fictional RC. 4 logs on it, 1 already archived, 3 downloaded. Match: 3 of 3 logs matched to a flight, 0 unmatched (flight without footage). (1 problem; see the log)");
+        assert_eq!(
+            s,
+            "Controller: Fictional RC. 4 logs on it, 1 already archived, 3 downloaded. Match: 3 of 3 logs matched to a flight, 0 unmatched (flight without footage). (1 problem; see the log)"
+        );
         assert_eq!(summarize(&[]), "");
     }
 
@@ -529,11 +739,72 @@ mod tests {
         use std::{cell::RefCell, rc::Rc};
         let got = Rc::new(RefCell::new(Vec::new()));
         let g = got.clone();
-        SINK.with(|s| *s.borrow_mut() = Some(Box::new(move |w, l| g.borrow_mut().push((w, l.to_string())))));
+        SINK.with(|s| {
+            *s.borrow_mut() = Some(Box::new(move |w, l| {
+                g.borrow_mut().push((w, l.to_string()))
+            }))
+        });
         say!("hello {}", 1);
         warn_say!("oops");
         SINK.with(|s| *s.borrow_mut() = None);
         say!("after");
-        assert_eq!(*got.borrow(), vec![(false, "hello 1".to_string()), (true, "oops".to_string())]);
+        assert_eq!(
+            *got.borrow(),
+            vec![(false, "hello 1".to_string()), (true, "oops".to_string())]
+        );
+    }
+
+    #[test]
+    fn controller_summaries() {
+        let l = |w: bool, t: &str| (w, t.to_string());
+        let new = vec![
+            l(
+                false,
+                "Controller: DJI RC 2. 9 logs on it, 7 already archived, 2 downloaded.",
+            ),
+            l(false, "Import from /x: 2 new, 0 already known."),
+            l(
+                false,
+                "Decode: 2 decoded, 1 keychain request(s) to DJI, 0 failed.",
+            ),
+            l(
+                false,
+                "Match: 2 of 9 logs matched to a flight, 7 unmatched (flight without footage).",
+            ),
+            l(false, "Updated /x/flights.csv"),
+        ];
+        assert_eq!(
+            controller_summary(&new),
+            "Controller: 2 new flight logs, decoded, flight log updated"
+        );
+        let none = vec![
+            l(
+                false,
+                "Controller: DJI RC 2. 9 logs on it, 9 already archived, 0 downloaded.",
+            ),
+            l(false, "Decode: nothing to do."),
+        ];
+        assert_eq!(controller_summary(&none), "Controller: nothing new");
+        let nodev = vec![l(
+            false,
+            "No controller found over USB. Plug in the RC 2, unlock it.",
+        )];
+        assert!(controller_summary(&nodev).starts_with("Controller: problem: not found over USB"));
+        let miss = vec![l(false, "missing mtp-detect. Run brew install libmtp")];
+        assert!(controller_summary(&miss).contains("brew install libmtp"));
+        let warn = vec![
+            l(
+                false,
+                "Controller: DJI RC 2. 9 logs on it, 7 already archived, 2 downloaded.",
+            ),
+            l(true, "  error: FakeLog.txt: short read"),
+        ];
+        assert_eq!(
+            controller_summary(&warn),
+            "Controller: problem: error: FakeLog.txt: short read"
+        );
+        assert_eq!(controller_summary(&[]), "Controller: nothing new");
+        let e = anyhow::anyhow!("disk full\nmore detail");
+        assert_eq!(problem_summary(&e), "Controller: problem: disk full");
     }
 }

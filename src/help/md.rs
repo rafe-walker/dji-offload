@@ -67,7 +67,9 @@ fn unordered_item(line: &str) -> Option<&str> {
 /// Split `---` front matter from the page. Returns (front matter, body).
 pub fn split_front_matter(md: &str) -> (&str, &str) {
     let md = md.strip_prefix('\u{feff}').unwrap_or(md);
-    let Some(rest) = md.strip_prefix("---\n") else { return ("", md) };
+    let Some(rest) = md.strip_prefix("---\n") else {
+        return ("", md);
+    };
     match rest.find("\n---\n") {
         Some(i) => (&rest[..i], &rest[i + 5..]),
         None => ("", md),
@@ -102,7 +104,10 @@ pub fn render(body: &str) -> String {
     }
     fn flush_quote(out: &mut String, quote: &mut Vec<&str>) {
         if !quote.is_empty() {
-            out.push_str(&format!("<blockquote>{}</blockquote>\n", inline(&quote.join(" "))));
+            out.push_str(&format!(
+                "<blockquote>{}</blockquote>\n",
+                inline(&quote.join(" "))
+            ));
             quote.clear();
         }
     }
@@ -111,7 +116,10 @@ pub fn render(body: &str) -> String {
         let line = raw.trim_end();
         if let Some(buf) = &mut code {
             if line.trim_start().starts_with("```") {
-                out.push_str(&format!("<pre><code>{}</code></pre>\n", escape(&buf.join("\n"))));
+                out.push_str(&format!(
+                    "<pre><code>{}</code></pre>\n",
+                    escape(&buf.join("\n"))
+                ));
                 code = None;
             } else {
                 buf.push(line);
@@ -138,11 +146,16 @@ pub fn render(body: &str) -> String {
             flush_para(&mut out, &mut para);
             flush_list(&mut out, &mut list);
             quote.push(q.trim());
-        } else if let Some(item) = unordered_item(t).map(|i| (false, i)).or_else(|| ordered_item(t).map(|i| (true, i))) {
+        } else if let Some(item) = unordered_item(t)
+            .map(|i| (false, i))
+            .or_else(|| ordered_item(t).map(|i| (true, i)))
+        {
             flush_para(&mut out, &mut para);
             flush_quote(&mut out, &mut quote);
             match &mut list {
-                Some((ordered, items)) if *ordered == item.0 => items.push(item.1.trim().to_string()),
+                Some((ordered, items)) if *ordered == item.0 => {
+                    items.push(item.1.trim().to_string())
+                }
                 _ => {
                     flush_list(&mut out, &mut list);
                     list = Some((item.0, vec![item.1.trim().to_string()]));
@@ -163,7 +176,10 @@ pub fn render(body: &str) -> String {
     }
     // An unterminated fence still shows what was written.
     if let Some(buf) = code {
-        out.push_str(&format!("<pre><code>{}</code></pre>\n", escape(&buf.join("\n"))));
+        out.push_str(&format!(
+            "<pre><code>{}</code></pre>\n",
+            escape(&buf.join("\n"))
+        ));
     }
     flush_para(&mut out, &mut para);
     flush_list(&mut out, &mut list);
@@ -205,18 +221,29 @@ mod tests {
 
     #[test]
     fn raw_html_is_only_ever_text() {
-        let h = render("# <script>alert(1)</script>\n\nhello <img src=x onerror=y> & \"q\" 'a'\n\n- <b>one</b>\n\n```\n<div>&</div>\n```\n\n> <i>tip</i>");
+        let h = render(
+            "# <script>alert(1)</script>\n\nhello <img src=x onerror=y> & \"q\" 'a'\n\n- <b>one</b>\n\n```\n<div>&</div>\n```\n\n> <i>tip</i>",
+        );
         for bad in ["<script", "<img", "<b>", "<div>", "<i>"] {
             assert!(!h.contains(bad), "{bad} leaked: {h}");
         }
-        assert!(h.contains("&lt;script&gt;") && h.contains("&amp;") && h.contains("&quot;q&quot;") && h.contains("&#39;a&#39;"));
+        assert!(
+            h.contains("&lt;script&gt;")
+                && h.contains("&amp;")
+                && h.contains("&quot;q&quot;")
+                && h.contains("&#39;a&#39;")
+        );
     }
 
     #[test]
     fn handles_the_supported_shapes() {
-        let h = render("# T\n\nsome **bold** and `a <b>` code\nsecond line\n\n1. one\n2. two\n   wrapped\n\n- x\n- y\n\n## Next\n");
+        let h = render(
+            "# T\n\nsome **bold** and `a <b>` code\nsecond line\n\n1. one\n2. two\n   wrapped\n\n- x\n- y\n\n## Next\n",
+        );
         assert!(h.contains("<h1>T</h1>"));
-        assert!(h.contains("<p>some <strong>bold</strong> and <code>a &lt;b&gt;</code> code second line</p>"));
+        assert!(h.contains(
+            "<p>some <strong>bold</strong> and <code>a &lt;b&gt;</code> code second line</p>"
+        ));
         assert!(h.contains("<ol><li>one</li><li>two wrapped</li></ol>"));
         assert!(h.contains("<ul><li>x</li><li>y</li></ul>"));
         assert!(h.contains("<h2>Next</h2>"));

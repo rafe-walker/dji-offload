@@ -19,20 +19,33 @@ pub enum Subject {
     /// A rendered draft: the preset and the shots it was cut from.
     Draft { preset: String, picks: Vec<String> },
     /// A picked still: the clip, time and the reason it was picked.
-    Still { clip: String, t: f64, reason: String },
+    Still {
+        clip: String,
+        t: f64,
+        reason: String,
+    },
 }
 
 /// `Flight-1_1827_APN-999-12-345A` -> `Flight-1`; anything else -> `flight`.
 pub fn short_label(folder: &str) -> String {
     let head = folder.split('_').next().unwrap_or("");
-    let ok = head.strip_prefix("Flight-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    if ok { head.to_string() } else { "flight".to_string() }
+    let ok = head
+        .strip_prefix("Flight-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if ok {
+        head.to_string()
+    } else {
+        "flight".to_string()
+    }
 }
 
 /// One line of free text made safe for a one-line file: no control
 /// characters, collapsed spaces, at most 200 characters.
 pub fn clean_note(s: &str) -> String {
-    let flat: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     let words: Vec<&str> = flat.split_whitespace().collect();
     words.join(" ").chars().take(200).collect()
 }
@@ -43,12 +56,23 @@ pub fn line(date: &str, flight_folder: &str, liked: bool, subject: &Subject, not
     let what = match subject {
         Subject::Draft { preset, picks } if picks.is_empty() => format!("the {preset} draft"),
         Subject::Draft { preset, picks } => format!("the {preset} draft ({})", picks.join(", ")),
-        Subject::Still { clip, t, reason } if reason.trim().is_empty() => format!("the still from {clip} at {t:.1}s"),
-        Subject::Still { clip, t, reason } => format!("the still from {clip} at {t:.1}s ({})", clean_note(reason)),
+        Subject::Still { clip, t, reason } if reason.trim().is_empty() => {
+            format!("the still from {clip} at {t:.1}s")
+        }
+        Subject::Still { clip, t, reason } => {
+            format!("the still from {clip} at {t:.1}s ({})", clean_note(reason))
+        }
     };
     let note = clean_note(note);
-    let tail = if note.is_empty() { String::new() } else { format!(" - note: {note}") };
-    format!("{date} flight {}: {verb} {what}{tail}", short_label(flight_folder))
+    let tail = if note.is_empty() {
+        String::new()
+    } else {
+        format!(" - note: {note}")
+    };
+    format!(
+        "{date} flight {}: {verb} {what}{tail}",
+        short_label(flight_folder)
+    )
 }
 
 /// Append one line (adding a newline first if the file does not end in one).
@@ -56,8 +80,14 @@ pub fn append(path: &Path, line: &str) -> Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let needs_nl = std::fs::read(path).map(|b| !b.is_empty() && !b.ends_with(b"\n")).unwrap_or(false);
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).with_context(|| format!("opening {}", path.display()))?;
+    let needs_nl = std::fs::read(path)
+        .map(|b| !b.is_empty() && !b.ends_with(b"\n"))
+        .unwrap_or(false);
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
     if needs_nl {
         f.write_all(b"\n")?;
     }
@@ -98,11 +128,18 @@ pub fn vote_line(review: &Review, body: &str) -> Result<String> {
     let subject = match m.k.as_str() {
         "draft" => {
             let d = fl.drafts.get(m.i).context("no such draft")?;
-            Subject::Draft { preset: d.preset.clone(), picks: d.picks.clone() }
+            Subject::Draft {
+                preset: d.preset.clone(),
+                picks: d.picks.clone(),
+            }
         }
         "still" => {
             let s = fl.stills.get(m.i).context("no such still")?;
-            Subject::Still { clip: s.clip.clone(), t: s.t, reason: s.reason.clone() }
+            Subject::Still {
+                clip: s.clip.clone(),
+                t: s.t,
+                reason: s.reason.clone(),
+            }
         }
         _ => bail!("unknown item kind"),
     };

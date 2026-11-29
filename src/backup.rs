@@ -24,9 +24,15 @@ pub fn mark(drive: &Path) -> Result<()> {
         anyhow::bail!("{} is not a mounted drive", drive.display());
     }
     if drive.join(crate::detect::DEST_MARKER).exists() {
-        anyhow::bail!("{} is already an offload destination; unmark it first", drive.display());
+        anyhow::bail!(
+            "{} is already an offload destination; unmark it first",
+            drive.display()
+        );
     }
-    fs::write(drive.join(crate::detect::BACKUP_MARKER), "dji-offload backs up drone footage here\n")?;
+    fs::write(
+        drive.join(crate::detect::BACKUP_MARKER),
+        "dji-offload backs up drone footage here\n",
+    )?;
     Ok(())
 }
 
@@ -51,7 +57,10 @@ fn skip_dir(name: &str) -> bool {
 pub fn is_dji_media(name: &str) -> bool {
     let upper = name.to_uppercase();
     upper.starts_with("DJI_")
-        && Path::new(&upper).extension().map(|e| MEDIA.contains(&e.to_string_lossy().as_ref())).unwrap_or(false)
+        && Path::new(&upper)
+            .extension()
+            .map(|e| MEDIA.contains(&e.to_string_lossy().as_ref()))
+            .unwrap_or(false)
 }
 
 fn walk(dir: &Path, exclude: &[PathBuf], out: &mut Vec<PathBuf>) {
@@ -116,7 +125,9 @@ fn index(root: &Path) -> BTreeMap<(String, u64), Vec<PathBuf>> {
     let mut idx: BTreeMap<(String, u64), Vec<PathBuf>> = BTreeMap::new();
     for p in files {
         if let (Some(n), Ok(m)) = (p.file_name(), fs::metadata(&p)) {
-            idx.entry((n.to_string_lossy().to_string(), m.len())).or_default().push(p);
+            idx.entry((n.to_string_lossy().to_string(), m.len()))
+                .or_default()
+                .push(p);
         }
     }
     idx
@@ -145,7 +156,10 @@ pub fn sweep(
     dry_run: bool,
     log: &mut dyn FnMut(&str),
 ) -> Result<Report> {
-    let mut r = Report { found: found.len(), ..Report::default() };
+    let mut r = Report {
+        found: found.len(),
+        ..Report::default()
+    };
     let mut idx = index(backup_root);
     let mut seen: BTreeSet<String> = BTreeSet::new(); // hashes handled this sweep
     // Files already sorted by dji-offload go first, so their date/flight
@@ -153,8 +167,14 @@ pub fn sweep(
     let mut ordered: Vec<&PathBuf> = found.iter().collect();
     ordered.sort_by_key(|p| !sorted_roots.iter().any(|r| p.starts_with(r)));
     for src in ordered {
-        let Ok(meta) = fs::metadata(src) else { continue };
-        let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let Ok(meta) = fs::metadata(src) else {
+            continue;
+        };
+        let name = src
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         let src_hash = match ledger.cached_hash(src) {
             Ok(h) => h,
             Err(e) => {
@@ -168,7 +188,11 @@ pub fn sweep(
         }
         let mut present = false;
         for cand in idx.get(&(name.clone(), meta.len())).into_iter().flatten() {
-            if ledger.cached_hash(cand).map(|h| h == src_hash).unwrap_or(false) {
+            if ledger
+                .cached_hash(cand)
+                .map(|h| h == src_hash)
+                .unwrap_or(false)
+            {
                 present = true;
                 break;
             }
@@ -184,11 +208,17 @@ pub fn sweep(
             // Same name, different content: keep both.
             r.conflicts += 1;
             let parent = rel.parent().map(Path::to_path_buf).unwrap_or_default();
-            rel = parent.join("conflicts").join(format!("{}_{}", &src_hash[..8], name));
+            rel = parent
+                .join("conflicts")
+                .join(format!("{}_{}", &src_hash[..8], name));
             dst = backup_root.join(&rel);
         }
         if dry_run {
-            log(&format!("would back up {} -> {}", src.display(), dst.display()));
+            log(&format!(
+                "would back up {} -> {}",
+                src.display(),
+                dst.display()
+            ));
             r.copied += 1;
             r.copied_bytes += meta.len();
             continue;
@@ -226,7 +256,12 @@ mod tests {
         let b = home.join("Downloads/DJI_20260501090000_0007_D.MP4");
         let dup = home.join("Desktop/copy/DJI_20260428182706_0001_D.JPG"); // same bytes as `a`
         let lib = home.join("Library/Caches/DJI_20260101000000_0001_D.JPG"); // ignored
-        for (p, body) in [(&a, "photo"), (&b, "video"), (&dup, "photo"), (&lib, "cache")] {
+        for (p, body) in [
+            (&a, "photo"),
+            (&b, "video"),
+            (&dup, "photo"),
+            (&lib, "cache"),
+        ] {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, body).unwrap();
         }
@@ -237,19 +272,51 @@ mod tests {
 
         let found = find(std::slice::from_ref(&home), &[]);
         assert_eq!(found.len(), 3);
-        let r = sweep(&ledger, &found, &backup, std::slice::from_ref(&sorted), false, &mut log).unwrap();
-        assert_eq!((r.copied, r.duplicates, r.already, r.errors.len()), (2, 1, 0, 0));
-        assert!(backup.join("2026-04-28/Flight-1_1827/DJI_20260428182706_0001_D.JPG").exists());
-        assert!(backup.join("2026-05-01/Found/DJI_20260501090000_0007_D.MP4").exists());
+        let r = sweep(
+            &ledger,
+            &found,
+            &backup,
+            std::slice::from_ref(&sorted),
+            false,
+            &mut log,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.copied, r.duplicates, r.already, r.errors.len()),
+            (2, 1, 0, 0)
+        );
+        assert!(
+            backup
+                .join("2026-04-28/Flight-1_1827/DJI_20260428182706_0001_D.JPG")
+                .exists()
+        );
+        assert!(
+            backup
+                .join("2026-05-01/Found/DJI_20260501090000_0007_D.MP4")
+                .exists()
+        );
 
         // Second sweep: nothing to do.
-        let r = sweep(&ledger, &found, &backup, std::slice::from_ref(&sorted), false, &mut log).unwrap();
+        let r = sweep(
+            &ledger,
+            &found,
+            &backup,
+            std::slice::from_ref(&sorted),
+            false,
+            &mut log,
+        )
+        .unwrap();
         assert_eq!((r.copied, r.duplicates, r.already), (0, 1, 2));
 
         // A different file under a name the backup already has: kept as a conflict.
         fs::write(&b, "video, re-exported and longer").unwrap();
         let r = sweep(&ledger, &found, &backup, &[sorted], false, &mut log).unwrap();
         assert_eq!((r.copied, r.conflicts), (1, 1));
-        assert_eq!(fs::read_dir(backup.join("2026-05-01/Found/conflicts")).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_dir(backup.join("2026-05-01/Found/conflicts"))
+                .unwrap()
+                .count(),
+            1
+        );
     }
 }

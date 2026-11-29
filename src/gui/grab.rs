@@ -86,9 +86,20 @@ pub enum GrabEvent {
     /// A message for the page.
     Out(u64, Value),
     /// The snap decision for a grab.
-    Snapped { session: u64, clip: usize, pressed: u64, n: u64, exact: bool, why: Option<String> },
+    Snapped {
+        session: u64,
+        clip: usize,
+        pressed: u64,
+        n: u64,
+        exact: bool,
+        why: Option<String>,
+    },
     /// A still finished saving.
-    Saved { session: u64, gid: u64, result: std::result::Result<Value, String> },
+    Saved {
+        session: u64,
+        gid: u64,
+        result: std::result::Result<Value, String>,
+    },
 }
 
 #[derive(Default, Clone)]
@@ -145,15 +156,21 @@ struct Shared {
 
 impl Shared {
     fn out(&self, v: Value) {
-        let _ = self.proxy.send_event(UserEvent::Grab(GrabEvent::Out(self.id, v)));
+        let _ = self
+            .proxy
+            .send_event(UserEvent::Grab(GrabEvent::Out(self.id, v)));
     }
 
     fn logs(&self) -> &Mutex<LogLookup> {
-        self.logs.get_or_init(|| Mutex::new(LogLookup::open(&self.logs_dir, self.utc_offset)))
+        self.logs
+            .get_or_init(|| Mutex::new(LogLookup::open(&self.logs_dir, self.utc_offset)))
     }
 
     fn ready(&self, i: usize) -> Ready {
-        self.ready.lock().map(|r| r.get(i).cloned().unwrap_or_default()).unwrap_or_default()
+        self.ready
+            .lock()
+            .map(|r| r.get(i).cloned().unwrap_or_default())
+            .unwrap_or_default()
     }
 
     fn set_ready(&self, i: usize, f: impl FnOnce(&mut Ready)) {
@@ -166,7 +183,12 @@ impl Shared {
 
     /// The clip's flight path and over-parcel spans, made once.
     fn telemetry(&self, i: usize) -> Arc<Telemetry> {
-        if let Some(t) = self.telemetry.lock().ok().and_then(|t| t.get(i).cloned().flatten()) {
+        if let Some(t) = self
+            .telemetry
+            .lock()
+            .ok()
+            .and_then(|t| t.get(i).cloned().flatten())
+        {
             return t;
         }
         let clip = &self.clips[i];
@@ -212,8 +234,17 @@ pub struct Grabber {
 
 static SESSIONS: AtomicUsize = AtomicUsize::new(0);
 
-fn respond(r: RequestAsyncResponder, status: u16, ctype: &str, headers: &[(&str, String)], body: Vec<u8>) {
-    let mut b = Response::builder().status(status).header("Content-Type", ctype).header("Cache-Control", "no-store");
+fn respond(
+    r: RequestAsyncResponder,
+    status: u16,
+    ctype: &str,
+    headers: &[(&str, String)],
+    body: Vec<u8>,
+) {
+    let mut b = Response::builder()
+        .status(status)
+        .header("Content-Type", ctype)
+        .header("Cache-Control", "no-store");
     for (k, v) in headers {
         if *k != "Content-Length" {
             b = b.header(*k, v.as_str());
@@ -221,7 +252,12 @@ fn respond(r: RequestAsyncResponder, status: u16, ctype: &str, headers: &[(&str,
     }
     match b.body(Cow::Owned(body)) {
         Ok(resp) => r.respond(resp),
-        Err(_) => r.respond(Response::builder().status(500).body(Cow::Borrowed(&[][..])).unwrap_or_default()),
+        Err(_) => r.respond(
+            Response::builder()
+                .status(500)
+                .body(Cow::Borrowed(&[][..]))
+                .unwrap_or_default(),
+        ),
     }
 }
 
@@ -233,10 +269,20 @@ fn empty(r: RequestAsyncResponder, status: u16) {
 fn serve(sh: &Arc<Shared>, req: Request<Vec<u8>>, r: RequestAsyncResponder) {
     let route = serve::route(req.uri().path(), req.uri().query());
     match route {
-        Route::Page => respond(r, 200, "text/html; charset=utf-8", &[], sh.page.clone().into_bytes()),
+        Route::Page => respond(
+            r,
+            200,
+            "text/html; charset=utf-8",
+            &[],
+            sh.page.clone().into_bytes(),
+        ),
         Route::Proxy(i) if sh.ready(i).proxy => {
             let path = sh.clips[i].cache.proxy.clone();
-            let range = req.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let range = req
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             std::thread::spawn(move || {
                 let total = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let plan = range::plan(total, range.as_deref(), range::MAX_SLICE);
@@ -255,7 +301,12 @@ fn serve(sh: &Arc<Shared>, req: Request<Vec<u8>>, r: RequestAsyncResponder) {
             });
         }
         Route::Frame { clip, n, w } if clip < sh.clips.len() && sh.ffmpeg.is_some() => {
-            if let Some(old) = sh.frames.put(FrameJob { clip, n, w, responder: r }) {
+            if let Some(old) = sh.frames.put(FrameJob {
+                clip,
+                n,
+                w,
+                responder: r,
+            }) {
                 empty(old.responder, 204);
             }
         }
@@ -274,8 +325,12 @@ fn serve(sh: &Arc<Shared>, req: Request<Vec<u8>>, r: RequestAsyncResponder) {
 
 /// Flights from the ledger: the newest day that has video.
 pub fn recent_flights(cfg: &Config) -> Vec<FlightSrc> {
-    let Ok(state) = state_dir() else { return Vec::new() };
-    let Ok(ledger) = crate::ledger::Ledger::open(&state.join("ledger.db")) else { return Vec::new() };
+    let Ok(state) = state_dir() else {
+        return Vec::new();
+    };
+    let Ok(ledger) = crate::ledger::Ledger::open(&state.join("ledger.db")) else {
+        return Vec::new();
+    };
     let all = ledger.all_flights().unwrap_or_default();
     let mut out: Vec<FlightSrc> = Vec::new();
     for (f, place) in all.iter().rev() {
@@ -283,12 +338,21 @@ pub fn recent_flights(cfg: &Config) -> Vec<FlightSrc> {
         if out.first().is_some_and(|o| o.date != date) {
             break;
         }
-        let dir = cfg.destination.join(&date).join(f.folder.clone().unwrap_or_else(|| f.default_folder()));
+        let dir = cfg
+            .destination
+            .join(&date)
+            .join(f.folder.clone().unwrap_or_else(|| f.default_folder()));
         if grab::find_clips(&dir).is_empty() {
             continue;
         }
         let main = place.main();
-        out.push(FlightSrc { dir, num: f.num, date, apn: main.map(|p| p.apn.clone()), address: main.and_then(|p| p.situs.clone()) });
+        out.push(FlightSrc {
+            dir,
+            num: f.num,
+            date,
+            apn: main.map(|p| p.apn.clone()),
+            address: main.and_then(|p| p.situs.clone()),
+        });
     }
     out.reverse();
     out
@@ -296,11 +360,15 @@ pub fn recent_flights(cfg: &Config) -> Vec<FlightSrc> {
 
 /// Short date: `28 Nov`.
 fn short_date(d: &str) -> String {
-    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map(|d| d.format("%-d %b").to_string()).unwrap_or_else(|_| d.to_string())
+    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+        .map(|d| d.format("%-d %b").to_string())
+        .unwrap_or_else(|_| d.to_string())
 }
 
 fn brand_page(brand: &Brand) -> String {
-    HTML.replace("/*CSS*/", super::CSS).replace("/*BRAND*/", &super::brand_css(brand)).replace("/*UIJS*/", super::UI_JS)
+    HTML.replace("/*CSS*/", super::CSS)
+        .replace("/*BRAND*/", &super::brand_css(brand))
+        .replace("/*UIJS*/", super::UI_JS)
 }
 
 impl Grabber {
@@ -323,11 +391,19 @@ impl Grabber {
     }
 
     /// Open the window over these flights.
-    pub fn open(flights: Vec<FlightSrc>, start: Start, target: &EventLoopWindowTarget<UserEvent>, brand: &Brand, proxy: &EventLoopProxy<UserEvent>) -> Result<Grabber> {
+    pub fn open(
+        flights: Vec<FlightSrc>,
+        start: Start,
+        target: &EventLoopWindowTarget<UserEvent>,
+        brand: &Brand,
+        proxy: &EventLoopProxy<UserEvent>,
+    ) -> Result<Grabber> {
         let cfg = Config::load().unwrap_or_default();
         let state = state_dir().ok();
         let lookup = state.as_ref().and_then(|s| pipeline::open_lookup(&cfg, s));
-        let lut = (!cfg.dlogm_lut.is_empty()).then(|| PathBuf::from(&cfg.dlogm_lut)).filter(|p| p.is_file());
+        let lut = (!cfg.dlogm_lut.is_empty())
+            .then(|| PathBuf::from(&cfg.dlogm_lut))
+            .filter(|p| p.is_file());
         let key: Vec<PathBuf> = flights.iter().map(|f| f.dir.clone()).collect();
 
         let mut views = Vec::new();
@@ -339,17 +415,29 @@ impl Grabber {
                 _ => Vec::new(),
             };
             let address = f.address.as_deref().map(geo::title_case);
-            let title = address.clone().or_else(|| f.apn.as_ref().map(|a| format!("APN {a}"))).unwrap_or_else(|| format!("Flight {}", f.num));
+            let title = address
+                .clone()
+                .or_else(|| f.apn.as_ref().map(|a| format!("APN {a}")))
+                .unwrap_or_else(|| format!("Flight {}", f.num));
             // The flight folder may be read-only (a backup drive): cache in the app's folder then.
             let mut cache = grab::cache_dir(&f.dir);
             if fs::create_dir_all(&cache).is_err()
                 && let Some(s) = &state
             {
-                cache = s.join("proxy").join(&blake3::hash(f.dir.to_string_lossy().as_bytes()).to_hex()[..16]);
+                cache = s
+                    .join("proxy")
+                    .join(&blake3::hash(f.dir.to_string_lossy().as_bytes()).to_hex()[..16]);
                 let _ = fs::create_dir_all(&cache);
             }
             for src in grab::find_clips(&f.dir) {
-                clips.push(grab::load_clip(clips.len(), fi, &src, &cache, lut.as_deref(), &stills_dir));
+                clips.push(grab::load_clip(
+                    clips.len(),
+                    fi,
+                    &src,
+                    &cache,
+                    lut.as_deref(),
+                    &stills_dir,
+                ));
             }
             views.push(FlightView {
                 num: f.num,
@@ -398,7 +486,9 @@ impl Grabber {
         let p = proxy.clone();
         let sh = shared.clone();
         let view = WebViewBuilder::new()
-            .with_asynchronous_custom_protocol(serve::SCHEME.into(), move |_id, req, r| serve(&sh, req, r))
+            .with_asynchronous_custom_protocol(serve::SCHEME.into(), move |_id, req, r| {
+                serve(&sh, req, r)
+            })
             .with_url(serve::PAGE_URL)
             .with_devtools(cfg!(debug_assertions))
             .with_accept_first_mouse(true)
@@ -413,16 +503,31 @@ impl Grabber {
         let (save_tx, save_rx) = channel::<SaveJob>();
         if shared.ffmpeg.is_some() {
             let s = shared.clone();
-            let _ = std::thread::Builder::new().name("grab-prep".into()).spawn(move || prep_loop(&s));
+            let _ = std::thread::Builder::new()
+                .name("grab-prep".into())
+                .spawn(move || prep_loop(&s));
             let s = shared.clone();
-            let _ = std::thread::Builder::new().name("grab-frames".into()).spawn(move || frame_loop(&s));
+            let _ = std::thread::Builder::new()
+                .name("grab-frames".into())
+                .spawn(move || frame_loop(&s));
             let rx = Arc::new(Mutex::new(save_rx));
             for k in 0..2 {
                 let (s, rx) = (shared.clone(), rx.clone());
-                let _ = std::thread::Builder::new().name(format!("grab-save-{k}")).spawn(move || save_loop(&s, &rx));
+                let _ = std::thread::Builder::new()
+                    .name(format!("grab-save-{k}"))
+                    .spawn(move || save_loop(&s, &rx));
             }
         }
-        Ok(Grabber { shared, window, view, ready: false, session: Session::default(), save_tx: Some(save_tx), start, key })
+        Ok(Grabber {
+            shared,
+            window,
+            view,
+            ready: false,
+            session: Session::default(),
+            save_tx: Some(save_tx),
+            start,
+            key,
+        })
     }
 
     fn send(&self, v: &Value) {
@@ -435,8 +540,14 @@ impl Grabber {
         let clips = &self.shared.clips;
         let i = clips
             .iter()
-            .position(|c| s.name.as_deref().is_some_and(|n| n == c.info.name) && s.flight.is_none_or(|f| f == c.info.flight))
-            .or_else(|| s.flight.and_then(|f| clips.iter().position(|c| c.info.flight == f)))
+            .position(|c| {
+                s.name.as_deref().is_some_and(|n| n == c.info.name)
+                    && s.flight.is_none_or(|f| f == c.info.flight)
+            })
+            .or_else(|| {
+                s.flight
+                    .and_then(|f| clips.iter().position(|c| c.info.flight == f))
+            })
             .unwrap_or(0);
         (i, s.n)
     }
@@ -454,8 +565,19 @@ impl Grabber {
     pub fn on_event(&mut self, e: GrabEvent) {
         match e {
             GrabEvent::Out(id, v) if id == self.shared.id => self.send(&v),
-            GrabEvent::Snapped { session, clip, pressed, n, exact, why } if session == self.shared.id => self.begin_grab(clip, pressed, n, exact, why),
-            GrabEvent::Saved { session, gid, result } if session == self.shared.id => match result {
+            GrabEvent::Snapped {
+                session,
+                clip,
+                pressed,
+                n,
+                exact,
+                why,
+            } if session == self.shared.id => self.begin_grab(clip, pressed, n, exact, why),
+            GrabEvent::Saved {
+                session,
+                gid,
+                result,
+            } if session == self.shared.id => match result {
                 Ok(mut v) => {
                     let change = self.session.saved(gid);
                     v["t"] = json!("grab_done");
@@ -477,7 +599,9 @@ impl Grabber {
     fn send_change(&self, c: Change) {
         let v = match c {
             Change::Removed(g) => json!({ "t": "removed", "gid": g, "live": self.session.live() }),
-            Change::Restored(g) => json!({ "t": "restored", "gid": g, "live": self.session.live() }),
+            Change::Restored(g) => {
+                json!({ "t": "restored", "gid": g, "live": self.session.live() })
+            }
         };
         self.send(&v);
     }
@@ -536,7 +660,14 @@ impl Grabber {
         }
         std::thread::spawn(move || {
             let (m, why) = snap_frame(&sh, clip, n);
-            let _ = sh.proxy.send_event(UserEvent::Grab(GrabEvent::Snapped { session: sh.id, clip, pressed: n, n: m, exact: false, why }));
+            let _ = sh.proxy.send_event(UserEvent::Grab(GrabEvent::Snapped {
+                session: sh.id,
+                clip,
+                pressed: n,
+                n: m,
+                exact: false,
+                why,
+            }));
         });
     }
 
@@ -563,16 +694,25 @@ impl Grabber {
     }
 
     fn reveal(&self, gid: Option<u64>) {
-        let g = gid.and_then(|g| self.session.grabs.iter().find(|x| x.gid == g)).or_else(|| self.session.grabs.iter().rev().find(|g| g.path.exists()));
+        let g = gid
+            .and_then(|g| self.session.grabs.iter().find(|x| x.gid == g))
+            .or_else(|| self.session.grabs.iter().rev().find(|g| g.path.exists()));
         match g {
             Some(g) if g.path.exists() => {
-                let _ = std::process::Command::new("open").arg("-R").arg(&g.path).spawn();
+                let _ = std::process::Command::new("open")
+                    .arg("-R")
+                    .arg(&g.path)
+                    .spawn();
             }
             _ => {
                 let i = self.shared.current.load(Ordering::Relaxed);
                 if let Some(c) = self.shared.clips.get(i) {
                     let d = &self.shared.flights[c.info.flight].stills;
-                    let d = if d.is_dir() { d.clone() } else { d.parent().map(Path::to_path_buf).unwrap_or_default() };
+                    let d = if d.is_dir() {
+                        d.clone()
+                    } else {
+                        d.parent().map(Path::to_path_buf).unwrap_or_default()
+                    };
                     super::open(&d);
                 }
             }
@@ -581,7 +721,9 @@ impl Grabber {
 
     /// A message from the page. Returns true when the window should close.
     pub fn on_ipc(&mut self, body: &str) -> bool {
-        let Ok(v) = serde_json::from_str::<Value>(body) else { return false };
+        let Ok(v) = serde_json::from_str::<Value>(body) else {
+            return false;
+        };
         let num = |k: &str| v.get(k).and_then(Value::as_u64);
         match v.get("t").and_then(Value::as_str).unwrap_or("") {
             "ready" => self.init(),
@@ -592,7 +734,11 @@ impl Grabber {
             }
             "grab" => {
                 if let (Some(c), Some(n)) = (num("clip"), num("n")) {
-                    self.grab(c as usize, n, v.get("snap").and_then(Value::as_bool).unwrap_or(true));
+                    self.grab(
+                        c as usize,
+                        n,
+                        v.get("snap").and_then(Value::as_bool).unwrap_or(true),
+                    );
                 }
             }
             "remove" => {
@@ -603,7 +749,9 @@ impl Grabber {
             "undo" => match self.session.undo() {
                 Ok(Some(c)) => self.send_change(c),
                 Ok(None) => self.send(&json!({ "t": "toast", "text": "Nothing to undo" })),
-                Err(e) => self.send(&json!({ "t": "toast", "text": format!("{e:#}"), "bad": true })),
+                Err(e) => {
+                    self.send(&json!({ "t": "toast", "text": format!("{e:#}"), "bad": true }))
+                }
             },
             "reveal" => self.reveal(num("gid")),
             "drag" => {
@@ -625,9 +773,19 @@ fn send_clip_data(sh: &Shared, i: usize) {
 
 fn send_scores(sh: &Shared, i: usize, scores: &[f64]) {
     let clip = &sh.clips[i];
-    let best = score::best_moments(scores, score::BEST_COUNT, score::best_gap(clip.info.frames, clip.info.fps));
-    let per: Vec<u8> = scores.iter().map(|s| (s * 80.0).round().clamp(0.0, 100.0) as u8).collect();
-    let bins: Vec<u8> = score::bins(scores, score::BINS).into_iter().map(|b| ((b as f64) * 0.8).round().min(100.0) as u8).collect();
+    let best = score::best_moments(
+        scores,
+        score::BEST_COUNT,
+        score::best_gap(clip.info.frames, clip.info.fps),
+    );
+    let per: Vec<u8> = scores
+        .iter()
+        .map(|s| (s * 80.0).round().clamp(0.0, 100.0) as u8)
+        .collect();
+    let bins: Vec<u8> = score::bins(scores, score::BINS)
+        .into_iter()
+        .map(|b| ((b as f64) * 0.8).round().min(100.0) as u8)
+        .collect();
     sh.out(json!({ "t": "scores", "clip": i, "score": per, "bins": bins, "best": best }));
 }
 
@@ -637,7 +795,10 @@ fn next_clip(sh: &Shared) -> Option<usize> {
     let n = sh.clips.len();
     let cur = sh.current.load(Ordering::Relaxed).min(n.saturating_sub(1));
     let ready = sh.ready.lock().ok()?;
-    let order = [Some(cur), Some(cur + 1), cur.checked_sub(1)].into_iter().flatten().chain(0..n);
+    let order = [Some(cur), Some(cur + 1), cur.checked_sub(1)]
+        .into_iter()
+        .flatten()
+        .chain(0..n);
     order.filter(|&i| i < n).find(|&i| !ready[i].done)
 }
 
@@ -727,7 +888,9 @@ fn snap_frame(sh: &Shared, i: usize, n: u64) -> (u64, Option<String>) {
     if let Some(s) = sh.ready(i).scores {
         return (score::snap(&s, n, clip.info.fps), None);
     }
-    let Some(ffm) = &sh.ffmpeg else { return (n, None) };
+    let Some(ffm) = &sh.ffmpeg else {
+        return (n, None);
+    };
     if !sh.ready(i).proxy {
         return (n, Some("preview still being made: exact frame".into()));
     }
@@ -740,7 +903,11 @@ fn snap_frame(sh: &Shared, i: usize, n: u64) -> (u64, Option<String>) {
             let scores: Vec<f64> = raw
                 .iter()
                 .enumerate()
-                .map(|(k, s)| s * score::at(&tel.path, score::frame_secs(lo + k as u64, clip.info.fps)).map(score::steadiness).unwrap_or(1.0))
+                .map(|(k, s)| {
+                    s * score::at(&tel.path, score::frame_secs(lo + k as u64, clip.info.fps))
+                        .map(score::steadiness)
+                        .unwrap_or(1.0)
+                })
                 .collect();
             (lo + score::snap(&scores, n - lo, clip.info.fps), None)
         }
@@ -757,7 +924,11 @@ fn save_loop(sh: &Arc<Shared>, rx: &Arc<Mutex<Receiver<SaveJob>>>) {
         };
         let Ok(job) = job else { return };
         let result = save_one(sh, &ffm, &job).map_err(|e| format!("{e:#}"));
-        let _ = sh.proxy.send_event(UserEvent::Grab(GrabEvent::Saved { session: sh.id, gid: job.gid, result }));
+        let _ = sh.proxy.send_event(UserEvent::Grab(GrabEvent::Saved {
+            session: sh.id,
+            gid: job.gid,
+            result,
+        }));
     }
 }
 
@@ -769,16 +940,30 @@ fn save_one(sh: &Shared, ffm: &Path, job: &SaveJob) -> Result<Value> {
         let l = logs.as_ref().ok().filter(|l| !l.is_empty()).map(|g| &**g);
         grab::still_meta(clip, job.n, l, sh.utc_offset)
     };
-    let notes = grab::save_still(ffm, sh.exiftool.as_deref(), &grab::StillJob { clip, n: job.n, out: &job.out, meta: &meta, neutral: fv.client })?;
+    let notes = grab::save_still(
+        ffm,
+        sh.exiftool.as_deref(),
+        &grab::StillJob {
+            clip,
+            n: job.n,
+            out: &job.out,
+            meta: &meta,
+            neutral: fv.client,
+        },
+    )?;
     // The tray card shows the real file.
     let thumb = fv.thumbs.join(job.out.file_name().unwrap_or_default());
-    if fs::create_dir_all(&fv.thumbs).is_ok() && imaging::web_copy(&job.out, &thumb, 480, 82).is_ok()
+    if fs::create_dir_all(&fv.thumbs).is_ok()
+        && imaging::web_copy(&job.out, &thumb, 480, 82).is_ok()
         && let Ok(mut t) = sh.thumbs.lock()
     {
         t.insert(job.gid, thumb);
     }
     let apn = match (meta.lat, meta.lon, sh.lookup.lock()) {
-        (Some(lat), Some(lon), Ok(l)) => l.as_ref().and_then(|l| l.parcel(lat, lon).ok().flatten()).map(|p| p.apn),
+        (Some(lat), Some(lon), Ok(l)) => l
+            .as_ref()
+            .and_then(|l| l.parcel(lat, lon).ok().flatten())
+            .map(|p| p.apn),
         _ => None,
     };
     Ok(json!({
@@ -807,11 +992,16 @@ mod tests {
     #[test]
     fn page_is_complete_and_offline() {
         let html = brand_page(&Brand::default());
-        assert!(!html.contains("/*CSS*/") && !html.contains("/*UIJS*/") && !html.contains("/*BRAND*/"));
+        assert!(
+            !html.contains("/*CSS*/") && !html.contains("/*UIJS*/") && !html.contains("/*BRAND*/")
+        );
         assert!(html.contains("const gb = "));
         assert!(html.contains("media-src stills:") && html.contains("img-src data: stills:"));
         for bad in ["http://", "https://", "innerHTML", "<link", "src=\""] {
-            let hits: Vec<_> = html.lines().filter(|l| l.contains(bad) && !l.contains("www.w3.org")).collect();
+            let hits: Vec<_> = html
+                .lines()
+                .filter(|l| l.contains(bad) && !l.contains("www.w3.org"))
+                .collect();
             assert!(hits.is_empty(), "grab page has {bad}: {hits:?}");
         }
         assert_eq!(short_date("2026-11-28"), "28 Nov");

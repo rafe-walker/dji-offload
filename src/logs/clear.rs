@@ -38,12 +38,21 @@ impl Plan {
 }
 
 /// Why a log with this hash cannot be cleared, or None if every check passes.
-fn problem(paths: &Paths, hash: &str, archived: &str, size: u64, decoded: &HashSet<String>) -> Option<String> {
+fn problem(
+    paths: &Paths,
+    hash: &str,
+    archived: &str,
+    size: u64,
+    decoded: &HashSet<String>,
+) -> Option<String> {
     let mine = paths.root.join(archived);
     match std::fs::metadata(&mine) {
         Ok(m) if m.len() == size => {}
         Ok(m) => {
-            return Some(format!("archived copy is {} bytes, expected {size}", m.len()));
+            return Some(format!(
+                "archived copy is {} bytes, expected {size}",
+                m.len()
+            ));
         }
         Err(_) => return Some("archived copy is missing from the Mac".into()),
     }
@@ -72,15 +81,24 @@ fn problem(paths: &Paths, hash: &str, archived: &str, size: u64, decoded: &HashS
 pub fn plan(store: &Store, paths: &Paths, remote: Vec<RemoteFile>) -> Result<Plan> {
     let rows = store.logs()?;
     let decoded: HashSet<String> = store.summaries()?.into_iter().map(|s| s.hash).collect();
-    let mut plan = Plan { mirrors_checked: paths.mirrors.len(), ..Plan::default() };
+    let mut plan = Plan {
+        mirrors_checked: paths.mirrors.len(),
+        ..Plan::default()
+    };
     for f in remote {
         // Defence in depth: the listing already filters, but never plan anything else.
         if !super::archive::is_log_name(&f.name) {
             continue;
         }
-        let cands: Vec<_> = rows.iter().filter(|r| r.name == f.name && r.size == f.size).collect();
+        let cands: Vec<_> = rows
+            .iter()
+            .filter(|r| r.name == f.name && r.size == f.size)
+            .collect();
         if cands.is_empty() {
-            plan.kept.push((f, "not in the archive (name and size unknown); run `logs pull`".into()));
+            plan.kept.push((
+                f,
+                "not in the archive (name and size unknown); run `logs pull`".into(),
+            ));
             continue;
         }
         let mut first_problem = None;
@@ -105,18 +123,30 @@ pub fn plan(store: &Store, paths: &Paths, remote: Vec<RemoteFile>) -> Result<Pla
 }
 
 /// List the controller and plan. Returns the device line too.
-pub fn plan_for_controller(store: &Store, paths: &Paths, tools: &Tools) -> Result<(String, Plan), PullError> {
+pub fn plan_for_controller(
+    store: &Store,
+    paths: &Paths,
+    tools: &Tools,
+) -> Result<(String, Plan), PullError> {
     let (device, remote) = mtp::list_logs(tools)?;
     let plan = plan(store, paths, remote).map_err(PullError::Other)?;
     Ok((device, plan))
 }
 
 pub fn print_plan(plan: &Plan) {
-    println!("{} log(s) can be cleared ({}); {} kept.", plan.clearable.len(), human(plan.bytes()), plan.kept.len());
+    println!(
+        "{} log(s) can be cleared ({}); {} kept.",
+        plan.clearable.len(),
+        human(plan.bytes()),
+        plan.kept.len()
+    );
     if plan.mirrors_checked == 0 {
         println!("  No marked drive is mounted: checked the Mac copy only.");
     } else {
-        println!("  Checked the Mac copy and {} marked drive(s).", plan.mirrors_checked);
+        println!(
+            "  Checked the Mac copy and {} marked drive(s).",
+            plan.mirrors_checked
+        );
     }
     for c in &plan.clearable {
         println!("  clear  {} ({})", c.file.name, human(c.file.size));
@@ -127,7 +157,11 @@ pub fn print_plan(plan: &Plan) {
 }
 
 fn human(b: u64) -> String {
-    if b >= 1 << 20 { format!("{:.1} MiB", b as f64 / (1u64 << 20) as f64) } else { format!("{:.1} KiB", b as f64 / 1024.0) }
+    if b >= 1 << 20 {
+        format!("{:.1} MiB", b as f64 / (1u64 << 20) as f64)
+    } else {
+        format!("{:.1} KiB", b as f64 / 1024.0)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -150,7 +184,12 @@ pub fn execute(tools: &Tools, plan: &Plan) -> Result<ClearReport, PullError> {
     // A failed re-list leaves `gone` unknown rather than guessing.
     if let Ok((_, after)) = mtp::list_logs(tools) {
         let still: HashSet<u32> = after.iter().map(|f| f.id).collect();
-        rep.gone = Some(plan.clearable.iter().filter(|c| !still.contains(&c.file.id)).count());
+        rep.gone = Some(
+            plan.clearable
+                .iter()
+                .filter(|c| !still.contains(&c.file.id))
+                .count(),
+        );
     }
     Ok(rep)
 }
@@ -203,14 +242,30 @@ mod tests {
             )
             .unwrap();
         }
-        script(&bin, "mtp-detect", "echo '   Found 1 device(s):'; echo '   DJI: RC 2 (2ca3:0020) @ bus 1, dev 4'");
-        script(&bin, "mtp-folders", "printf '50\\tFlightRecord\\n60\\tMCDatFlightRecords\\n99\\tOther\\n'");
+        script(
+            &bin,
+            "mtp-detect",
+            "echo '   Found 1 device(s):'; echo '   DJI: RC 2 (2ca3:0020) @ bus 1, dev 4'",
+        );
+        script(
+            &bin,
+            "mtp-folders",
+            "printf '50\\tFlightRecord\\n60\\tMCDatFlightRecords\\n99\\tOther\\n'",
+        );
         script(&bin, "mtp-getfile", "exit 1");
-        script(&bin, "mtp-files", &format!("cat {}/* 2>/dev/null; true", rem.display()));
+        script(
+            &bin,
+            "mtp-files",
+            &format!("cat {}/* 2>/dev/null; true", rem.display()),
+        );
         script(
             &bin,
             "mtp-delfile",
-            &format!("[ \"$1\" = -n ] || exit 2; echo \"$2\" >> {}/calls; rm -f {}/\"$2\"", d.display(), rem.display()),
+            &format!(
+                "[ \"$1\" = -n ] || exit 2; echo \"$2\" >> {}/calls; rm -f {}/\"$2\"",
+                d.display(),
+                rem.display()
+            ),
         );
         (Tools { dir: Some(bin) }, rem)
     }
@@ -220,7 +275,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let ledger = Ledger::open(&d.path().join("ledger.db")).unwrap();
         let mirror = d.path().join("Volumes/T7/Drone/flight-logs");
-        let paths = Paths { root: d.path().join("Drone/flight-logs"), mirrors: vec![mirror] };
+        let paths = Paths {
+            root: d.path().join("Drone/flight-logs"),
+            mirrors: vec![mirror],
+        };
         let inc = d.path().join("incoming");
         fs::create_dir_all(&inc).unwrap();
         let store = Store::new(&ledger).unwrap();
@@ -228,7 +286,11 @@ mod tests {
         for n in 1..=5u32 {
             fs::write(inc.join(name(n)), format!("17000000{n:02}\nbody{n}")).unwrap();
             if n == 5 {
-                let parser = FakeParser { version: 14, fetches: Rc::new(Cell::new(0)), samples: track() };
+                let parser = FakeParser {
+                    version: 14,
+                    fetches: Rc::new(Cell::new(0)),
+                    samples: track(),
+                };
                 let key = || -> Result<String> { Ok("test-key".into()) };
                 decode::decode_all(&store, &paths, &parser, &key, false).unwrap();
             }
@@ -242,20 +304,38 @@ mod tests {
             (103, name(3), size(3), 50),
             (104, name(4), size(4), 50),
             (105, name(5), size(5), 50),
-            (106, "FlightRecord_2026-04-29_[10-00-00].txt".to_string(), 9, 50), // not archived
-            (107, name(1), size(1), 99),                                        // wrong folder
-            (108, name(1), size(1), 60),                                        // MCDatFlightRecords
+            (
+                106,
+                "FlightRecord_2026-04-29_[10-00-00].txt".to_string(),
+                9,
+                50,
+            ), // not archived
+            (107, name(1), size(1), 99), // wrong folder
+            (108, name(1), size(1), 60), // MCDatFlightRecords
         ];
         let (tools, remote_dir) = controller(d.path(), &entries);
         // damage the archive copy of 3 without changing its size, drop the mirror copy of 4
         let store = Store::new(&ledger).unwrap();
-        let row = |n: u32| store.logs().unwrap().into_iter().find(|r| r.name == name(n)).unwrap();
+        let row = |n: u32| {
+            store
+                .logs()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.name == name(n))
+                .unwrap()
+        };
         let p3 = paths.root.join(row(3).archived);
         let mut b = fs::read(&p3).unwrap();
         b[0] = b'9';
         fs::write(&p3, b).unwrap();
         fs::remove_file(paths.mirrors[0].join(row(4).archived)).unwrap();
-        Rig { d, ledger, paths, tools, remote_dir }
+        Rig {
+            d,
+            ledger,
+            paths,
+            tools,
+            remote_dir,
+        }
     }
 
     #[test]
@@ -266,13 +346,26 @@ mod tests {
         assert!(dev.contains("RC 2"));
         let ids: Vec<u32> = plan.clearable.iter().map(|c| c.file.id).collect();
         assert_eq!(ids, vec![101], "{plan:?}");
-        let why = |id: u32| plan.kept.iter().find(|(f, _)| f.id == id).map(|(_, w)| w.clone()).unwrap_or_default();
-        assert!(why(102).contains("not in the archive"), "size mismatch: {}", why(102));
+        let why = |id: u32| {
+            plan.kept
+                .iter()
+                .find(|(f, _)| f.id == id)
+                .map(|(_, w)| w.clone())
+                .unwrap_or_default()
+        };
+        assert!(
+            why(102).contains("not in the archive"),
+            "size mismatch: {}",
+            why(102)
+        );
         assert!(why(103).contains("recorded hash"), "{}", why(103));
         assert!(why(104).contains("no copy on"), "{}", why(104));
         assert!(why(105).contains("not decoded"), "{}", why(105));
         assert!(why(106).contains("not in the archive"));
-        assert!(plan.kept.iter().all(|(f, _)| f.id != 107 && f.id != 108), "other folders never listed");
+        assert!(
+            plan.kept.iter().all(|(f, _)| f.id != 107 && f.id != 108),
+            "other folders never listed"
+        );
         assert_eq!(plan.mirrors_checked, 1);
         assert_eq!(plan.bytes(), plan.clearable[0].file.size);
     }
@@ -294,23 +387,51 @@ mod tests {
         let store = Store::new(&r.ledger).unwrap();
         let (_, plan) = plan_for_controller(&store, &r.paths, &r.tools).unwrap();
         let rep = execute(&r.tools, &plan).unwrap();
-        assert_eq!((rep.attempted, rep.gone, rep.failed.len()), (1, Some(1), 0), "{rep:?}");
+        assert_eq!(
+            (rep.attempted, rep.gone, rep.failed.len()),
+            (1, Some(1), 0),
+            "{rep:?}"
+        );
         let calls = fs::read_to_string(r.d.path().join("calls")).unwrap();
-        assert_eq!(calls.trim(), "101", "delfile was called for the planned id only");
-        let left: HashSet<String> =
-            fs::read_dir(&r.remote_dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
-        assert!(!left.contains("101") && left.contains("102") && left.contains("107") && left.contains("108"), "{left:?}");
+        assert_eq!(
+            calls.trim(),
+            "101",
+            "delfile was called for the planned id only"
+        );
+        let left: HashSet<String> = fs::read_dir(&r.remote_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            !left.contains("101")
+                && left.contains("102")
+                && left.contains("107")
+                && left.contains("108"),
+            "{left:?}"
+        );
     }
 
     #[test]
     fn a_failing_delete_is_retried_once_and_reported() {
         let r = rig();
         let bin = r.tools.dir.clone().unwrap();
-        script(&bin, "mtp-delfile", &format!("echo \"$2\" >> {}/calls; exit 1", r.d.path().display()));
+        script(
+            &bin,
+            "mtp-delfile",
+            &format!("echo \"$2\" >> {}/calls; exit 1", r.d.path().display()),
+        );
         let store = Store::new(&r.ledger).unwrap();
         let (_, plan) = plan_for_controller(&store, &r.paths, &r.tools).unwrap();
         let rep = execute(&r.tools, &plan).unwrap();
         assert_eq!((rep.gone, rep.failed.len()), (Some(0), 1));
-        assert_eq!(fs::read_to_string(r.d.path().join("calls")).unwrap().lines().count(), 2, "one retry");
+        assert_eq!(
+            fs::read_to_string(r.d.path().join("calls"))
+                .unwrap()
+                .lines()
+                .count(),
+            2,
+            "one retry"
+        );
     }
 }

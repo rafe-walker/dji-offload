@@ -55,7 +55,11 @@ pub(crate) fn csv(fields: &[String]) -> String {
     fields
         .iter()
         .map(|f| {
-            if f.contains([',', '"', '\n']) { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.clone() }
+            if f.contains([',', '"', '\n']) {
+                format!("\"{}\"", f.replace('"', "\"\""))
+            } else {
+                f.clone()
+            }
         })
         .collect::<Vec<_>>()
         .join(",")
@@ -68,7 +72,11 @@ fn place_fields(p: &Place) -> [String; 4] {
             m.apn.clone(),
             m.situs.as_deref().map(title_case).unwrap_or_default(),
             m.acres.map(|a| format!("{a:.2}")).unwrap_or_default(),
-            if p.geotagged > 0 { p.city_label() } else { String::new() },
+            if p.geotagged > 0 {
+                p.city_label()
+            } else {
+                String::new()
+            },
         ],
         None => Default::default(),
     }
@@ -87,15 +95,52 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
 /// Rewrite all three spreadsheets under `root` (the main destination).
 pub fn rebuild(root: &Path, rows: &[Row]) -> Result<()> {
     let mut log = csv(&[
-        "date", "flight", "start", "end", "minutes", "apn", "address", "acres", "jurisdiction", "photos", "videos", "gb",
-        "client", "library", "promo", "package", "folder", "land_manager", "plss",
+        "date",
+        "flight",
+        "start",
+        "end",
+        "minutes",
+        "apn",
+        "address",
+        "acres",
+        "jurisdiction",
+        "photos",
+        "videos",
+        "gb",
+        "client",
+        "library",
+        "promo",
+        "package",
+        "folder",
+        "land_manager",
+        "plss",
     ]
     .map(String::from));
     let mut cat = csv(&[
-        "apn", "address", "acres", "jurisdiction", "date", "flight", "photos", "videos", "samples", "folder",
+        "apn",
+        "address",
+        "acres",
+        "jurisdiction",
+        "date",
+        "flight",
+        "photos",
+        "videos",
+        "samples",
+        "folder",
     ]
     .map(String::from));
-    let mut promo = csv(&["date", "flight", "apn", "address", "jurisdiction", "photos", "videos", "client", "folder"].map(String::from));
+    let mut promo = csv(&[
+        "date",
+        "flight",
+        "apn",
+        "address",
+        "jurisdiction",
+        "photos",
+        "videos",
+        "client",
+        "folder",
+    ]
+    .map(String::from));
 
     for r in rows {
         let f = &r.flight;
@@ -135,7 +180,11 @@ pub fn rebuild(root: &Path, rows: &[Row]) -> Result<()> {
                 f.num.to_string(),
                 c.photos.to_string(),
                 c.videos.to_string(),
-                if samples.exists() { samples.display().to_string() } else { String::new() },
+                if samples.exists() {
+                    samples.display().to_string()
+                } else {
+                    String::new()
+                },
                 folder.clone(),
             ]));
         }
@@ -175,15 +224,34 @@ mod tests {
         fs::write(dir.join("shoot-info.txt"), "x").unwrap();
         let t = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
         let row = Row {
-            flight: Flight { date: t("2026-04-28 18:27:06").date(), num: 1, start: t("2026-04-28 18:27:06"), end: t("2026-04-28 18:37:54"), folder: None },
+            flight: Flight {
+                date: t("2026-04-28 18:27:06").date(),
+                num: 1,
+                start: t("2026-04-28 18:27:06"),
+                end: t("2026-04-28 18:37:54"),
+                folder: None,
+            },
             place: Place {
-                parcels: vec![(Parcel { apn: "999-12-345A".into(), situs: Some("100 EXAMPLE RD".into()), acres: Some(4.0) }, 3)],
+                parcels: vec![(
+                    Parcel {
+                        apn: "999-12-345A".into(),
+                        situs: Some("100 EXAMPLE RD".into()),
+                        acres: Some(4.0),
+                    },
+                    3,
+                )],
                 city: None,
                 centre: Some((31.9, -110.0)),
                 geotagged: 3,
                 ..Place::default()
             },
-            job: Job { client: Some("Example Realty, LLC".into()), library: true, promo: false, overlay: false, package: None },
+            job: Job {
+                client: Some("Example Realty, LLC".into()),
+                library: true,
+                promo: false,
+                overlay: false,
+                package: None,
+            },
             dir: dir.clone(),
         };
         rebuild(d.path(), &[row]).unwrap();

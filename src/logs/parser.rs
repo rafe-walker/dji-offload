@@ -15,7 +15,8 @@ struct Opened(DJILog);
 
 impl LogParser for DjiParser {
     fn open(&self, bytes: Vec<u8>) -> Result<Box<dyn OpenLog>> {
-        let log = DJILog::from_bytes(bytes).map_err(|e| anyhow::anyhow!("not a readable DJI flight record: {e}"))?;
+        let log = DJILog::from_bytes(bytes)
+            .map_err(|e| anyhow::anyhow!("not a readable DJI flight record: {e}"))?;
         Ok(Box::new(Opened(log)))
     }
 }
@@ -38,13 +39,18 @@ impl OpenLog for Opened {
 
     fn fetch_keychains(&self, api_key: &str) -> Result<String> {
         // The parser's errors never include the key.
-        let k = self.0.fetch_keychains(api_key).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let k = self
+            .0
+            .fetch_keychains(api_key)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         serde_json::to_string(&k).context("serialising keychains")
     }
 
     fn decode(&self, keychains: Option<&str>) -> Result<Decoded> {
         let k: Option<Keychains> = match keychains {
-            Some(j) => Some(serde_json::from_str(j).context("cached keychains are not valid JSON")?),
+            Some(j) => {
+                Some(serde_json::from_str(j).context("cached keychains are not valid JSON")?)
+            }
             None => None,
         };
         let frames = self.0.frames_iter(k).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -59,7 +65,12 @@ impl OpenLog for Opened {
             if let Some(v) = f.firmware.aircraft.clone().filter(|v| !v.is_empty()) {
                 out.aircraft_firmware = Some(v);
             }
-            if let Some(v) = f.firmware.remote_controller.clone().filter(|v| !v.is_empty()) {
+            if let Some(v) = f
+                .firmware
+                .remote_controller
+                .clone()
+                .filter(|v| !v.is_empty())
+            {
                 out.rc_firmware = Some(v);
             }
             let rth = matches!(f.osd.go_home_status, Some(s) if !matches!(s, GoHomeStatus::Standby))
@@ -75,7 +86,8 @@ impl OpenLog for Opened {
                             | FlightAction::ApiAutoGoHome
                     )
                 );
-            let home = (f.home.latitude != 0.0 || f.home.longitude != 0.0).then_some((f.home.latitude, f.home.longitude));
+            let home = (f.home.latitude != 0.0 || f.home.longitude != 0.0)
+                .then_some((f.home.latitude, f.home.longitude));
             out.samples.push(Sample {
                 t: f.osd.fly_time,
                 lat: f.osd.latitude,

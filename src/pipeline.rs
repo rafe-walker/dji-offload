@@ -18,7 +18,9 @@ use anyhow::{Context, Result};
 
 use crate::config::{Config, state_dir};
 use crate::events::{Event, JobChoice, JobQuestion, Ui, WipeAnswer, WipeQuestion};
-use crate::{backup, detect, flights, geo, jobs, ledger, macos, offload, outputs, records, space, wipe};
+use crate::{
+    backup, detect, flights, geo, jobs, ledger, macos, offload, outputs, records, space, wipe,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct RunOpts {
@@ -42,17 +44,31 @@ pub(crate) struct Env<'a> {
 pub fn run(opts: &RunOpts, ui: &dyn Ui) -> Result<()> {
     let cfg = Config::load()?;
     let state = state_dir()?;
-    run_with(opts, ui, Env { cfg, state, eject: &macos::eject, save_cfg: &|c: &Config| c.save() })
+    run_with(
+        opts,
+        ui,
+        Env {
+            cfg,
+            state,
+            eject: &macos::eject,
+            save_cfg: &|c: &Config| c.save(),
+        },
+    )
 }
 
 pub(crate) fn run_with(opts: &RunOpts, ui: &dyn Ui, mut env: Env) -> Result<()> {
     let mut safe = true;
     let r = run_inner(opts, ui, &mut env, &mut safe);
     if let Err(e) = &r {
-        ui.emit(Event::Error { message: format!("{e:#}"), keep_drone: true });
+        ui.emit(Event::Error {
+            message: format!("{e:#}"),
+            keep_drone: true,
+        });
         safe = false;
     }
-    ui.emit(Event::Finished { safe_to_unplug: safe });
+    ui.emit(Event::Finished {
+        safe_to_unplug: safe,
+    });
     r
 }
 
@@ -61,7 +77,9 @@ fn log(ui: &dyn Ui, line: impl Into<String>) {
 }
 
 fn warn(ui: &dyn Ui, message: impl Into<String>) {
-    ui.emit(Event::Warning { message: message.into() });
+    ui.emit(Event::Warning {
+        message: message.into(),
+    });
 }
 
 /// One offload at a time; launchd fires once per mount. An OS file lock is
@@ -69,7 +87,11 @@ fn warn(ui: &dyn Ui, message: impl Into<String>) {
 pub(crate) struct Lock(#[allow(dead_code)] fs::File);
 impl Lock {
     pub(crate) fn take(state: &Path) -> Result<Option<Lock>> {
-        let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(state.join("run.lock"))?;
+        let f = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(state.join("run.lock"))?;
         match f.try_lock() {
             Ok(()) => Ok(Some(Lock(f))),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
@@ -105,12 +127,21 @@ fn run_inner(opts: &RunOpts, ui: &dyn Ui, env: &mut Env, safe: &mut bool) -> Res
         std::thread::sleep(Duration::from_secs(3)); // let the volume settle
     }
     let sources = match &opts.source {
-        Some(p) => vec![detect::inspect(p).with_context(|| format!("{} has no DJI DCIM folder", p.display()))?],
+        Some(p) => vec![
+            detect::inspect(p)
+                .with_context(|| format!("{} has no DJI DCIM folder", p.display()))?,
+        ],
         None => detect::sources(&env.cfg.volumes_root),
     };
     if sources.is_empty() {
         if !opts.auto {
-            log(ui, format!("No DJI drone or card found under {}.", env.cfg.volumes_root.display()));
+            log(
+                ui,
+                format!(
+                    "No DJI drone or card found under {}.",
+                    env.cfg.volumes_root.display()
+                ),
+            );
         }
         if !opts.dry_run && !detect::marked_backups(&env.cfg.volumes_root).is_empty() {
             let ledger = ledger::Ledger::open(&env.state.join("ledger.db"))?;
@@ -122,7 +153,10 @@ fn run_inner(opts: &RunOpts, ui: &dyn Ui, env: &mut Env, safe: &mut bool) -> Res
     let ledger = ledger::Ledger::open(&env.state.join("ledger.db"))?;
     let lookup = open_lookup(&env.cfg, &env.state);
     if env.cfg.parcels && lookup.is_none() {
-        log(ui, "Parcel database missing: run `dji-offload parcels update` once while online.");
+        log(
+            ui,
+            "Parcel database missing: run `dji-offload parcels update` once while online.",
+        );
     }
 
     let mut touched_dirs: Vec<PathBuf> = Vec::new();
@@ -171,20 +205,35 @@ fn run_inner(opts: &RunOpts, ui: &dyn Ui, env: &mut Env, safe: &mut bool) -> Res
                     if always {
                         env.cfg.wipe_after_offload = "always".into();
                         if let Err(e) = (env.save_cfg)(&env.cfg) {
-                            warn(ui, format!("Could not save the setting to always clear: {e:#}"));
+                            warn(
+                                ui,
+                                format!("Could not save the setting to always clear: {e:#}"),
+                            );
                         }
                     }
-                    let (n, bytes, errs) = wipe::execute_with_progress(&plan, &mut |deleted, total| {
-                        ui.emit(Event::WipeProgress { deleted, total });
-                    });
+                    let (n, bytes, errs) =
+                        wipe::execute_with_progress(&plan, &mut |deleted, total| {
+                            ui.emit(Event::WipeProgress { deleted, total });
+                        });
                     wiped = n;
-                    ui.emit(Event::WipeDone { deleted: n, bytes, kept: plan.keep.len(), errors: errs });
+                    ui.emit(Event::WipeDone {
+                        deleted: n,
+                        bytes,
+                        kept: plan.keep.len(),
+                        errors: errs,
+                    });
                 } else {
                     log(ui, "Drone not cleared (kept).");
                 }
             }
             if !plan.keep.is_empty() {
-                log(ui, format!("{} files left on the drone (not verified on every destination).", plan.keep.len()));
+                log(
+                    ui,
+                    format!(
+                        "{} files left on the drone (not verified on every destination).",
+                        plan.keep.len()
+                    ),
+                );
                 for (name, why) in plan.keep.iter().take(10) {
                     log(ui, format!("  kept {name}: {why}"));
                 }
@@ -195,10 +244,16 @@ fn run_inner(opts: &RunOpts, ui: &dyn Ui, env: &mut Env, safe: &mut bool) -> Res
         // stays mounted so the user can look at it.
         if env.cfg.eject_when_done && !opts.no_eject && (sum.copied > 0 || wiped > 0) {
             match (env.eject)(&src.mount) {
-                Ok(()) => ui.emit(Event::Ejected { ok: true, note: None }),
+                Ok(()) => ui.emit(Event::Ejected {
+                    ok: true,
+                    note: None,
+                }),
                 Err(e) => {
                     *safe = false;
-                    ui.emit(Event::Ejected { ok: false, note: Some(format!("{e:#}")) });
+                    ui.emit(Event::Ejected {
+                        ok: false,
+                        note: Some(format!("{e:#}")),
+                    });
                 }
             }
         }
@@ -220,14 +275,26 @@ fn run_inner(opts: &RunOpts, ui: &dyn Ui, env: &mut Env, safe: &mut bool) -> Res
             Some(l) => l
                 .updated()
                 .and_then(|u| chrono::DateTime::parse_from_rfc3339(&u).ok())
-                .map(|t| chrono::Local::now().signed_duration_since(t).num_days() >= env.cfg.parcel_refresh_days)
+                .map(|t| {
+                    chrono::Local::now().signed_duration_since(t).num_days()
+                        >= env.cfg.parcel_refresh_days
+                })
                 .unwrap_or(true),
         };
         if stale {
             drop(lookup);
-            log(ui, format!("Parcel data is over {} days old; refreshing…", env.cfg.parcel_refresh_days));
+            log(
+                ui,
+                format!(
+                    "Parcel data is over {} days old; refreshing…",
+                    env.cfg.parcel_refresh_days
+                ),
+            );
             match geo::update(&parcel_db(&env.state), &mut |_, _| {}) {
-                Ok((p, c)) => log(ui, format!("Parcel data refreshed: {p} parcels, {c} cities.")),
+                Ok((p, c)) => log(
+                    ui,
+                    format!("Parcel data refreshed: {p} parcels, {c} cities."),
+                ),
                 Err(e) => log(ui, format!("Parcel refresh skipped (offline?): {e:#}")),
             }
         }
@@ -236,16 +303,35 @@ fn run_inner(opts: &RunOpts, ui: &dyn Ui, env: &mut Env, safe: &mut bool) -> Res
 }
 
 fn is_photo_ext(p: &Path) -> bool {
-    matches!(p.extension().map(|e| e.to_string_lossy().to_uppercase()).as_deref(), Some("JPG" | "JPEG" | "DNG"))
+    matches!(
+        p.extension()
+            .map(|e| e.to_string_lossy().to_uppercase())
+            .as_deref(),
+        Some("JPG" | "JPEG" | "DNG")
+    )
 }
 
 fn is_video_ext(p: &Path) -> bool {
-    matches!(p.extension().map(|e| e.to_string_lossy().to_uppercase()).as_deref(), Some("MP4" | "MOV"))
+    matches!(
+        p.extension()
+            .map(|e| e.to_string_lossy().to_uppercase())
+            .as_deref(),
+        Some("MP4" | "MOV")
+    )
 }
 
 /// What the user is asked before the drone is cleared.
-pub(crate) fn wipe_question(cfg: &Config, ledger: &ledger::Ledger, dests: &[PathBuf], plan: &wipe::Plan) -> WipeQuestion {
-    let flights: BTreeSet<_> = plan.delete_keys.iter().filter_map(|k| ledger.file_flight(k).ok().flatten()).collect();
+pub(crate) fn wipe_question(
+    cfg: &Config,
+    ledger: &ledger::Ledger,
+    dests: &[PathBuf],
+    plan: &wipe::Plan,
+) -> WipeQuestion {
+    let flights: BTreeSet<_> = plan
+        .delete_keys
+        .iter()
+        .filter_map(|k| ledger.file_flight(k).ok().flatten())
+        .collect();
     WipeQuestion {
         files: plan.delete.len(),
         bytes: plan.bytes,
@@ -255,7 +341,13 @@ pub(crate) fn wipe_question(cfg: &Config, ledger: &ledger::Ledger, dests: &[Path
         checked: dests
             .iter()
             .enumerate()
-            .map(|(i, d)| (offload::dest_label(cfg, i, d), plan.checked.get(i).copied().unwrap_or(0), plan.total))
+            .map(|(i, d)| {
+                (
+                    offload::dest_label(cfg, i, d),
+                    plan.checked.get(i).copied().unwrap_or(0),
+                    plan.total,
+                )
+            })
             .collect(),
         kept: plan.keep.clone(),
     }
@@ -273,18 +365,35 @@ fn flight_label(flight: &flights::Flight, place: &geo::Place) -> String {
 /// After an offload: ask who each new flight is for (one question for all),
 /// run the field checks, build deliverables, refresh the spreadsheets.
 /// Problems here never undo or block the offload itself.
-fn post_process(cfg: &Config, ledger: &ledger::Ledger, lookup: Option<&geo::Lookup>, ui: &dyn Ui, sum: &offload::Summary) {
+fn post_process(
+    cfg: &Config,
+    ledger: &ledger::Ledger,
+    lookup: Option<&geo::Lookup>,
+    ui: &dyn Ui,
+    sum: &offload::Summary,
+) {
     let mut chosen: Vec<jobs::Job> = Vec::new();
     let mut questions: Vec<JobQuestion> = Vec::new();
     let mut asked: Vec<usize> = Vec::new();
     let recent = ledger.recent_clients(8).unwrap_or_default();
     for (n, (flight, _, _)) in sum.touched.iter().enumerate() {
-        let job = ledger.job(flight.date, flight.num).ok().flatten().unwrap_or_default();
+        let job = ledger
+            .job(flight.date, flight.num)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         if job.is_empty()
             && cfg.ask_job == "ask"
             && let Some(info) = sum.flight_infos.get(&(flight.date, flight.num))
         {
-            questions.push(JobQuestion { flight: info.clone(), preset: JobChoice { overlay: cfg.overlay, ..JobChoice::default() }, recent_clients: recent.clone() });
+            questions.push(JobQuestion {
+                flight: info.clone(),
+                preset: JobChoice {
+                    overlay: cfg.overlay,
+                    ..JobChoice::default()
+                },
+                recent_clients: recent.clone(),
+            });
             asked.push(n);
         }
         chosen.push(job);
@@ -292,21 +401,34 @@ fn post_process(cfg: &Config, ledger: &ledger::Ledger, lookup: Option<&geo::Look
     if !questions.is_empty() {
         let answers = ui.ask_jobs(&questions);
         for (k, &n) in asked.iter().enumerate() {
-            let Some(Some(c)) = answers.get(k) else { continue };
+            let Some(Some(c)) = answers.get(k) else {
+                continue;
+            };
             if c.is_later() {
                 continue;
             }
-            let job = jobs::Job { client: c.client.clone(), library: c.library, promo: c.promo, overlay: c.overlay, package: None };
+            let job = jobs::Job {
+                client: c.client.clone(),
+                library: c.library,
+                promo: c.promo,
+                overlay: c.overlay,
+                package: None,
+            };
             let (flight, _, _) = &sum.touched[n];
             match ledger.set_job(flight.date, flight.num, &job) {
                 Ok(()) => chosen[n] = job,
-                Err(e) => warn(ui, format!("Could not save who flight {} is for: {e:#}", flight.num)),
+                Err(e) => warn(
+                    ui,
+                    format!("Could not save who flight {} is for: {e:#}", flight.num),
+                ),
             }
         }
     }
     for ((flight, place, dir), job) in sum.touched.iter().zip(&chosen) {
         let label = flight_label(flight, place);
-        if let Err(e) = process_flight(cfg, ledger, lookup, flight, place, dir, job, &label, ui, true) {
+        if let Err(e) = process_flight(
+            cfg, ledger, lookup, flight, place, dir, job, &label, ui, true,
+        ) {
             log(ui, format!("after-offload step for {label}: {e:#}"));
             warn(ui, format!("{label}: {e:#}. Your files are safe."));
         }
@@ -330,15 +452,31 @@ pub(crate) fn process_flight(
     notify: bool,
 ) -> Result<Option<outputs::FieldReport>> {
     let report = if cfg.field_checks {
-        let logs = crate::pointing::LogLookup::open(&crate::logs::Paths::from_config(cfg).decoded_dir(), cfg.log_utc_offset_minutes);
-        Some(outputs::field_checks(dir, label, place, lookup, Some(&logs))?)
+        let logs = crate::pointing::LogLookup::open(
+            &crate::logs::Paths::from_config(cfg).decoded_dir(),
+            cfg.log_utc_offset_minutes,
+        );
+        Some(outputs::field_checks(
+            dir,
+            label,
+            place,
+            lookup,
+            Some(&logs),
+        )?)
     } else {
         None
     };
     if let Some(r) = &report {
         log(ui, format!("{label}: {}", r.headline()));
         if notify && r.needs_attention() {
-            warn(ui, format!("Check before you leave. Flight {}: {}", flight.num, r.headline()));
+            warn(
+                ui,
+                format!(
+                    "Check before you leave. Flight {}: {}",
+                    flight.num,
+                    r.headline()
+                ),
+            );
         }
     }
     let ctx = outputs::BuildCtx {
@@ -350,7 +488,9 @@ pub(crate) fn process_flight(
         lookup,
         checks: report.as_ref(),
         fingerprint: fingerprint(cfg, ledger, dir),
-        parcel_date: lookup.and_then(|l| l.updated()).map(|u| u.chars().take(10).collect()),
+        parcel_date: lookup
+            .and_then(|l| l.updated())
+            .map(|u| u.chars().take(10).collect()),
         videos: count_ext(dir, &["MP4", "MOV"]),
     };
     let notes = outputs::build(&ctx)?;
@@ -392,16 +532,26 @@ fn fingerprint(cfg: &Config, ledger: &ledger::Ledger, dir: &Path) -> Option<Stri
         return None;
     }
     lines.sort();
-    let h = blake3::hash(lines.join("\n").as_bytes()).to_hex().to_string();
+    let h = blake3::hash(lines.join("\n").as_bytes())
+        .to_hex()
+        .to_string();
     Some(format!("{} {} {} {}", &h[0..8], &h[8..16], &h[16..24], &h[24..32]).to_uppercase())
 }
 
 pub(crate) fn rebuild_records(cfg: &Config, ledger: &ledger::Ledger) -> Result<()> {
     let mut rows = Vec::new();
     for (flight, place) in ledger.all_flights()? {
-        let dir = cfg.destination.join(flight.date.to_string()).join(flight.folder.clone().unwrap_or_default());
+        let dir = cfg
+            .destination
+            .join(flight.date.to_string())
+            .join(flight.folder.clone().unwrap_or_default());
         let job = ledger.job(flight.date, flight.num)?.unwrap_or_default();
-        rows.push(records::Row { flight, place, job, dir });
+        rows.push(records::Row {
+            flight,
+            place,
+            job,
+            dir,
+        });
     }
     records::rebuild(&cfg.destination, &rows)?;
     // flights.csv (controller logs); silent no-op until a log has been decoded
@@ -410,7 +560,13 @@ pub(crate) fn rebuild_records(cfg: &Config, ledger: &ledger::Ledger) -> Result<(
 }
 
 /// Backup sweep onto every marked backup drive (or just `to`).
-pub(crate) fn run_backups(cfg: &Config, ledger: &ledger::Ledger, ui: &dyn Ui, to: Option<PathBuf>, dry_run: bool) -> Result<()> {
+pub(crate) fn run_backups(
+    cfg: &Config,
+    ledger: &ledger::Ledger,
+    ui: &dyn Ui,
+    to: Option<PathBuf>,
+    dry_run: bool,
+) -> Result<()> {
     let drives = match to {
         Some(p) => vec![p],
         None => detect::marked_backups(&cfg.volumes_root),
@@ -431,19 +587,24 @@ pub(crate) fn run_backups(cfg: &Config, ledger: &ledger::Ledger, ui: &dyn Ui, to
     for drive in drives {
         let target = drive.join(&cfg.backup_folder);
         let mut exclude = vec![drive.clone()];
-        exclude.extend(detect::sources(&cfg.volumes_root).into_iter().map(|s| s.mount));
+        exclude.extend(
+            detect::sources(&cfg.volumes_root)
+                .into_iter()
+                .map(|s| s.mount),
+        );
         log(ui, "Backup: scanning this Mac for DJI files…");
         let found = backup::find(&roots, &exclude);
         let needed = backup::estimate(&found, &target);
-        if !dry_run
-            && let Some(msg) = space::shortfall(&target, needed)
-        {
+        if !dry_run && let Some(msg) = space::shortfall(&target, needed) {
             warn(ui, format!("Drone backup: not enough space. {msg}"));
             continue;
         }
         let mut say = |s: &str| log(ui, s);
         let r = backup::sweep(ledger, &found, &target, &sorted_roots, dry_run, &mut say)?;
-        let name = drive.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let name = drive
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         for e in &r.errors {
             log(ui, format!("backup error: {e}"));
         }
@@ -452,16 +613,33 @@ pub(crate) fn run_backups(cfg: &Config, ledger: &ledger::Ledger, ui: &dyn Ui, to
             format!(
                 "Checked {} files{}: {} new ({}) backed up to {name}, {} already there{}{}.",
                 r.found,
-                if r.duplicates > 0 { format!(" ({} duplicate copies on this Mac)", r.duplicates) } else { String::new() },
+                if r.duplicates > 0 {
+                    format!(" ({} duplicate copies on this Mac)", r.duplicates)
+                } else {
+                    String::new()
+                },
                 r.copied,
                 space::gb(r.copied_bytes),
                 r.already,
-                if r.conflicts > 0 { format!(", {} name clashes kept side by side", r.conflicts) } else { String::new() },
-                if r.errors.is_empty() { String::new() } else { format!(", {} errors (see log)", r.errors.len()) },
+                if r.conflicts > 0 {
+                    format!(", {} name clashes kept side by side", r.conflicts)
+                } else {
+                    String::new()
+                },
+                if r.errors.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {} errors (see log)", r.errors.len())
+                },
             ),
         );
         if !dry_run {
-            ui.emit(Event::BackupDone { drive: name, copied: r.copied, bytes: r.copied_bytes, failed: r.errors.len() });
+            ui.emit(Event::BackupDone {
+                drive: name,
+                copied: r.copied,
+                bytes: r.copied_bytes,
+                failed: r.errors.len(),
+            });
             if let Some(w) = space::low(&target, cfg.low_space_warn_gb) {
                 warn(ui, w);
             }
@@ -487,7 +665,11 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             fs::create_dir_all(tmp.path().join("Volumes")).unwrap();
             fs::create_dir_all(tmp.path().join("state")).unwrap();
-            Rig { tmp, ejected: Mutex::new(vec![]), saved: Mutex::new(vec![]) }
+            Rig {
+                tmp,
+                ejected: Mutex::new(vec![]),
+                saved: Mutex::new(vec![]),
+            }
         }
         fn vols(&self) -> PathBuf {
             self.tmp.path().join("Volumes")
@@ -513,10 +695,18 @@ mod tests {
                 Ok(())
             };
             let save = |c: &Config| -> Result<()> {
-                self.saved.lock().unwrap().push(c.wipe_after_offload.clone());
+                self.saved
+                    .lock()
+                    .unwrap()
+                    .push(c.wipe_after_offload.clone());
                 Ok(())
             };
-            let env = Env { cfg, state: self.tmp.path().join("state"), eject: &eject, save_cfg: &save };
+            let env = Env {
+                cfg,
+                state: self.tmp.path().join("state"),
+                eject: &eject,
+                save_cfg: &save,
+            };
             run_with(&RunOpts::default(), ui, env)
         }
         fn ejects(&self) -> usize {
@@ -538,11 +728,17 @@ mod tests {
     }
 
     fn events_without_logs(ui: &RecordingUi) -> Vec<Event> {
-        ui.events().into_iter().filter(|e| !matches!(e, Event::Log { .. } | Event::CopyProgress { .. })).collect()
+        ui.events()
+            .into_iter()
+            .filter(|e| !matches!(e, Event::Log { .. } | Event::CopyProgress { .. }))
+            .collect()
     }
 
     fn kinds_without_logs(ui: &RecordingUi) -> Vec<String> {
-        ui.kinds().into_iter().filter(|k| k != "log" && k != "copy_progress").collect()
+        ui.kinds()
+            .into_iter()
+            .filter(|k| k != "log" && k != "copy_progress")
+            .collect()
     }
 
     #[test]
@@ -559,28 +755,94 @@ mod tests {
         assert_eq!(kinds_without_logs(&ui), want);
 
         let ev = events_without_logs(&ui);
-        let Event::DroneFound { model, new_files, .. } = &ev[0] else { panic!("{ev:?}") };
+        let Event::DroneFound {
+            model, new_files, ..
+        } = &ev[0]
+        else {
+            panic!("{ev:?}")
+        };
         assert_eq!((model.as_str(), *new_files), ("Mavic 4", 4));
-        let flights = ev.iter().find_map(|e| if let Event::Flights { flights } = e { Some(flights) } else { None }).unwrap();
+        let flights = ev
+            .iter()
+            .find_map(|e| {
+                if let Event::Flights { flights } = e {
+                    Some(flights)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         assert_eq!(flights.len(), 1);
         let f = &flights[0];
-        assert_eq!((f.apn.as_deref(), f.address.as_deref()), (Some("999-12-345A"), Some("100 Example Rd")));
-        assert_eq!((f.county.as_deref(), f.acres, f.photos, f.videos, f.other), (Some("Cochise County"), Some(4.0), 2, 1, 1));
+        assert_eq!(
+            (f.apn.as_deref(), f.address.as_deref()),
+            (Some("999-12-345A"), Some("100 Example Rd"))
+        );
+        assert_eq!(
+            (f.county.as_deref(), f.acres, f.photos, f.videos, f.other),
+            (Some("Cochise County"), Some(4.0), 2, 1, 1)
+        );
         assert!(f.centre.is_some() && !f.parcel_rings.is_empty() && f.parcel_rings[0].len() >= 4);
-        assert!(f.folder.starts_with("2026-04-28/Flight-1_1827_APN-999-12-345A"), "{}", f.folder);
-        let Event::CopyStart { destinations, total_files, .. } = &ev[2] else { panic!("{ev:?}") };
-        assert_eq!((destinations.len(), destinations[0].label.as_str(), destinations[0].is_backup, *total_files), (1, "Mac", false, 4));
+        assert!(
+            f.folder
+                .starts_with("2026-04-28/Flight-1_1827_APN-999-12-345A"),
+            "{}",
+            f.folder
+        );
+        let Event::CopyStart {
+            destinations,
+            total_files,
+            ..
+        } = &ev[2]
+        else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(
+            (
+                destinations.len(),
+                destinations[0].label.as_str(),
+                destinations[0].is_backup,
+                *total_files
+            ),
+            (1, "Mac", false, 4)
+        );
         // Running totals count up, and the video carries its position.
-        let dones: Vec<_> = ev.iter().filter_map(|e| if let Event::FileDone { done_files, name, lat, kind, .. } = e { Some((*done_files, name.clone(), *lat, *kind)) } else { None }).collect();
+        let dones: Vec<_> = ev
+            .iter()
+            .filter_map(|e| {
+                if let Event::FileDone {
+                    done_files,
+                    name,
+                    lat,
+                    kind,
+                    ..
+                } = e
+                {
+                    Some((*done_files, name.clone(), *lat, *kind))
+                } else {
+                    None
+                }
+            })
+            .collect();
         assert_eq!(dones.iter().map(|d| d.0).collect::<Vec<_>>(), [1, 2, 3, 4]);
         let video = dones.iter().find(|d| d.1.ends_with(".MP4")).unwrap();
         assert!((video.2.unwrap() - 31.912345).abs() < 1e-9);
         assert_eq!(video.3, crate::events::Kind::Video);
         assert_eq!(rig.ejects(), 1);
         assert_eq!(rig.ejected.lock().unwrap()[0], src.mount);
-        assert_eq!(ev.last(), Some(&Event::Finished { safe_to_unplug: true }));
+        assert_eq!(
+            ev.last(),
+            Some(&Event::Finished {
+                safe_to_unplug: true
+            })
+        );
         // The drone is untouched when wiping is off.
-        assert_eq!(fs::read_dir(src.mount.join("DCIM/DJI_001")).unwrap().count(), 4);
+        assert_eq!(
+            fs::read_dir(src.mount.join("DCIM/DJI_001"))
+                .unwrap()
+                .count(),
+            4
+        );
     }
 
     #[test]
@@ -593,10 +855,19 @@ mod tests {
 
         let ui = RecordingUi::default();
         rig.run(rig.cfg(), &ui).unwrap();
-        assert_eq!(kinds_without_logs(&ui), ["drone_found", "nothing_new", "finished"]);
-        assert_eq!(rig.ejects(), 1, "a second run with nothing new must not eject");
+        assert_eq!(
+            kinds_without_logs(&ui),
+            ["drone_found", "nothing_new", "finished"]
+        );
+        assert_eq!(
+            rig.ejects(),
+            1,
+            "a second run with nothing new must not eject"
+        );
         assert!(src.mount.join("DCIM/DJI_001").exists());
-        assert!(ui.events().contains(&Event::Finished { safe_to_unplug: true }));
+        assert!(ui.events().contains(&Event::Finished {
+            safe_to_unplug: true
+        }));
     }
 
     #[test]
@@ -604,7 +875,10 @@ mod tests {
         let rig = Rig::new();
         add_fixture(&rig);
         let ui = RecordingUi::default();
-        let cfg = Config { eject_when_done: false, ..rig.cfg() };
+        let cfg = Config {
+            eject_when_done: false,
+            ..rig.cfg()
+        };
         rig.run(cfg, &ui).unwrap();
         assert_eq!(rig.ejects(), 0);
         assert!(!ui.kinds().contains(&"ejected".to_string()));
@@ -615,13 +889,28 @@ mod tests {
         let rig = Rig::new();
         let src = add_fixture(&rig);
         let ui = RecordingUi::default(); // answers Keep
-        rig.run(Config { wipe_after_offload: "ask".into(), ..rig.cfg() }, &ui).unwrap();
+        rig.run(
+            Config {
+                wipe_after_offload: "ask".into(),
+                ..rig.cfg()
+            },
+            &ui,
+        )
+        .unwrap();
         let kinds = kinds_without_logs(&ui);
         assert!(!kinds.contains(&"wipe_done".to_string()), "{kinds:?}");
-        assert_eq!(fs::read_dir(src.mount.join("DCIM/DJI_001")).unwrap().count(), 4);
+        assert_eq!(
+            fs::read_dir(src.mount.join("DCIM/DJI_001"))
+                .unwrap()
+                .count(),
+            4
+        );
         let qs = ui.wipe_questions.lock().unwrap();
         assert_eq!(qs.len(), 1);
-        assert_eq!((qs[0].files, qs[0].photos, qs[0].videos, qs[0].flights), (4, 2, 1, 1));
+        assert_eq!(
+            (qs[0].files, qs[0].photos, qs[0].videos, qs[0].flights),
+            (4, 2, 1, 1)
+        );
         assert_eq!(qs[0].checked, vec![("Mac".to_string(), 4, 4)]);
         assert!(qs[0].kept.is_empty());
         assert!(rig.saved.lock().unwrap().is_empty());
@@ -638,7 +927,14 @@ mod tests {
         fs::write(t7.join(crate::detect::DEST_MARKER), b"").unwrap();
         let ui = RecordingUi::default();
         *ui.wipe_answer.lock().unwrap() = WipeAnswer::Clear { always: true };
-        rig.run(Config { wipe_after_offload: "ask".into(), ..rig.cfg() }, &ui).unwrap();
+        rig.run(
+            Config {
+                wipe_after_offload: "ask".into(),
+                ..rig.cfg()
+            },
+            &ui,
+        )
+        .unwrap();
 
         let mut want = vec!["drone_found", "flights", "copy_start"];
         want.extend(["file_done"; 8]); // 4 files x 2 destinations
@@ -648,15 +944,57 @@ mod tests {
         assert_eq!(kinds_without_logs(&ui), want);
         assert_eq!(*rig.saved.lock().unwrap(), vec!["always".to_string()]);
         let ev = events_without_logs(&ui);
-        let Event::CopyStart { destinations, total_files, .. } = &ev[2] else { panic!() };
+        let Event::CopyStart {
+            destinations,
+            total_files,
+            ..
+        } = &ev[2]
+        else {
+            panic!()
+        };
         assert_eq!(*total_files, 8);
-        assert_eq!(destinations.iter().map(|d| (d.label.as_str(), d.is_backup)).collect::<Vec<_>>(), [("Mac", false), ("T7", true)]);
+        assert_eq!(
+            destinations
+                .iter()
+                .map(|d| (d.label.as_str(), d.is_backup))
+                .collect::<Vec<_>>(),
+            [("Mac", false), ("T7", true)]
+        );
         let q = ui.wipe_questions.lock().unwrap();
-        assert_eq!(q[0].checked.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Mac", "T7"]);
-        let wd = ev.iter().find_map(|e| if let Event::WipeDone { deleted, bytes, kept, errors } = e { Some((*deleted, *bytes, *kept, errors.clone())) } else { None }).unwrap();
+        assert_eq!(
+            q[0].checked
+                .iter()
+                .map(|c| c.0.as_str())
+                .collect::<Vec<_>>(),
+            ["Mac", "T7"]
+        );
+        let wd = ev
+            .iter()
+            .find_map(|e| {
+                if let Event::WipeDone {
+                    deleted,
+                    bytes,
+                    kept,
+                    errors,
+                } = e
+                {
+                    Some((*deleted, *bytes, *kept, errors.clone()))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         assert_eq!((wd.0, wd.2, wd.3.len()), (4, 0, 0));
-        assert_eq!(wd.1, (7 + 7 + 7) as u64 + srt(31.912345, -110.012345).len() as u64);
-        assert_eq!(fs::read_dir(src.mount.join("DCIM/DJI_001")).unwrap().count(), 0);
+        assert_eq!(
+            wd.1,
+            (7 + 7 + 7) as u64 + srt(31.912345, -110.012345).len() as u64
+        );
+        assert_eq!(
+            fs::read_dir(src.mount.join("DCIM/DJI_001"))
+                .unwrap()
+                .count(),
+            0
+        );
         assert!(t7.join("Drone/2026-04-28").exists());
         assert_eq!(rig.ejects(), 1);
     }
@@ -668,16 +1006,43 @@ mod tests {
         // The main destination sits under a regular file, so nothing can be written.
         let blocker = rig.tmp.path().join("blocker");
         fs::write(&blocker, b"x").unwrap();
-        let cfg = Config { destination: blocker.join("Drone"), wipe_after_offload: "always".into(), ..rig.cfg() };
+        let cfg = Config {
+            destination: blocker.join("Drone"),
+            wipe_after_offload: "always".into(),
+            ..rig.cfg()
+        };
         let ui = RecordingUi::default();
         assert!(rig.run(cfg, &ui).is_ok());
         let ev = ui.events();
         assert!(ev.iter().any(|e| matches!(e, Event::FileFailed { .. })));
-        assert!(ev.iter().any(|e| matches!(e, Event::Error { keep_drone: true, .. })), "{ev:?}");
-        assert!(!ui.kinds().iter().any(|k| k == "wipe_done" || k == "ejected"));
+        assert!(
+            ev.iter().any(|e| matches!(
+                e,
+                Event::Error {
+                    keep_drone: true,
+                    ..
+                }
+            )),
+            "{ev:?}"
+        );
+        assert!(
+            !ui.kinds()
+                .iter()
+                .any(|k| k == "wipe_done" || k == "ejected")
+        );
         assert_eq!(rig.ejects(), 0);
-        assert_eq!(ev.last(), Some(&Event::Finished { safe_to_unplug: false }));
-        assert_eq!(fs::read_dir(src.mount.join("DCIM/DJI_001")).unwrap().count(), 4);
+        assert_eq!(
+            ev.last(),
+            Some(&Event::Finished {
+                safe_to_unplug: false
+            })
+        );
+        assert_eq!(
+            fs::read_dir(src.mount.join("DCIM/DJI_001"))
+                .unwrap()
+                .count(),
+            4
+        );
     }
 
     #[test]
@@ -687,11 +1052,21 @@ mod tests {
         let ui = RecordingUi::default();
         let eject = |_: &Path| -> Result<()> { anyhow::bail!("volume busy") };
         let save = |_: &Config| -> Result<()> { Ok(()) };
-        let env = Env { cfg: rig.cfg(), state: rig.tmp.path().join("state"), eject: &eject, save_cfg: &save };
+        let env = Env {
+            cfg: rig.cfg(),
+            state: rig.tmp.path().join("state"),
+            eject: &eject,
+            save_cfg: &save,
+        };
         run_with(&RunOpts::default(), &ui, env).unwrap();
         let ev = ui.events();
         assert!(ev.iter().any(|e| matches!(e, Event::Ejected { ok: false, note: Some(n) } if n.contains("volume busy"))));
-        assert_eq!(ev.last(), Some(&Event::Finished { safe_to_unplug: false }));
+        assert_eq!(
+            ev.last(),
+            Some(&Event::Finished {
+                safe_to_unplug: false
+            })
+        );
     }
 
     #[test]
@@ -699,14 +1074,29 @@ mod tests {
         let rig = Rig::new();
         add_fixture(&rig);
         let ui = RecordingUi::default();
-        *ui.job_answer.lock().unwrap() = Some(JobChoice { client: Some("Example Realty".into()), library: true, promo: false, overlay: false });
-        rig.run(Config { ask_job: "ask".into(), ..rig.cfg() }, &ui).unwrap();
+        *ui.job_answer.lock().unwrap() = Some(JobChoice {
+            client: Some("Example Realty".into()),
+            library: true,
+            promo: false,
+            overlay: false,
+        });
+        rig.run(
+            Config {
+                ask_job: "ask".into(),
+                ..rig.cfg()
+            },
+            &ui,
+        )
+        .unwrap();
         let qs = ui.job_questions.lock().unwrap();
         assert_eq!(qs.len(), 1);
         assert_eq!(qs[0].flight.num, 1);
         let ledger = ledger::Ledger::open(&rig.tmp.path().join("state/ledger.db")).unwrap();
         let date = chrono::NaiveDate::from_ymd_opt(2026, 4, 28).unwrap();
         let job = ledger.job(date, 1).unwrap().unwrap();
-        assert_eq!((job.client.as_deref(), job.library), (Some("Example Realty"), true));
+        assert_eq!(
+            (job.client.as_deref(), job.library),
+            (Some("Example Realty"), true)
+        );
     }
 }

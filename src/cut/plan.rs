@@ -79,14 +79,16 @@ pub struct Plan {
 impl Plan {
     pub fn load(path: &Path) -> Result<Plan> {
         let b = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        serde_json::from_slice(&b).with_context(|| format!("{} is not a valid edit list (plan.json)", path.display()))
+        serde_json::from_slice(&b)
+            .with_context(|| format!("{} is not a valid edit list (plan.json)", path.display()))
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
         }
-        std::fs::write(path, serde_json::to_vec_pretty(self)?).with_context(|| format!("writing {}", path.display()))
+        std::fs::write(path, serde_json::to_vec_pretty(self)?)
+            .with_context(|| format!("writing {}", path.display()))
     }
 }
 
@@ -102,10 +104,46 @@ pub struct Preset {
     pub xfade: f64,
 }
 
-pub const GBP30: Preset = Preset { name: "gbp30", width: 1920, height: 1080, fps: 30, max_secs: 30.0, max_mb: Some(75.0), card_secs: 2.0, xfade: 0.5 };
-pub const YT60: Preset = Preset { name: "yt60", width: 1920, height: 1080, fps: 30, max_secs: 60.0, max_mb: None, card_secs: 2.0, xfade: 0.5 };
-pub const YT60_4K: Preset = Preset { name: "yt60", width: 3840, height: 2160, fps: 30, max_secs: 60.0, max_mb: None, card_secs: 2.0, xfade: 0.5 };
-pub const VERTICAL15: Preset = Preset { name: "vertical15", width: 1080, height: 1920, fps: 30, max_secs: 15.0, max_mb: None, card_secs: 1.2, xfade: 0.4 };
+pub const GBP30: Preset = Preset {
+    name: "gbp30",
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    max_secs: 30.0,
+    max_mb: Some(75.0),
+    card_secs: 2.0,
+    xfade: 0.5,
+};
+pub const YT60: Preset = Preset {
+    name: "yt60",
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    max_secs: 60.0,
+    max_mb: None,
+    card_secs: 2.0,
+    xfade: 0.5,
+};
+pub const YT60_4K: Preset = Preset {
+    name: "yt60",
+    width: 3840,
+    height: 2160,
+    fps: 30,
+    max_secs: 60.0,
+    max_mb: None,
+    card_secs: 2.0,
+    xfade: 0.5,
+};
+pub const VERTICAL15: Preset = Preset {
+    name: "vertical15",
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    max_secs: 15.0,
+    max_mb: None,
+    card_secs: 1.2,
+    xfade: 0.4,
+};
 
 pub fn preset(name: &str, four_k: bool) -> Result<Preset> {
     Ok(match name.trim().to_ascii_lowercase().as_str() {
@@ -161,7 +199,11 @@ pub fn total_secs(p: &Plan) -> f64 {
         lens.push((t.secs, 0.0));
     }
     for (i, c) in p.clips.iter().enumerate() {
-        let x = if i == 0 && p.title.is_none() { 0.0 } else { c.xfade };
+        let x = if i == 0 && p.title.is_none() {
+            0.0
+        } else {
+            c.xfade
+        };
         lens.push((clip_out_secs(c), x));
     }
     if let Some(e) = &p.end_card {
@@ -214,10 +256,20 @@ fn even(v: u32) -> bool {
 pub fn validate(p: &Plan, probe: &dyn Fn(&Path) -> Result<Probe>) -> Result<(), Vec<String>> {
     let mut e: Vec<String> = Vec::new();
     if p.version != PLAN_VERSION {
-        e.push(format!("version must be {PLAN_VERSION}, found {}", p.version));
+        e.push(format!(
+            "version must be {PLAN_VERSION}, found {}",
+            p.version
+        ));
     }
-    if !(160..=7680).contains(&p.width) || !(160..=7680).contains(&p.height) || !even(p.width) || !even(p.height) {
-        e.push(format!("size {}x{} is not sane (160 to 7680, even numbers)", p.width, p.height));
+    if !(160..=7680).contains(&p.width)
+        || !(160..=7680).contains(&p.height)
+        || !even(p.width)
+        || !even(p.height)
+    {
+        e.push(format!(
+            "size {}x{} is not sane (160 to 7680, even numbers)",
+            p.width, p.height
+        ));
     }
     if !(10..=60).contains(&p.fps) {
         e.push(format!("fps {} is not sane (10 to 60)", p.fps));
@@ -241,7 +293,10 @@ pub fn validate(p: &Plan, probe: &dyn Fn(&Path) -> Result<Probe>) -> Result<(), 
     let vertical = p.height > p.width;
     for (i, c) in p.clips.iter().enumerate() {
         let n = i + 1;
-        let tag = format!("clip {n} ({})", c.src.file_name().unwrap_or_default().to_string_lossy());
+        let tag = format!(
+            "clip {n} ({})",
+            c.src.file_name().unwrap_or_default().to_string_lossy()
+        );
         if !(0.25..=8.0).contains(&c.speed) {
             e.push(format!("{tag}: speed {} must be 0.25 to 8", c.speed));
         }
@@ -249,20 +304,30 @@ pub fn validate(p: &Plan, probe: &dyn Fn(&Path) -> Result<Probe>) -> Result<(), 
             e.push(format!("{tag}: xfade {} must be 0 to 3", c.xfade));
         }
         if c.tin < 0.0 || c.out <= c.tin {
-            e.push(format!("{tag}: in ({}) must be 0 or more and less than out ({})", c.tin, c.out));
+            e.push(format!(
+                "{tag}: in ({}) must be 0 or more and less than out ({})",
+                c.tin, c.out
+            ));
         }
         if let Some(k) = c.crop {
             if !vertical {
-                e.push(format!("{tag}: crop only works for a vertical (portrait) size"));
+                e.push(format!(
+                    "{tag}: crop only works for a vertical (portrait) size"
+                ));
             }
             if !(0.0..=1.0).contains(&k.x_start) || !(0.0..=1.0).contains(&k.x_end) {
-                e.push(format!("{tag}: crop x_start and x_end must be between 0 and 1"));
+                e.push(format!(
+                    "{tag}: crop x_start and x_end must be between 0 and 1"
+                ));
             }
         }
         match probe(&c.src) {
             Ok(pr) => {
                 if c.out > pr.duration + 0.05 {
-                    e.push(format!("{tag}: out ({:.2}) is past the end of the clip ({:.2} s)", c.out, pr.duration));
+                    e.push(format!(
+                        "{tag}: out ({:.2}) is past the end of the clip ({:.2} s)",
+                        c.out, pr.duration
+                    ));
                 }
                 if pr.width.is_none() {
                     e.push(format!("{tag}: no video found in the file"));
@@ -276,7 +341,10 @@ pub fn validate(p: &Plan, probe: &dyn Fn(&Path) -> Result<Probe>) -> Result<(), 
             e.push("audio: gain_db must be -40 to 12, fade_out and start 0 or more".into());
         }
         match probe(&a.src) {
-            Ok(pr) if a.start >= pr.duration => e.push(format!("audio: start ({}) is past the end of the music ({:.1} s)", a.start, pr.duration)),
+            Ok(pr) if a.start >= pr.duration => e.push(format!(
+                "audio: start ({}) is past the end of the music ({:.1} s)",
+                a.start, pr.duration
+            )),
             Ok(_) => {}
             Err(err) => e.push(format!("audio: {err}")),
         }
@@ -305,7 +373,11 @@ mod tests {
             if p.to_string_lossy().contains("missing") {
                 bail!("file not found");
             }
-            Ok(Probe { duration: d, width: Some(3840), height: Some(2160) })
+            Ok(Probe {
+                duration: d,
+                width: Some(3840),
+                height: Some(2160),
+            })
         }
     }
 
@@ -331,7 +403,10 @@ mod tests {
         p.clips[0].tin = 20.0;
         p.clips[1].src = "/f/missing.MP4".into();
         p.clips[1].speed = 0.0;
-        p.clips[1].crop = Some(Crop { x_start: -1.0, x_end: 0.5 });
+        p.clips[1].crop = Some(Crop {
+            x_start: -1.0,
+            x_end: 0.5,
+        });
         let errs = validate(&p, &probe_len(60.0)).unwrap_err();
         let all = errs.join("\n");
         assert!(all.contains("size 1921x1080"), "{all}");
@@ -345,16 +420,28 @@ mod tests {
     #[test]
     fn out_past_end_of_clip_is_caught() {
         let errs = validate(&sample(), &probe_len(15.0)).unwrap_err();
-        assert!(errs.iter().any(|e| e.contains("clip 1") && e.contains("past the end")), "{errs:?}");
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("clip 1") && e.contains("past the end")),
+            "{errs:?}"
+        );
     }
 
     #[test]
     fn empty_plan_and_bad_cards() {
         let mut p = sample();
         p.clips.clear();
-        p.title = Some(Card { text: " ".into(), secs: 99.0 });
+        p.title = Some(Card {
+            text: " ".into(),
+            secs: 99.0,
+        });
         let errs = validate(&p, &probe_len(60.0)).unwrap_err().join("\n");
-        assert!(errs.contains("no clips") && errs.contains("title: text") && errs.contains("title: secs"), "{errs}");
+        assert!(
+            errs.contains("no clips")
+                && errs.contains("title: text")
+                && errs.contains("title: secs"),
+            "{errs}"
+        );
     }
 
     #[test]
@@ -362,10 +449,16 @@ mod tests {
         let mut p = sample();
         p.width = 1080;
         p.height = 1920;
-        p.clips[0].crop = Some(Crop { x_start: 0.2, x_end: 1.4 });
+        p.clips[0].crop = Some(Crop {
+            x_start: 0.2,
+            x_end: 1.4,
+        });
         let errs = validate(&p, &probe_len(60.0)).unwrap_err().join("\n");
         assert!(errs.contains("between 0 and 1"), "{errs}");
-        p.clips[0].crop = Some(Crop { x_start: 0.2, x_end: 0.8 });
+        p.clips[0].crop = Some(Crop {
+            x_start: 0.2,
+            x_end: 0.8,
+        });
         assert!(validate(&p, &probe_len(60.0)).is_ok());
     }
 
@@ -401,11 +494,17 @@ mod tests {
     fn presets() {
         assert_eq!(preset("GBP30", false).unwrap().max_mb, Some(75.0));
         assert_eq!(preset("yt60", true).unwrap().width, 3840);
-        assert_eq!((VERTICAL15.width, VERTICAL15.height, VERTICAL15.max_secs), (1080, 1920, 15.0));
+        assert_eq!(
+            (VERTICAL15.width, VERTICAL15.height, VERTICAL15.max_secs),
+            (1080, 1920, 15.0)
+        );
         assert!(preset("tiktok", false).is_err());
         let mut p = sample();
         apply_preset(&mut p, VERTICAL15);
-        assert_eq!((p.width, p.height, p.preset.as_str()), (1080, 1920, "vertical15"));
+        assert_eq!(
+            (p.width, p.height, p.preset.as_str()),
+            (1080, 1920, "vertical15")
+        );
         assert_eq!(limits_of(&p).unwrap().max_secs, 15.0);
     }
 }

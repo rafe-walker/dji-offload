@@ -106,7 +106,15 @@ fn pitch_at(alt: f64, horizontal: f64, lo: f64, hi: f64) -> f64 {
 
 fn make(area: &Area, p: P, alt: f64, aim: P, speed: f64, lo: f64, hi: f64) -> Wp {
     let (lon, lat) = area.lonlat(p);
-    Wp { lat, lon, alt_m: alt, heading: geom::bearing(p, aim), pitch: pitch_at(alt, geom::dist(p, aim), lo, hi), speed, action: None }
+    Wp {
+        lat,
+        lon,
+        alt_m: alt,
+        heading: geom::bearing(p, aim),
+        pitch: pitch_at(alt, geom::dist(p, aim), lo, hi),
+        speed,
+        action: None,
+    }
 }
 
 fn record_ends(wps: &mut [Wp], record: bool) {
@@ -124,27 +132,41 @@ pub fn build(kind: Kind, area: &Area, pr: &Params) -> Mission {
     let mut smooth = true;
     match kind {
         Kind::Orbit => {
-            let d_edge = if area.inside(t) { area.dist_to_boundary(t) } else { 0.0 };
+            let d_edge = if area.inside(t) {
+                area.dist_to_boundary(t)
+            } else {
+                0.0
+            };
             let n = pr.points.clamp(8, 120);
             let start = pr.from_bearing.unwrap_or(180.0);
             let mut r = pr.radius_m.unwrap_or((0.8 * d_edge).clamp(15.0, 80.0));
             if pr.radius_m.is_none() {
                 // Shrink until the whole circle is over the parcel (or we hit the floor).
-                while r > 15.0 && geom::circle_points(t, r, n, start, true).iter().any(|&p| !area.inside(p)) {
+                while r > 15.0
+                    && geom::circle_points(t, r, n, start, true)
+                        .iter()
+                        .any(|&p| !area.inside(p))
+                {
                     r *= 0.93;
                 }
                 r = r.max(15.0);
             }
             let mut pts = geom::circle_points(t, r, n, start, true);
             pts.push(pts[0]); // close the circle
-            wps = pts.into_iter().map(|p| make(area, p, pr.alt_m, t, pr.speed_ms, -90.0, -5.0)).collect();
+            wps = pts
+                .into_iter()
+                .map(|p| make(area, p, pr.alt_m, t, pr.speed_ms, -90.0, -5.0))
+                .collect();
             record_ends(&mut wps, pr.record);
         }
         Kind::Reveal => {
             let bearing = pr.from_bearing.unwrap_or_else(|| {
                 (0..16)
                     .map(|k| f64::from(k) * 22.5)
-                    .max_by(|a, b| geom::ray_inside(area, t, *a, 200.0).total_cmp(&geom::ray_inside(area, t, *b, 200.0)))
+                    .max_by(|a, b| {
+                        geom::ray_inside(area, t, *a, 200.0)
+                            .total_cmp(&geom::ray_inside(area, t, *b, 200.0))
+                    })
                     .unwrap_or(180.0)
             });
             let room = geom::ray_inside(area, t, bearing, 200.0);
@@ -157,7 +179,15 @@ pub fn build(kind: Kind, area: &Area, pr: &Params) -> Mission {
                 let f = i as f64 / (n - 1) as f64;
                 let d = d0 + (d1 - d0) * f;
                 let alt = a0 + (pr.alt_m - a0) * f * f; // stay low, then climb
-                wps.push(make(area, (t.0 + d * sb, t.1 + d * cb), alt, t, pr.speed_ms, -90.0, -3.0));
+                wps.push(make(
+                    area,
+                    (t.0 + d * sb, t.1 + d * cb),
+                    alt,
+                    t,
+                    pr.speed_ms,
+                    -90.0,
+                    -3.0,
+                ));
             }
             record_ends(&mut wps, pr.record);
         }
@@ -166,7 +196,10 @@ pub fn build(kind: Kind, area: &Area, pr: &Params) -> Mission {
             let mut closed = ring.clone();
             closed.push(ring[0]);
             let pts = geom::densify(&closed, 50.0);
-            wps = pts.into_iter().map(|p| make(area, p, pr.alt_m, t, pr.speed_ms, -75.0, -10.0)).collect();
+            wps = pts
+                .into_iter()
+                .map(|p| make(area, p, pr.alt_m, t, pr.speed_ms, -75.0, -10.0))
+                .collect();
             record_ends(&mut wps, pr.record);
         }
         Kind::Grid => {
@@ -179,12 +212,25 @@ pub fn build(kind: Kind, area: &Area, pr: &Params) -> Mission {
             for (pts, heading) in geom::lawnmower(area, angle, line_gap, step, 1.5) {
                 for p in pts {
                     let (lon, lat) = area.lonlat(p);
-                    wps.push(Wp { lat, lon, alt_m: pr.alt_m, heading, pitch: -90.0, speed: pr.speed_ms, action: Some(Action::TakePhoto) });
+                    wps.push(Wp {
+                        lat,
+                        lon,
+                        alt_m: pr.alt_m,
+                        heading,
+                        pitch: -90.0,
+                        speed: pr.speed_ms,
+                        action: Some(Action::TakePhoto),
+                    });
                 }
             }
         }
     }
-    Mission { kind, wps, target: (tlat, tlon), smooth }
+    Mission {
+        kind,
+        wps,
+        target: (tlat, tlon),
+        smooth,
+    }
 }
 
 #[cfg(test)]
@@ -231,14 +277,24 @@ mod tests {
             assert!((geom::dist(p, t) - r0).abs() < 0.01, "one radius");
             assert!(a.inside(p), "inside the parcel");
             let back = (geom::bearing(p, t) - w.heading).abs();
-            assert!(back < 0.01 || (back - 360.0).abs() < 0.01, "heading points at the target");
+            assert!(
+                back < 0.01 || (back - 360.0).abs() < 0.01,
+                "heading points at the target"
+            );
             let want = -(w.alt_m / r0).atan().to_degrees();
-            assert!((w.pitch - want).abs() < 0.1 || w.pitch == -90.0, "pitch {} want {want}", w.pitch);
+            assert!(
+                (w.pitch - want).abs() < 0.1 || w.pitch == -90.0,
+                "pitch {} want {want}",
+                w.pitch
+            );
             assert!(w.alt_m == 60.96 && w.speed == 4.0);
         }
         assert_eq!(m.wps[0].action, Some(Action::StartRecord));
         assert_eq!(m.wps[24].action, Some(Action::StopRecord));
-        assert!(m.wps[1..24].iter().all(|w| w.action.is_none()), "one action per waypoint at most, and none mid-orbit");
+        assert!(
+            m.wps[1..24].iter().all(|w| w.action.is_none()),
+            "one action per waypoint at most, and none mid-orbit"
+        );
         assert_eq!(m.wps[0].lat, m.wps[24].lat);
     }
 
@@ -259,14 +315,24 @@ mod tests {
         for w in &m.wps {
             let p = local(&a, w);
             assert!(a.inside(p));
-            assert!((a.dist_to_boundary(p) - 8.0).abs() < 0.05, "8 m in from the boundary");
+            assert!(
+                (a.dist_to_boundary(p) - 8.0).abs() < 0.05,
+                "8 m in from the boundary"
+            );
             let back = (geom::bearing(p, a.centroid) - w.heading).abs();
             assert!(back < 0.01 || (back - 360.0).abs() < 0.01);
         }
         let (first, last) = (&m.wps[0], &m.wps[m.wps.len() - 1]);
-        assert_eq!((first.lat, first.lon), (last.lat, last.lon), "the loop closes");
+        assert_eq!(
+            (first.lat, first.lon),
+            (last.lat, last.lon),
+            "the loop closes"
+        );
         let ring: Vec<P> = m.wps.iter().map(|w| local(&a, w)).collect();
-        assert!(ring.windows(2).all(|w| geom::dist(w[0], w[1]) <= 50.001), "no gap over 50 m");
+        assert!(
+            ring.windows(2).all(|w| geom::dist(w[0], w[1]) <= 50.001),
+            "no gap over 50 m"
+        );
     }
 
     #[test]
@@ -283,16 +349,30 @@ mod tests {
         for rings in [rect_rings(), l_rings()] {
             let a = Area::new(&rings).unwrap();
             let m = build(Kind::Grid, &a, &params(&a));
-            assert!(m.wps.len() > 6 && m.wps.len() <= 200, "{} points", m.wps.len());
+            assert!(
+                m.wps.len() > 6 && m.wps.len() <= 200,
+                "{} points",
+                m.wps.len()
+            );
             assert!(!m.smooth);
             let pts: Vec<(P, f64)> = m.wps.iter().map(|w| (local(&a, w), w.heading)).collect();
             assert!(pts.iter().all(|(p, _)| a.inside(*p)));
-            assert!(m.wps.iter().all(|w| w.pitch == -90.0 && w.action == Some(Action::TakePhoto)));
+            assert!(
+                m.wps
+                    .iter()
+                    .all(|w| w.pitch == -90.0 && w.action == Some(Action::TakePhoto))
+            );
             // Every interior sample point falls inside some photo footprint.
             let (across, along) = footprint(60.96);
             let mut uncovered = 0;
             let mut tested = 0;
-            let (x0, x1, y0, y1) = a.rings.iter().flatten().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |b, &(x, y)| (b.0.min(x), b.1.max(x), b.2.min(y), b.3.max(y)));
+            let (x0, x1, y0, y1) = a
+                .rings
+                .iter()
+                .flatten()
+                .fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |b, &(x, y)| {
+                    (b.0.min(x), b.1.max(x), b.2.min(y), b.3.max(y))
+                });
             let mut x = x0;
             while x < x1 {
                 let mut y = y0;
@@ -316,7 +396,10 @@ mod tests {
                 x += 7.0;
             }
             assert!(tested > 50);
-            assert_eq!(uncovered, 0, "{uncovered} of {tested} sample points not in any photo");
+            assert_eq!(
+                uncovered, 0,
+                "{uncovered} of {tested} sample points not in any photo"
+            );
         }
     }
 
@@ -328,7 +411,10 @@ mod tests {
         p.front_overlap = 50.0;
         p.side_overlap = 40.0;
         let loose = build(Kind::Grid, &a, &p).wps.len();
-        assert!(loose < tight, "less overlap, fewer photos ({loose} vs {tight})");
+        assert!(
+            loose < tight,
+            "less overlap, fewer photos ({loose} vs {tight})"
+        );
     }
 
     #[test]
@@ -343,9 +429,18 @@ mod tests {
         assert!((first.alt_m - 25.0 * FT).abs() < 1e-9);
         assert!((last.alt_m - 60.96).abs() < 1e-9);
         assert!(geom::dist(local(&a, first), t) > geom::dist(local(&a, last), t) + 20.0);
-        assert!((geom::bearing(t, local(&a, first)) - 270.0).abs() < 0.01, "start is west of the target");
-        assert!(m.wps.windows(2).all(|w| w[1].alt_m >= w[0].alt_m), "always rising");
-        assert!(first.pitch > last.pitch, "the camera tilts down as it rises");
+        assert!(
+            (geom::bearing(t, local(&a, first)) - 270.0).abs() < 0.01,
+            "start is west of the target"
+        );
+        assert!(
+            m.wps.windows(2).all(|w| w[1].alt_m >= w[0].alt_m),
+            "always rising"
+        );
+        assert!(
+            first.pitch > last.pitch,
+            "the camera tilts down as it rises"
+        );
         assert!(m.wps.iter().all(|w| a.inside(local(&a, w))));
     }
 }

@@ -67,11 +67,18 @@ pub fn geojson(m: &Mission, area: &Area, summary: &str) -> Value {
 
 fn dot(img: &mut RgbImage, c: (f64, f64), r: f64, color: [u8; 3]) {
     let (w, h) = img.dimensions();
-    let (x0, x1) = ((c.0 - r - 1.0).floor().max(0.0) as u32, ((c.0 + r + 1.0).ceil() as u32).min(w - 1));
-    let (y0, y1) = ((c.1 - r - 1.0).floor().max(0.0) as u32, ((c.1 + r + 1.0).ceil() as u32).min(h - 1));
+    let (x0, x1) = (
+        (c.0 - r - 1.0).floor().max(0.0) as u32,
+        ((c.0 + r + 1.0).ceil() as u32).min(w - 1),
+    );
+    let (y0, y1) = (
+        (c.1 - r - 1.0).floor().max(0.0) as u32,
+        ((c.1 + r + 1.0).ceil() as u32).min(h - 1),
+    );
     for y in y0..=y1 {
         for x in x0..=x1 {
-            let d = ((f64::from(x) + 0.5 - c.0).powi(2) + (f64::from(y) + 0.5 - c.1).powi(2)).sqrt();
+            let d =
+                ((f64::from(x) + 0.5 - c.0).powi(2) + (f64::from(y) + 0.5 - c.1).powi(2)).sqrt();
             if d <= r {
                 img.put_pixel(x, y, Rgb(color));
             } else if d <= r + 1.5 {
@@ -85,12 +92,26 @@ fn dot(img: &mut RgbImage, c: (f64, f64), r: f64, color: [u8; 3]) {
 pub fn png(m: &Mission, area: &Area, title: &str, summary: &str, out: &Path) -> Result<()> {
     let pts: Vec<(f64, f64)> = m.wps.iter().map(|w| area.xy(w.lat, w.lon)).collect();
     let target = area.xy(m.target.0, m.target.1);
-    let all: Vec<(f64, f64)> = area.rings.iter().flatten().copied().chain(pts.iter().copied()).chain([target]).collect();
-    let (x0, x1, y0, y1) = all.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |b, &(x, y)| (b.0.min(x), b.1.max(x), b.2.min(y), b.3.max(y)));
+    let all: Vec<(f64, f64)> = area
+        .rings
+        .iter()
+        .flatten()
+        .copied()
+        .chain(pts.iter().copied())
+        .chain([target])
+        .collect();
+    let (x0, x1, y0, y1) = all
+        .iter()
+        .fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |b, &(x, y)| {
+            (b.0.min(x), b.1.max(x), b.2.min(y), b.3.max(y))
+        });
     let (top, bottom, side) = (120.0, 60.0, 70.0);
     let (aw, ah) = (f64::from(SIZE) - 2.0 * side, f64::from(SIZE) - top - bottom);
     let scale = (aw / (x1 - x0).max(1.0)).min(ah / (y1 - y0).max(1.0));
-    let (ox, oy) = (side + (aw - (x1 - x0) * scale) / 2.0, top + (ah - (y1 - y0) * scale) / 2.0);
+    let (ox, oy) = (
+        side + (aw - (x1 - x0) * scale) / 2.0,
+        top + (ah - (y1 - y0) * scale) / 2.0,
+    );
     let px = |p: (f64, f64)| (ox + (p.0 - x0) * scale, oy + (y1 - p.1) * scale);
 
     let mut img = RgbImage::from_pixel(SIZE, SIZE, Rgb(BG));
@@ -105,8 +126,23 @@ pub fn png(m: &Mission, area: &Area, title: &str, summary: &str, out: &Path) -> 
     draw_parcel_lines(&mut img, &route, PATH, None);
     // Last to first, so the start marker stays on top of the end of a closed loop.
     for (i, &p) in pts.iter().enumerate().rev() {
-        let color = if i == 0 { [60, 220, 90] } else if i == pts.len() - 1 { [235, 70, 70] } else { [245, 245, 245] };
-        dot(&mut img, px(p), if i == 0 || i == pts.len() - 1 { 7.0 } else { 3.5 }, color);
+        let color = if i == 0 {
+            [60, 220, 90]
+        } else if i == pts.len() - 1 {
+            [235, 70, 70]
+        } else {
+            [245, 245, 245]
+        };
+        dot(
+            &mut img,
+            px(p),
+            if i == 0 || i == pts.len() - 1 {
+                7.0
+            } else {
+                3.5
+            },
+            color,
+        );
     }
     let t = px(target);
     dot(&mut img, t, 9.0, GOLD);
@@ -117,17 +153,48 @@ pub fn png(m: &Mission, area: &Area, title: &str, summary: &str, out: &Path) -> 
     // Scale bar (a round length near a fifth of the width) and north arrow.
     let want = (x1 - x0).max(1.0) / 5.0;
     let mag = 10f64.powf(want.log10().floor());
-    let len = [1.0, 2.0, 5.0, 10.0].iter().map(|k| k * mag).filter(|l| *l <= want * 1.2).fold(mag, f64::max);
+    let len = [1.0, 2.0, 5.0, 10.0]
+        .iter()
+        .map(|k| k * mag)
+        .filter(|l| *l <= want * 1.2)
+        .fold(mag, f64::max);
     let y = f64::from(SIZE) - 40.0;
     let seg: Vec<Seg> = vec![((40.0, y), (40.0 + len * scale, y))];
     draw_parcel_lines(&mut img, &seg, [235, 235, 235], None);
-    draw_text(&mut img, 40, SIZE as i32 - 34 - 28, &format!("{} m", len.round()), 22.0, [235, 235, 235]);
+    draw_text(
+        &mut img,
+        40,
+        SIZE as i32 - 34 - 28,
+        &format!("{} m", len.round()),
+        22.0,
+        [235, 235, 235],
+    );
     let nx = f64::from(SIZE) - 60.0;
-    draw_parcel_lines(&mut img, &[((nx, 120.0), (nx, 70.0))], [235, 235, 235], None);
-    draw_text(&mut img, nx as i32 - (text_width("N", 26.0) / 2) as i32, 36, "N", 26.0, [235, 235, 235]);
-    draw_text(&mut img, SIZE as i32 - 330, SIZE as i32 - 36, "gold: parcel  blue: route", 20.0, [160, 160, 160]);
+    draw_parcel_lines(
+        &mut img,
+        &[((nx, 120.0), (nx, 70.0))],
+        [235, 235, 235],
+        None,
+    );
+    draw_text(
+        &mut img,
+        nx as i32 - (text_width("N", 26.0) / 2) as i32,
+        36,
+        "N",
+        26.0,
+        [235, 235, 235],
+    );
+    draw_text(
+        &mut img,
+        SIZE as i32 - 330,
+        SIZE as i32 - 36,
+        "gold: parcel  blue: route",
+        20.0,
+        [160, 160, 160],
+    );
 
-    img.save(out).with_context(|| format!("writing {}", out.display()))
+    img.save(out)
+        .with_context(|| format!("writing {}", out.display()))
 }
 
 #[cfg(test)]

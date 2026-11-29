@@ -57,7 +57,11 @@ pub enum Enc {
 pub fn num(v: f64) -> String {
     let s = format!("{v:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-0" { "0".into() } else { s.into() }
+    if s.is_empty() || s == "-0" {
+        "0".into()
+    } else {
+        s.into()
+    }
 }
 
 /// D-Log M to Rec.709, same chain as the Ready to edit copies.
@@ -85,7 +89,10 @@ pub fn pan(w: u32, h: u32, c: Crop, secs: f64) -> String {
 }
 
 fn clip_chain(j: &Job, c: &JobClip, input: usize, label: &str) -> String {
-    let mut f = vec![format!("setpts=(PTS-STARTPTS)/{}", num(c.speed)), format!("fps={}", j.fps)];
+    let mut f = vec![
+        format!("setpts=(PTS-STARTPTS)/{}", num(c.speed)),
+        format!("fps={}", j.fps),
+    ];
     f.push(match c.crop {
         Some(k) if j.height > j.width => pan(j.width, j.height, k, c.out_secs()),
         _ => cover(j.width, j.height),
@@ -102,9 +109,16 @@ fn card_chain(j: &Job, input: usize, label: &str, secs: f64, fade_in: bool) -> S
     let fade = if fade_in {
         format!("fade=t=in:st=0:d={}", num(CARD_FADE))
     } else {
-        format!("fade=t=out:st={}:d={}", num((secs - CARD_FADE).max(0.0)), num(CARD_FADE))
+        format!(
+            "fade=t=out:st={}:d={}",
+            num((secs - CARD_FADE).max(0.0)),
+            num(CARD_FADE)
+        )
     };
-    format!("[{input}:v]format=yuv420p,fps={},{fade},setsar=1[{label}]", j.fps)
+    format!(
+        "[{input}:v]format=yuv420p,fps={},{fade},setsar=1[{label}]",
+        j.fps
+    )
 }
 
 /// Segment lengths and the crossfade wanted into each, in play order.
@@ -114,7 +128,11 @@ pub fn segments(j: &Job) -> Vec<(f64, f64)> {
         v.push((*s, 0.0));
     }
     for (i, c) in j.clips.iter().enumerate() {
-        let want = if i == 0 && j.title.is_none() { 0.0 } else { c.xfade };
+        let want = if i == 0 && j.title.is_none() {
+            0.0
+        } else {
+            c.xfade
+        };
         v.push((c.out_secs(), want));
     }
     if let Some((_, s)) = &j.end {
@@ -127,7 +145,11 @@ pub fn total_secs(j: &Job) -> f64 {
     let segs = segments(j);
     let mut total = 0.0;
     for (k, (len, want)) in segs.iter().enumerate() {
-        total += if k == 0 { *len } else { len - plan::effective_xfade(*want, segs[k - 1].0, *len) };
+        total += if k == 0 {
+            *len
+        } else {
+            len - plan::effective_xfade(*want, segs[k - 1].0, *len)
+        };
     }
     total
 }
@@ -158,10 +180,19 @@ pub fn filter_complex(j: &Job) -> String {
     let mut cur = labels[0].clone();
     let mut len = segs[0].0;
     for k in 1..labels.len() {
-        let out = if k + 1 == labels.len() { "v".to_string() } else { format!("x{k}") };
+        let out = if k + 1 == labels.len() {
+            "v".to_string()
+        } else {
+            format!("x{k}")
+        };
         let t = plan::effective_xfade(segs[k].1, segs[k - 1].0, segs[k].0);
         if t > 0.0 {
-            parts.push(format!("[{cur}][{}]xfade=transition=fade:duration={}:offset={}[{out}]", labels[k], num(t), num(len - t)));
+            parts.push(format!(
+                "[{cur}][{}]xfade=transition=fade:duration={}:offset={}[{out}]",
+                labels[k],
+                num(t),
+                num(len - t)
+            ));
             len += segs[k].0 - t;
         } else {
             parts.push(format!("[{cur}][{}]concat=n=2:v=1:a=0[{out}]", labels[k]));
@@ -192,7 +223,18 @@ fn s(v: &str) -> String {
 
 /// The complete ffmpeg argument list (after the program name).
 pub fn args(j: &Job, enc: Enc, out: &Path) -> Vec<String> {
-    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-nostats", "-progress", "pipe:1"].map(s).to_vec();
+    let mut a: Vec<String> = [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-y",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+    ]
+    .map(s)
+    .to_vec();
     let fps = j.fps.to_string();
     if let Some((png, secs)) = &j.title {
         a.extend(["-loop", "1", "-framerate", &fps, "-t", &num(*secs), "-i"].map(s));
@@ -216,7 +258,12 @@ pub fn args(j: &Job, enc: Enc, out: &Path) -> Vec<String> {
         a.extend(["-ss", &num(au.start), "-t", &num(total_secs(j) + 1.0), "-i"].map(s));
         a.push(au.src.to_string_lossy().into_owned());
     }
-    a.extend(["-filter_complex".to_string(), filter_complex(j), "-map".into(), "[v]".into()]);
+    a.extend([
+        "-filter_complex".to_string(),
+        filter_complex(j),
+        "-map".into(),
+        "[v]".into(),
+    ]);
     if j.audio.is_some() {
         a.extend(["-map", "[a]", "-c:a", "aac", "-b:a", "160k"].map(s));
     } else {
@@ -224,18 +271,72 @@ pub fn args(j: &Job, enc: Enc, out: &Path) -> Vec<String> {
     }
     match enc {
         Enc::X264 { maxrate_kbps } => {
-            a.extend(["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-profile:v", "high"].map(s));
-            a.extend(["-maxrate".to_string(), format!("{maxrate_kbps}k"), "-bufsize".into(), format!("{}k", maxrate_kbps * 2)]);
+            a.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "medium",
+                    "-crf",
+                    "18",
+                    "-profile:v",
+                    "high",
+                ]
+                .map(s),
+            );
+            a.extend([
+                "-maxrate".to_string(),
+                format!("{maxrate_kbps}k"),
+                "-bufsize".into(),
+                format!("{}k", maxrate_kbps * 2),
+            ]);
         }
         Enc::Videotoolbox { kbps } => {
-            a.extend(["-c:v", "h264_videotoolbox", "-profile:v", "high", "-allow_sw", "0"].map(s));
-            a.extend(["-b:v".to_string(), format!("{kbps}k"), "-maxrate".into(), format!("{}k", kbps * 3 / 2)]);
+            a.extend(
+                [
+                    "-c:v",
+                    "h264_videotoolbox",
+                    "-profile:v",
+                    "high",
+                    "-allow_sw",
+                    "0",
+                ]
+                .map(s),
+            );
+            a.extend([
+                "-b:v".to_string(),
+                format!("{kbps}k"),
+                "-maxrate".into(),
+                format!("{}k", kbps * 3 / 2),
+            ]);
         }
     }
     a.extend(["-pix_fmt", "yuv420p", "-r", &fps].map(s));
-    a.extend(["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"].map(s));
+    a.extend(
+        [
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-colorspace",
+            "bt709",
+            "-color_range",
+            "tv",
+        ]
+        .map(s),
+    );
     // No camera maker/model or any other source tags.
-    a.extend(["-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact"].map(s));
+    a.extend(
+        [
+            "-map_metadata",
+            "-1",
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+        ]
+        .map(s),
+    );
     a.extend(["-movflags", "+faststart", "-f", "mp4"].map(s));
     a.push(out.to_string_lossy().into_owned());
     a
@@ -246,7 +347,15 @@ mod tests {
     use super::*;
 
     fn clip(src: &str, tin: f64, secs: f64) -> JobClip {
-        JobClip { src: src.into(), tin, src_secs: secs, speed: 1.0, xfade: 0.5, crop: None, lut: None }
+        JobClip {
+            src: src.into(),
+            tin,
+            src_secs: secs,
+            speed: 1.0,
+            xfade: 0.5,
+            crop: None,
+            lut: None,
+        }
     }
 
     fn job() -> Job {
@@ -255,7 +364,15 @@ mod tests {
             height: 1080,
             fps: 30,
             title: Some(("/t/title.png".into(), 2.0)),
-            clips: vec![clip("/f/a.MP4", 12.0, 6.0), JobClip { speed: 2.0, xfade: 1.0, lut: Some("/my luts/D-Log M.cube".into()), ..clip("/f/b.MP4", 0.0, 10.0) }],
+            clips: vec![
+                clip("/f/a.MP4", 12.0, 6.0),
+                JobClip {
+                    speed: 2.0,
+                    xfade: 1.0,
+                    lut: Some("/my luts/D-Log M.cube".into()),
+                    ..clip("/f/b.MP4", 0.0, 10.0)
+                },
+            ],
             end: Some(("/t/end.png".into(), 2.0)),
             audio: None,
         }
@@ -286,7 +403,10 @@ scale=in_color_matrix=bt709,format=gbrpf32le,lut3d=file='/my luts/D-Log M.cube':
 
     #[test]
     fn vertical_pan_expression() {
-        let c = Crop { x_start: 0.35, x_end: 0.65 };
+        let c = Crop {
+            x_start: 0.35,
+            x_end: 0.65,
+        };
         assert_eq!(
             pan(1080, 1920, c, 5.0),
             "crop=w='trunc(ih*1080/1920/2)*2':h=ih:x='clip(iw*(0.35+0.3*t/5)-ow/2,0,iw-ow)':y=0,scale=1080:1920:flags=lanczos"
@@ -296,7 +416,10 @@ scale=in_color_matrix=bt709,format=gbrpf32le,lut3d=file='/my luts/D-Log M.cube':
         j.height = 1920;
         j.clips[0].crop = Some(c);
         let f = filter_complex(&j);
-        assert!(f.contains("[1:v]setpts=(PTS-STARTPTS)/1,fps=30,crop=w='trunc(ih*1080/1920/2)*2'"), "{f}");
+        assert!(
+            f.contains("[1:v]setpts=(PTS-STARTPTS)/1,fps=30,crop=w='trunc(ih*1080/1920/2)*2'"),
+            "{f}"
+        );
         // a pan on a landscape job is ignored rather than producing a bad crop
         let mut l = job();
         l.clips[0].crop = Some(c);
@@ -310,21 +433,35 @@ scale=in_color_matrix=bt709,format=gbrpf32le,lut3d=file='/my luts/D-Log M.cube':
             height: 720,
             fps: 24,
             title: None,
-            clips: vec![clip("/f/a.MP4", 0.0, 3.0), JobClip { xfade: 0.0, ..clip("/f/b.MP4", 1.0, 3.0) }],
+            clips: vec![
+                clip("/f/a.MP4", 0.0, 3.0),
+                JobClip {
+                    xfade: 0.0,
+                    ..clip("/f/b.MP4", 1.0, 3.0)
+                },
+            ],
             end: None,
             audio: None,
         };
         let f = filter_complex(&j);
         assert!(f.ends_with("[s0][s1]concat=n=2:v=1:a=0[v]"), "{f}");
         assert!((total_secs(&j) - 6.0).abs() < 1e-9);
-        let one = Job { clips: vec![clip("/f/a.MP4", 0.0, 3.0)], ..j };
+        let one = Job {
+            clips: vec![clip("/f/a.MP4", 0.0, 3.0)],
+            ..j
+        };
         assert!(filter_complex(&one).ends_with("[s0]null[v]"));
     }
 
     #[test]
     fn audio_bed_filter() {
         let mut j = job();
-        j.audio = Some(JobAudio { src: "/m/bed.m4a".into(), start: 4.0, gain_db: -6.0, fade_out: 1.5 });
+        j.audio = Some(JobAudio {
+            src: "/m/bed.m4a".into(),
+            start: 4.0,
+            gain_db: -6.0,
+            fade_out: 1.5,
+        });
         let f = filter_complex(&j);
         assert!(f.ends_with(
             ";[4:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=-6dB,afade=t=in:st=0:d=0.5,afade=t=out:st=11.5:d=1.5,atrim=duration=13[a]"
@@ -333,7 +470,13 @@ scale=in_color_matrix=bt709,format=gbrpf32le,lut3d=file='/my luts/D-Log M.cube':
 
     #[test]
     fn golden_command_line() {
-        let a = args(&job(), Enc::X264 { maxrate_kbps: 18000 }, Path::new("/o/out.mp4"));
+        let a = args(
+            &job(),
+            Enc::X264 {
+                maxrate_kbps: 18000,
+            },
+            Path::new("/o/out.mp4"),
+        );
         let line = a.join(" ");
         assert!(line.starts_with("-hide_banner -loglevel error -nostdin -y -nostats -progress pipe:1 -loop 1 -framerate 30 -t 2 -i /t/title.png -ss 12 -t 6 -i /f/a.MP4 -ss 0 -t 10 -i /f/b.MP4 -loop 1 -framerate 30 -t 2 -i /t/end.png -filter_complex "), "{line}");
         assert!(line.ends_with(
@@ -343,19 +486,43 @@ scale=in_color_matrix=bt709,format=gbrpf32le,lut3d=file='/my luts/D-Log M.cube':
         // -ss always comes before the -i it applies to
         let ss = a.iter().position(|x| x == "-ss").unwrap();
         assert_eq!(a[ss + 4], "-i");
-        let vt = args(&job(), Enc::Videotoolbox { kbps: 16000 }, Path::new("o.mp4")).join(" ");
+        let vt = args(
+            &job(),
+            Enc::Videotoolbox { kbps: 16000 },
+            Path::new("o.mp4"),
+        )
+        .join(" ");
         assert!(vt.contains("-hwaccel videotoolbox -ss 12 -t 6 -i /f/a.MP4 -hwaccel videotoolbox -ss 0 -t 10 -i /f/b.MP4"), "{vt}");
-        assert!(!line.contains("-hwaccel"), "the x264 fallback decodes in software");
-        assert!(vt.contains("-c:v h264_videotoolbox -profile:v high -allow_sw 0 -b:v 16000k -maxrate 24000k"), "{vt}");
+        assert!(
+            !line.contains("-hwaccel"),
+            "the x264 fallback decodes in software"
+        );
+        assert!(
+            vt.contains(
+                "-c:v h264_videotoolbox -profile:v high -allow_sw 0 -b:v 16000k -maxrate 24000k"
+            ),
+            "{vt}"
+        );
     }
 
     #[test]
     fn audio_is_mapped_and_encoded() {
         let mut j = job();
-        j.audio = Some(JobAudio { src: "/m/bed.m4a".into(), start: 0.0, gain_db: 0.0, fade_out: 1.0 });
+        j.audio = Some(JobAudio {
+            src: "/m/bed.m4a".into(),
+            start: 0.0,
+            gain_db: 0.0,
+            fade_out: 1.0,
+        });
         let line = args(&j, Enc::X264 { maxrate_kbps: 1000 }, Path::new("o.mp4")).join(" ");
-        assert!(line.contains("-ss 0 -t 14 -i /m/bed.m4a -filter_complex"), "{line}");
-        assert!(line.contains("-map [v] -map [a] -c:a aac -b:a 160k"), "{line}");
+        assert!(
+            line.contains("-ss 0 -t 14 -i /m/bed.m4a -filter_complex"),
+            "{line}"
+        );
+        assert!(
+            line.contains("-map [v] -map [a] -c:a aac -b:a 160k"),
+            "{line}"
+        );
         assert!(!line.contains("-an"));
     }
 }

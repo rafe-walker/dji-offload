@@ -11,7 +11,11 @@ fn crc_table() -> [u32; 256] {
     for (i, slot) in t.iter_mut().enumerate() {
         let mut c = i as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         *slot = c;
     }
@@ -20,7 +24,9 @@ fn crc_table() -> [u32; 256] {
 
 pub fn crc32(data: &[u8]) -> u32 {
     let t = crc_table();
-    !data.iter().fold(!0u32, |c, &b| t[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8))
+    !data.iter().fold(!0u32, |c, &b| {
+        t[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8)
+    })
 }
 
 // 1980-01-01 00:00 like DJI Fly's own KMZ, and fixed so the same mission always gives the same bytes.
@@ -34,7 +40,11 @@ pub fn write(entries: &[(&str, &[u8])]) -> Vec<u8> {
     for (name, data) in entries {
         let crc = crc32(data);
         let packed = miniz_oxide::deflate::compress_to_vec(data, 6);
-        let (method, body): (u16, &[u8]) = if packed.len() < data.len() { (8, &packed) } else { (0, data) };
+        let (method, body): (u16, &[u8]) = if packed.len() < data.len() {
+            (8, &packed)
+        } else {
+            (0, data)
+        };
         let offset = out.len() as u32;
         let nm = name.as_bytes();
         // local file header
@@ -80,11 +90,15 @@ pub fn write(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn u16_at(b: &[u8], i: usize) -> Result<u16> {
-    Ok(u16::from_le_bytes(b.get(i..i + 2).context("truncated zip")?.try_into()?))
+    Ok(u16::from_le_bytes(
+        b.get(i..i + 2).context("truncated zip")?.try_into()?,
+    ))
 }
 
 fn u32_at(b: &[u8], i: usize) -> Result<u32> {
-    Ok(u32::from_le_bytes(b.get(i..i + 4).context("truncated zip")?.try_into()?))
+    Ok(u32::from_le_bytes(
+        b.get(i..i + 4).context("truncated zip")?.try_into()?,
+    ))
 }
 
 /// Every entry of a ZIP as `(name, bytes)`. Directories are skipped; CRCs are checked.
@@ -108,7 +122,11 @@ pub fn read(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         let extra = u16_at(zip, p + 30)? as usize;
         let comment = u16_at(zip, p + 32)? as usize;
         let local = u32_at(zip, p + 42)? as usize;
-        let name = String::from_utf8_lossy(zip.get(p + 46..p + 46 + name_len).context("truncated zip")?).to_string();
+        let name = String::from_utf8_lossy(
+            zip.get(p + 46..p + 46 + name_len)
+                .context("truncated zip")?,
+        )
+        .to_string();
         p += 46 + name_len + extra + comment;
         if name.ends_with('/') {
             continue;
@@ -116,11 +134,15 @@ pub fn read(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         if u32_at(zip, local)? != 0x0403_4b50 {
             bail!("zip entry {name} is damaged");
         }
-        let start = local + 30 + u16_at(zip, local + 26)? as usize + u16_at(zip, local + 28)? as usize;
-        let raw = zip.get(start..start + csize).with_context(|| format!("zip entry {name} is cut short"))?;
+        let start =
+            local + 30 + u16_at(zip, local + 26)? as usize + u16_at(zip, local + 28)? as usize;
+        let raw = zip
+            .get(start..start + csize)
+            .with_context(|| format!("zip entry {name} is cut short"))?;
         let data = match method {
             0 => raw.to_vec(),
-            8 => miniz_oxide::inflate::decompress_to_vec(raw).map_err(|e| anyhow::anyhow!("cannot unpack {name}: {e:?}"))?,
+            8 => miniz_oxide::inflate::decompress_to_vec(raw)
+                .map_err(|e| anyhow::anyhow!("cannot unpack {name}: {e:?}"))?,
             m => bail!("zip entry {name} uses unsupported compression {m}"),
         };
         if crc32(&data) != crc {
@@ -148,7 +170,10 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0], ("wpmz/one.kml".to_string(), big.into_bytes()));
         assert_eq!(got[1].1, b"x");
-        assert!(z.len() < 1000, "the repeated text should have been deflated");
+        assert!(
+            z.len() < 1000,
+            "the repeated text should have been deflated"
+        );
     }
 
     #[test]

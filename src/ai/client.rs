@@ -19,7 +19,11 @@ pub const MAX_EDGE: u32 = 1568;
 pub enum Block {
     Text(String),
     /// A JPEG, with its size for the token estimate.
-    Image { jpeg: Vec<u8>, w: u32, h: u32 },
+    Image {
+        jpeg: Vec<u8>,
+        w: u32,
+        h: u32,
+    },
 }
 
 pub struct Tool {
@@ -56,7 +60,8 @@ impl Req {
             "messages": [{"role": "user", "content": content}],
         });
         if let Some(t) = &self.tool {
-            v["tools"] = json!([{"name": t.name, "description": t.description, "input_schema": t.schema}]);
+            v["tools"] =
+                json!([{"name": t.name, "description": t.description, "input_schema": t.schema}]);
             v["tool_choice"] = json!({"type": "tool", "name": t.name});
         }
         v
@@ -70,7 +75,10 @@ impl Req {
         for b in &self.blocks {
             match b {
                 Block::Text(t) => chars += t.len(),
-                Block::Image { w, h, .. } => img += (*w as f64 * *h as f64 / 750.0).min(1600.0_f64.max(*w as f64 * *h as f64 / 750.0)),
+                Block::Image { w, h, .. } => {
+                    img += (*w as f64 * *h as f64 / 750.0)
+                        .min(1600.0_f64.max(*w as f64 * *h as f64 / 750.0))
+                }
             }
         }
         if let Some(t) = &self.tool {
@@ -80,7 +88,16 @@ impl Req {
     }
 
     pub fn image_bytes(&self) -> usize {
-        self.blocks.iter().map(|b| if let Block::Image { jpeg, .. } = b { jpeg.len() } else { 0 }).sum()
+        self.blocks
+            .iter()
+            .map(|b| {
+                if let Block::Image { jpeg, .. } = b {
+                    jpeg.len()
+                } else {
+                    0
+                }
+            })
+            .sum()
     }
 }
 
@@ -116,11 +133,20 @@ impl Client {
     }
 
     pub fn with_base(key: &str, base: &str) -> Client {
-        let mut b = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(240))).timeout_connect(Some(Duration::from_secs(20))).http_status_as_error(false);
+        let mut b = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(240)))
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .http_status_as_error(false);
         if base.starts_with("http://") {
             b = b.proxy(None); // a local test server
         }
-        Client { key: key.to_string(), base: base.trim_end_matches('/').to_string(), agent: b.build().into(), backoff_ms: 1000, max_attempts: 4 }
+        Client {
+            key: key.to_string(),
+            base: base.trim_end_matches('/').to_string(),
+            agent: b.build().into(),
+            backoff_ms: 1000,
+            max_attempts: 4,
+        }
     }
 
     /// One call with retries. Returns the status and body of the final answer.
@@ -130,16 +156,33 @@ impl Client {
         let mut last = String::new();
         for attempt in 0..self.max_attempts {
             let sent = if let Some(p) = &payload {
-                self.agent.post(&url).header("x-api-key", &self.key).header("anthropic-version", VERSION).header("content-type", "application/json").send(&p[..])
+                self.agent
+                    .post(&url)
+                    .header("x-api-key", &self.key)
+                    .header("anthropic-version", VERSION)
+                    .header("content-type", "application/json")
+                    .send(&p[..])
             } else {
-                self.agent.get(&url).header("x-api-key", &self.key).header("anthropic-version", VERSION).call()
+                self.agent
+                    .get(&url)
+                    .header("x-api-key", &self.key)
+                    .header("anthropic-version", VERSION)
+                    .call()
             };
             let wait = match sent {
                 Ok(mut resp) => {
                     let status = resp.status().as_u16();
-                    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse::<f64>().ok());
+                    let retry_after = resp
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.trim().parse::<f64>().ok());
                     let mut text = String::new();
-                    resp.body_mut().as_reader().take(256 << 20).read_to_string(&mut text).context("reading the API answer")?;
+                    resp.body_mut()
+                        .as_reader()
+                        .take(256 << 20)
+                        .read_to_string(&mut text)
+                        .context("reading the API answer")?;
                     if !matches!(status, 429 | 500..=599) {
                         return Ok((status, text));
                     }
@@ -147,7 +190,9 @@ impl Client {
                     if attempt + 1 == self.max_attempts {
                         return Ok((status, text));
                     }
-                    retry_after.map(|s| Duration::from_millis((s.min(30.0) * 1000.0) as u64)).unwrap_or(Duration::from_millis(self.backoff_ms << attempt))
+                    retry_after
+                        .map(|s| Duration::from_millis((s.min(30.0) * 1000.0) as u64))
+                        .unwrap_or(Duration::from_millis(self.backoff_ms << attempt))
                 }
                 Err(e) => {
                     last = format!("network problem: {}", redact(&e.to_string(), &self.key));
@@ -198,11 +243,21 @@ pub fn b64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -211,7 +266,11 @@ pub fn b64(data: &[u8]) -> String {
 pub fn explain(status: u16, body: &str, key: &str) -> String {
     let msg = serde_json::from_str::<Value>(body)
         .ok()
-        .and_then(|v| v.pointer("/error/message").and_then(|m| m.as_str()).map(String::from))
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .and_then(|m| m.as_str())
+                .map(String::from)
+        })
         .unwrap_or_default();
     let msg = redact(&msg, key);
     let short: String = msg.chars().take(200).collect();
@@ -245,33 +304,67 @@ pub fn parse_message(v: &Value) -> Result<Reply> {
     };
     let mut text = String::new();
     let mut json = None;
-    for b in v.get("content").and_then(|c| c.as_array()).into_iter().flatten() {
+    for b in v
+        .get("content")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+    {
         match b.get("type").and_then(|t| t.as_str()) {
             Some("text") => text += b.get("text").and_then(|t| t.as_str()).unwrap_or(""),
             Some("tool_use") if json.is_none() => json = b.get("input").cloned(),
             _ => {}
         }
     }
-    let stop_reason = v.get("stop_reason").and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let stop_reason = v
+        .get("stop_reason")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
     if stop_reason == "refusal" {
         bail!("the model declined to answer this request");
     }
-    Ok(Reply { json, text, usage, stop_reason })
+    Ok(Reply {
+        json,
+        text,
+        usage,
+        stop_reason,
+    })
 }
 
 /// Scale a sheet down if it is over ~1.5 MP, then encode it as a JPEG.
 pub fn prepare_image(path: &std::path::Path) -> Result<Block> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let img = image::load_from_memory(&bytes).with_context(|| format!("{} is not a picture", path.display()))?;
+    let img = image::load_from_memory(&bytes)
+        .with_context(|| format!("{} is not a picture", path.display()))?;
     let (w, h) = (img.width(), img.height());
-    let scale = (MAX_PIXELS / (w as f64 * h as f64)).sqrt().min(MAX_EDGE as f64 / w.max(h) as f64).min(1.0);
+    let scale = (MAX_PIXELS / (w as f64 * h as f64))
+        .sqrt()
+        .min(MAX_EDGE as f64 / w.max(h) as f64)
+        .min(1.0);
     let is_jpeg = bytes.starts_with(&[0xFF, 0xD8]);
     if scale >= 1.0 && is_jpeg {
         return Ok(Block::Image { jpeg: bytes, w, h });
     }
-    let (nw, nh) = (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1));
-    let rgb = if scale < 1.0 { image::imageops::resize(&img.to_rgb8(), nw, nh, image::imageops::FilterType::Lanczos3) } else { img.to_rgb8() };
+    let (nw, nh) = (
+        ((w as f64 * scale).round() as u32).max(1),
+        ((h as f64 * scale).round() as u32).max(1),
+    );
+    let rgb = if scale < 1.0 {
+        image::imageops::resize(
+            &img.to_rgb8(),
+            nw,
+            nh,
+            image::imageops::FilterType::Lanczos3,
+        )
+    } else {
+        img.to_rgb8()
+    };
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&rgb)?;
-    Ok(Block::Image { jpeg: out, w: rgb.width(), h: rgb.height() })
+    Ok(Block::Image {
+        jpeg: out,
+        w: rgb.width(),
+        h: rgb.height(),
+    })
 }

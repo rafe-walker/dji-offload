@@ -43,7 +43,11 @@ impl Job {
         if let Some(p) = &self.package {
             parts.push(format!("Package: {p}"));
         }
-        if parts.is_empty() { "Not tagged yet".into() } else { parts.join(" · ") }
+        if parts.is_empty() {
+            "Not tagged yet".into()
+        } else {
+            parts.join(" · ")
+        }
     }
 
     /// Dialog choices that represent this job (for pre-selecting).
@@ -64,11 +68,19 @@ impl Job {
     /// Build a job from dialog picks. `new_client` is asked for only when
     /// "New client…" was picked.
     pub fn from_picks(picks: &[String], new_client: impl FnOnce() -> Option<String>) -> Job {
-        let mut j = Job { library: picks.iter().any(|p| p == LIBRARY), promo: picks.iter().any(|p| p == PROMO), ..Job::default() };
+        let mut j = Job {
+            library: picks.iter().any(|p| p == LIBRARY),
+            promo: picks.iter().any(|p| p == PROMO),
+            ..Job::default()
+        };
         if picks.iter().any(|p| p == NEW_CLIENT) {
-            j.client = new_client().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            j.client = new_client()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
         } else {
-            j.client = picks.iter().find_map(|p| p.strip_prefix(CLIENT_PREFIX).map(str::to_string));
+            j.client = picks
+                .iter()
+                .find_map(|p| p.strip_prefix(CLIENT_PREFIX).map(str::to_string));
         }
         j
     }
@@ -93,14 +105,25 @@ pub fn ask(flight_label: &str, recent_clients: &[String], preset: &Job) -> Optio
         return None;
     }
     if noninteractive() {
-        eprintln!("Not asking who {flight_label} is for (DJI_OFFLOAD_NONINTERACTIVE is set): left as \"decide later\".");
+        eprintln!(
+            "Not asking who {flight_label} is for (DJI_OFFLOAD_NONINTERACTIVE is set): left as \"decide later\"."
+        );
         return None;
     }
     let mut items: Vec<String> = vec![LIBRARY.into(), PROMO.into()];
     items.extend(recent_clients.iter().map(|c| format!("{CLIENT_PREFIX}{c}")));
     items.push(NEW_CLIENT.into());
-    let list = items.iter().map(|i| format!("\"{}\"", esc(i))).collect::<Vec<_>>().join(", ");
-    let defaults = preset.choices().iter().map(|i| format!("\"{}\"", esc(i))).collect::<Vec<_>>().join(", ");
+    let list = items
+        .iter()
+        .map(|i| format!("\"{}\"", esc(i)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let defaults = preset
+        .choices()
+        .iter()
+        .map(|i| format!("\"{}\"", esc(i)))
+        .collect::<Vec<_>>()
+        .join(", ");
     let script = format!(
         "set picked to choose from list {{{list}}} with title \"Drone offload\" \
          with prompt \"Who is {} for? Pick any that apply.\" default items {{{defaults}}} \
@@ -111,16 +134,30 @@ pub fn ask(flight_label: &str, recent_clients: &[String], preset: &Job) -> Optio
          return picked as text",
         esc(flight_label)
     );
-    let out = std::process::Command::new("osascript").args(["-e", &script]).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string();
+    let out = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout)
+        .trim_end_matches('\n')
+        .to_string();
     if !out.status.success() || text == "<LATER>" {
         return None;
     }
-    let picks: Vec<String> = text.lines().map(str::to_string).filter(|l| !l.is_empty()).collect();
+    let picks: Vec<String> = text
+        .lines()
+        .map(str::to_string)
+        .filter(|l| !l.is_empty())
+        .collect();
     Some(Job::from_picks(&picks, || {
         let s = "text returned of (display dialog \"Client name:\" default answer \"\" with title \"Drone offload\" buttons {\"Cancel\", \"OK\"} default button \"OK\")";
-        let o = std::process::Command::new("osascript").args(["-e", s]).output().ok()?;
-        o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        let o = std::process::Command::new("osascript")
+            .args(["-e", s])
+            .output()
+            .ok()?;
+        o.status
+            .success()
+            .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
     }))
 }
 
@@ -130,12 +167,17 @@ mod tests {
 
     #[test]
     fn picks_round_trip() {
-        let picks = vec![LIBRARY.to_string(), "Client: Example Realty, LLC".to_string()];
+        let picks = vec![
+            LIBRARY.to_string(),
+            "Client: Example Realty, LLC".to_string(),
+        ];
         let j = Job::from_picks(&picks, || unreachable!());
         assert_eq!(j.client.as_deref(), Some("Example Realty, LLC"));
         assert!(j.library && !j.promo);
         assert_eq!(Job::from_picks(&j.choices(), || unreachable!()), j);
-        let n = Job::from_picks(&[NEW_CLIENT.into(), PROMO.into()], || Some("  New Co ".into()));
+        let n = Job::from_picks(&[NEW_CLIENT.into(), PROMO.into()], || {
+            Some("  New Co ".into())
+        });
         assert_eq!((n.client.as_deref(), n.promo), (Some("New Co"), true));
         assert_eq!(Job::default().label(), "Not tagged yet");
     }
