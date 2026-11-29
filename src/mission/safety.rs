@@ -12,6 +12,8 @@ use super::plan::{Action, FT, MPH, Mission};
 pub const MAX_ALT_M: f64 = 400.0 * FT;
 /// Below this the drone is in the weeds and its own downwash.
 pub const MIN_ALT_M: f64 = 10.0 * FT;
+/// Below this, trees, power lines and poles are in the way of a route nobody steers.
+pub const LOW_ALT_WARN_M: f64 = 60.0 * FT;
 /// DJI Fly's own per-mission limits.
 pub const MAX_WAYPOINTS: usize = 200;
 pub const FLY_MIN_SPEED: f64 = 0.1;
@@ -122,6 +124,12 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> R
     }
     if min_alt < MIN_ALT_M - 1e-6 {
         r.blocks.push(format!("Lowest point is {:.0} ft; anything under {:.0} ft is too close to the ground for an unattended route.", min_alt / FT, MIN_ALT_M / FT));
+    } else if min_alt < LOW_ALT_WARN_M - 1e-6 {
+        r.warns.push(format!(
+            "Lowest point is {:.0} ft. Under {:.0} ft, trees, power lines and poles can be in the way, and the drone does not steer around them on a route. Walk the route first or fly it higher.",
+            min_alt / FT,
+            LOW_ALT_WARN_M / FT
+        ));
     }
 
     // Stay over the client's land: points and the straight lines between them.
@@ -253,6 +261,19 @@ mod tests {
     fn refuses_too_low() {
         let (a, m) = setup(5.0, 8.0);
         assert!(check(&m, &a, &lim(), true).blocks.iter().any(|b| b.contains("too close to the ground")));
+    }
+
+    #[test]
+    fn warns_under_60_ft() {
+        let low = |ft: f64| {
+            let (a, m) = setup(ft, 8.0);
+            let r = check(&m, &a, &lim(), true);
+            r.warns.iter().any(|w| w.contains("power lines"))
+        };
+        assert!(low(10.0) && low(59.0), "10 and 59 ft get the trees-and-wires warning");
+        assert!(!low(60.0) && !low(200.0));
+        let (a, m) = setup(10.0, 8.0);
+        assert!(check(&m, &a, &lim(), true).blocks.iter().all(|b| !b.contains("too close")), "10 ft itself is a warning, not a refusal");
     }
 
     #[test]
