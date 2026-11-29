@@ -166,7 +166,7 @@ impl Offloader<'_> {
         let mut done_files = 0usize;
         let mut done_bytes = 0u64;
         let mut failed = 0usize;
-        let mut geo_cache: BTreeMap<String, (Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = BTreeMap::new();
+        let mut geo_cache: BTreeMap<String, Position> = BTreeMap::new();
         if !self.dry_run {
             let (mut total_files, mut total_bytes) = (0usize, 0u64);
             for (di, _) in self.dests.iter().enumerate() {
@@ -325,9 +325,11 @@ fn kind_of(f: &MediaFile) -> Kind {
     }
 }
 
+type Position = (Option<f64>, Option<f64>, Option<f64>, Option<f64>);
+
 /// (lat, lon, yaw, height above take-off) of a file. Photos are read once
 /// (EXIF plus the DJI XMP block, the first 256 KB); videos use their `.SRT`.
-fn position(f: &MediaFile) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
+fn position(f: &MediaFile) -> Position {
     if f.is_photo()
         && let Some(s) = crate::coverage::read_shot(&f.path)
     {
