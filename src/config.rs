@@ -108,6 +108,9 @@ pub struct Config {
     /// DJI's official D-Log M to Rec.709 `.cube` LUT, applied by `stills` to
     /// D-Log M clips. Empty = not set.
     pub dlogm_lut: String,
+    /// After an offload, make a colour-corrected "Ready to edit" copy of each
+    /// D-Log M clip (needs `dlogm_lut` and ffmpeg).
+    pub edit_copies: bool,
 }
 
 impl Default for Config {
@@ -138,6 +141,7 @@ impl Default for Config {
             log_utc_offset_minutes: -420,
             rc_cache_warn_gb: 1.5,
             dlogm_lut: String::new(),
+            edit_copies: true,
         }
     }
 }
@@ -296,11 +300,19 @@ impl Config {
                     format!("Stills from D-Log M clips use {}", self.dlogm_lut)
                 }
             }
+            "edit-copies" => {
+                self.edit_copies = yes(value)?;
+                if self.edit_copies {
+                    "Ready-to-edit copies of D-Log M clips are made after each offload".to_string()
+                } else {
+                    "Ready-to-edit copies are off".to_string()
+                }
+            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut or destination"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies or destination"),
         };
         self.save()?;
         Ok(msg)

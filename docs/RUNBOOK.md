@@ -444,6 +444,31 @@ without exiftool the frames are still exported, just without metadata.
   written.
 - **A soft-shutter note** appears when the frame was shot slower than 1/100 s.
 
+### Ready-to-edit copies (`edit-copies on`, `dji-offload edit-copies`)
+
+iMovie cannot apply a LUT, so each video clip shot in D-Log M (`color_md` in
+its `.SRT`) gets a colour-corrected copy: `<flight folder>/Ready to edit/<clip>.mov`.
+It needs `ffmpeg` and DJI's official "Mavic 4 Pro D-Log M to Rec.709" `.cube`
+(free from DJI's downloads): `dji-offload set dlogm-lut /path/to/file.cube`.
+Without the LUT one note says where to get it and nothing is made.
+
+- **When.** After an offload has copied, checked, cleared and ejected, so the
+  drone never waits. In Terminal it runs after the summary; in the menu-bar
+  app on a background thread, with a notification ("3 clips ready to edit in
+  Flight 2"). One clip at a time, under `nice`. By hand:
+  `dji-offload edit-copies [FLIGHT FOLDER] [--force]` (no folder = the flights
+  of the last offload). `set edit-copies off` stops the automatic run.
+- **Encoding.** Full resolution, the clip's own frame timing, audio copied,
+  HEVC 10-bit tagged `hvc1` (QuickTime and iMovie open it), tagged Rec.709,
+  `+faststart`. `hevc_videotoolbox` at 150 Mb/s (main10) when ffmpeg has it,
+  otherwise (or if it fails) `libx265` CRF 14, preset fast. The LUT is applied
+  in 32-bit float with tetrahedral interpolation, then converted to 10-bit.
+- **Skipped.** HLG and plain D-Log clips (no tone mapping; a note says so),
+  clips in a normal colour mode (already editable), and copies that are up to
+  date (same source size/time and LUT; `--force` redoes them). The copy is
+  written under a temporary name and renamed when complete; the original is
+  never changed.
+
 #### Gimbal and heading from flight logs
 
 Mavic 4 Pro `.SRT` files have position, height, time and camera settings but

@@ -173,7 +173,7 @@ pub fn plan_color(color_md: Option<&str>, lut: Option<&Path>, explicit: bool) ->
 // ---------- command lines ----------
 
 /// `lut3d` file argument, quoted for ffmpeg's filter syntax.
-fn filter_quote(path: &Path) -> String {
+pub(crate) fn filter_quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 

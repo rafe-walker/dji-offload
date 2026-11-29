@@ -151,7 +151,7 @@ back, `uninstall` removes both.
 | --- | --- |
 | `dji-offload run` | Offload any connected drone now (`--dry-run` to preview) |
 | `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--overlay] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
-| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `overlay` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `dlogm-lut` (path to a .cube, `off` to clear), `destination` |
+| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `overlay` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `dlogm-lut` (path to a .cube, `off` to clear), `edit-copies` (on/off, default on), `destination` |
 | `dji-offload status` | Settings, destinations, parcel data age, connected drones |
 | `dji-offload parcels update` | Refresh the offline parcel, city-limits and public-land (State Trust, BLM, PLSS) data |
 | `dji-offload parcels lookup LAT LON` | Look up the parcel, land manager and legal location at a point |
@@ -163,6 +163,7 @@ back, `uninstall` removes both.
 | `dji-offload logs pull` / `import [DIR]` / `decode` / `match` / `export` / `status` | The same steps one at a time |
 | `dji-offload logs clear-controller [--yes]` | Free space on the controller: deletes only logs that are archived, hash-verified, mirrored to every mounted marked drive and decoded (plan only without `--yes`) |
 | `dji-offload logs set-key` | Store the DJI app key in the Keychain (reads stdin) |
+| `dji-offload edit-copies [FLIGHT] [--force]` | Make `Ready to edit/<clip>.mov` copies of D-Log M clips with DJI's LUT (for iMovie, which cannot apply a LUT). Needs ffmpeg and `set dlogm-lut`; runs by itself after each offload, in the background |
 | `dji-offload stills CLIP --at 0:12.4,1:03 [--out DIR] [--lut FILE]` | Pull full-resolution JPEG frames out of a video clip (needs `brew install ffmpeg`; `exiftool` adds GPS, time and heading). D-Log M clips get DJI's official LUT (`set dlogm-lut FILE`) |
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
