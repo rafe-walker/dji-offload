@@ -25,6 +25,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # The Still Grabber tests run a real ffmpeg on a synthetic clip.
+      - run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg)
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 
