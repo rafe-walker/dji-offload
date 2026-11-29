@@ -128,6 +128,11 @@ pub fn find_token() -> Option<(String, TokenSource)> {
     key::keychain_get_in(SERVICE, ACCOUNT).map(|k| (k, TokenSource::Keychain))
 }
 
+/// Where a token is, without carrying its value.
+fn token_source() -> Option<TokenSource> {
+    find_token().map(|(_, s)| s)
+}
+
 /// `dji-offload set cloudflare-token [--remove]`.
 pub fn set_token(remove: bool) -> Result<String> {
     if remove {
@@ -637,21 +642,13 @@ pub fn run_sync(dry_run: bool) -> Result<()> {
 
 pub fn run_status() -> Result<()> {
     let cfg = Config::load()?;
-    let shown = |s: &str| {
-        if s.is_empty() {
-            "not set".to_string()
-        } else {
-            s.to_string()
-        }
-    };
-    println!("Account:       {}", shown(&cfg.cloudflare_account));
-    println!("D1 database:   {}", shown(&cfg.cloudflare_d1));
-    let token = find_token();
-    println!(
-        "Token:         {}",
-        if token.is_some() { "yes" } else { "no" }
-    );
-    if let Some((_, s)) = &token {
+    // Only "set" / "not set" is shown: no id and no token value reaches any output.
+    let set = |s: &str| if s.is_empty() { "not set" } else { "set" };
+    println!("Account:       {}", set(&cfg.cloudflare_account));
+    println!("D1 database:   {}", set(&cfg.cloudflare_d1));
+    let source = token_source();
+    println!("Token:         {}", if source.is_some() { "yes" } else { "no" });
+    if let Some(s) = source {
         println!("Token from:    {}", s.label());
     }
     let local = read_local_csv(&cfg)
@@ -664,7 +661,7 @@ pub fn run_status() -> Result<()> {
             .map(|n| n.to_string())
             .unwrap_or_else(|| "no flights.csv yet".into())
     );
-    if !configured(&cfg) || token.is_none() {
+    if !configured(&cfg) || source.is_none() {
         println!(
             "Cloud:         not set up (dji-offload set cloudflare-account / cloudflare-d1 / cloudflare-token)"
         );
