@@ -122,6 +122,9 @@ pub struct Config {
     pub ai_monthly_budget: f64,
     /// Refuse a single request estimated above this many USD.
     pub ai_per_run_budget: f64,
+    /// "weekly" checks DJI's release notes at most once a week after an
+    /// offload; "off" never checks by itself (`dji-offload firmware` still can).
+    pub firmware_check: String,
 }
 
 impl Default for Config {
@@ -158,6 +161,7 @@ impl Default for Config {
             ai_model_smart: crate::ai::DEFAULT_SMART.into(),
             ai_monthly_budget: 150.0,
             ai_per_run_budget: 2.0,
+            firmware_check: "weekly".into(),
         }
     }
 }
@@ -324,6 +328,14 @@ impl Config {
                     "Ready-to-edit copies are off".to_string()
                 }
             }
+            "firmware-check" => {
+                let v = value.to_lowercase();
+                if v != "weekly" && v != "off" {
+                    anyhow::bail!("use weekly or off");
+                }
+                self.firmware_check = v;
+                format!("Firmware check after offloads: {}", self.firmware_check)
+            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
@@ -360,7 +372,7 @@ impl Config {
                 self.ai_per_run_budget = v;
                 format!("AI per-run limit: ${v:.2}")
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, ai, ai-model-fast, ai-model-smart, ai-monthly-budget or ai-per-run-budget"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget or ai-per-run-budget"),
         };
         self.save()?;
         Ok(msg)

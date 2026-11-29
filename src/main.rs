@@ -12,6 +12,7 @@ mod cut;
 mod detect;
 mod editcopy;
 mod events;
+mod firmware;
 mod flights;
 mod geo;
 // The Still Grabber engine; its window is macOS-only, so on other systems
@@ -30,6 +31,7 @@ mod logs;
 mod macos;
 mod media;
 mod menu_ids;
+mod mission;
 mod naming;
 mod offload;
 mod outputs;
@@ -339,6 +341,18 @@ enum Cmd {
         value: Option<String>,
         #[arg(long)]
         remove: bool,
+    },
+    /// Check whether the drone, the controller or DJI Fly needs a firmware
+    /// update (looks at DJI's release notes at most once a week).
+    Firmware {
+        /// Ask DJI again now instead of using last week's answer.
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Waypoint missions for DJI Fly: plan one over a parcel, list or inspect mission files.
+    Mission {
+        #[command(subcommand)]
+        cmd: mission::MissionCmd,
     },
     /// Render an edit list (plan.json) to a video with ffmpeg, or build one
     /// from picks: `cut plan.json -o out.mp4`, `cut --picks FILE --preset gbp30`,
@@ -941,6 +955,12 @@ fn main() -> Result<()> {
             println!("Drones now:    {}", if s.is_empty() { "none".into() } else { s.iter().map(|s| format!("{} at {}", s.model, s.mount.display())).collect::<Vec<_>>().join(", ") });
             Ok(())
         }
+        Cmd::Firmware { refresh } => {
+            let cfg = Config::load()?;
+            print!("{}", firmware::command(&cfg, refresh));
+            Ok(())
+        }
+        Cmd::Mission { cmd } => mission::run_cmd(&Config::load()?, cmd),
         Cmd::Cut { plan, picks, auto, preset, four_k, out, plan_only, test_scale } => {
             let cfg = Config::load()?;
             cut::run(cut::Args { plan, picks, auto, preset, four_k, out, plan_only, test_scale }, &cfg)
