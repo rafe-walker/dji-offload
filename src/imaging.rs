@@ -431,6 +431,38 @@ impl Mask {
     }
 }
 
+/// Width in pixels of one line of `text` drawn `px` high.
+pub(crate) fn text_width(text: &str, px: f32) -> u32 {
+    let font = FontRef::try_from_slice(FONT).expect("bundled font is valid");
+    Mask::render(&font, text, px.max(1.0)).w as u32
+}
+
+/// Draw one line of `text`, `px` high, with its top-left corner at (x, y),
+/// in `color` (anti-aliased, clipped to the image). Returns the width.
+pub(crate) fn draw_text(img: &mut RgbImage, x: i32, y: i32, text: &str, px: f32, color: [u8; 3]) -> u32 {
+    let font = FontRef::try_from_slice(FONT).expect("bundled font is valid");
+    let m = Mask::render(&font, text, px.max(1.0));
+    let (w, h) = img.dimensions();
+    let c = color.map(f32::from);
+    for my in 0..m.h {
+        let py = y + my as i32;
+        if py < 0 || py >= h as i32 {
+            continue;
+        }
+        for mx in 0..m.w {
+            let px_ = x + mx as i32;
+            if px_ < 0 || px_ >= w as i32 {
+                continue;
+            }
+            let a = m.a[my * m.w + mx];
+            if a > 0.0 {
+                blend(img.get_pixel_mut(px_ as u32, py as u32), c, a);
+            }
+        }
+    }
+    m.w as u32
+}
+
 fn blend(p: &mut Rgb<u8>, c: [f32; 3], a: f32) {
     if a <= 0.0 {
         return;
