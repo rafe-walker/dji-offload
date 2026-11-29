@@ -367,7 +367,7 @@ enum Cmd {
     /// `share ~/Drone/2026-11-28/Flight-1_1541`, `share a.jpg b.jpg --clips`.
     Share {
         /// A flight folder, or JPEGs / clips from one.
-        #[arg(required_unless_present = "check_credits", num_args = 1..)]
+        #[arg(required_unless_present_any = ["check_credits", "log", "check_live"], num_args = 1..)]
         targets: Vec<PathBuf>,
         /// Where to write the set (default: Share/<date> in the flight folder).
         #[arg(long)]
@@ -397,10 +397,27 @@ enum Cmd {
         /// Make a set from a client's flight anyway.
         #[arg(long)]
         client_ok: bool,
+        /// Make a set from a flight kept for the paid library (catalog) anyway.
+        #[arg(long)]
+        library_ok: bool,
+        /// Town or area name for public.json (default: from the parcel data;
+        /// never a street address).
+        #[arg(long)]
+        place: Option<String>,
+        /// Short title for every picture in public.json (default: from the caption).
+        #[arg(long)]
+        title: Option<String>,
         /// Instead of making a set, check an existing set folder still has
         /// the credit and licence and no maker or GPS data.
-        #[arg(long, value_name = "DIR", conflicts_with_all = ["targets", "clips"])]
+        #[arg(long, value_name = "DIR", conflicts_with_all = ["targets", "clips", "log", "check_live"])]
         check_credits: Option<PathBuf>,
+        /// Instead of making a set, print the give-away log (one line per set made).
+        #[arg(long, conflicts_with_all = ["targets", "clips", "check_live"])]
+        log: bool,
+        /// Instead of making a set, fetch a web page once and say whether it
+        /// shows the credit and links back to the free-aerials page.
+        #[arg(long, value_name = "URL", conflicts_with_all = ["targets", "clips"])]
+        check_live: Option<String>,
     },
     /// Check whether the drone, the controller or DJI Fly needs a firmware
     /// update (looks at DJI's release notes at most once a week).
@@ -1029,7 +1046,23 @@ fn main() -> Result<()> {
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())
         }
-        Cmd::Share { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps, licence_set, to, client_ok, check_credits } => {
+        Cmd::Share { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps, licence_set, to, client_ok, library_ok, place, title, check_credits, log, check_live } => {
+            if log {
+                print!("{}", share::log_text(&share::log_path()?)?);
+                return Ok(());
+            }
+            if let Some(url) = check_live {
+                let c = share::check_live(&url, share::LIVE_TIMEOUT)?;
+                let yn = |b: bool| if b { "yes" } else { "NO" };
+                println!("{}", c.url);
+                println!("  credit \"{}\" shown: {}", share::CREDIT_NAME, yn(c.credit));
+                println!("  links back to {}: {}", share::PAGE_URL, yn(c.link));
+                if !c.ok() {
+                    bail!("the page does not show the full credit (the credit name and a link back to the free-aerials page)");
+                }
+                println!("yes: the credit is there");
+                return Ok(());
+            }
             if let Some(dir) = check_credits {
                 let bad = share::check_credits(&dir)?;
                 if bad.is_empty() {
@@ -1043,7 +1076,7 @@ fn main() -> Result<()> {
             }
             let detector = share::default_detector();
             let env = share::env_for_machine(detector.as_ref());
-            let o = share::Opts { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps, set: share::SetKind::parse(&licence_set)?, to, client_ok };
+            let o = share::Opts { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps, set: share::SetKind::parse(&licence_set)?, to, client_ok, library_ok, place, title };
             let r = share::run(&o, &env, &|l| eprintln!("note: {l}"))?;
             println!("{}", r.out_dir.display());
             println!("{} approved, {} need review (people and plate check: {})", r.manifest.auto_approved.len(), r.manifest.needs_review.len(), r.manifest.detector);
@@ -1117,6 +1150,25 @@ fn main() -> Result<()> {
             CloudCmd::Status => cloud::run_status(),
             CloudCmd::Sync { dry_run } => cloud::run_sync(dry_run),
         },
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn share_modes_parse() {
+        Cli::command().debug_assert();
+        let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("dji-offload").chain(args.iter().copied()));
+        assert!(p(&["share", "--log"]).is_ok());
+        assert!(p(&["share", "--check-live", "example.com/post"]).is_ok());
+        assert!(p(&["share", "--check-credits", "/tmp/x"]).is_ok());
+        assert!(p(&["share", "f", "--library-ok", "--place", "Bisbee, Arizona", "--title", "Barn"]).is_ok());
+        assert!(p(&["share"]).is_err());
+        assert!(p(&["share", "f", "--log"]).is_err());
+        assert!(p(&["share", "--log", "--check-live", "example.com"]).is_err());
     }
 }
 

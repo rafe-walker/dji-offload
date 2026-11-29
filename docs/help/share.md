@@ -38,6 +38,9 @@ Useful extras:
 - `--out FOLDER`: put the set somewhere else.
 - `--set open|partner|area`: who may use the pictures. `open` (the default) is CC BY 4.0, free for anyone with credit. `partner --to "Name"` is free with credit for that one partner only, and they may not pass the files on. `area` is free with credit, only to promote local businesses and places (it says Cochise County, Arizona unless you give `--to "Other place"`). A `LICENSE.txt` in plain English goes in the folder, and the same terms are written inside every picture. They are our own simple terms, not legal advice.
 - `--client-ok`: a flight done for a client belongs to the client, so it is **refused** by default. Add this only if the client said yes.
+- `--library-ok`: a flight tagged for the **library** (the catalog of already-flown footage you sell later) is **refused** by default too, because giving it away for free would undercut those sales. Add this only if you really mean to give it away.
+- `--place "Bisbee, Arizona"`: the town or area name shown with each picture on the website. Without it, the town comes from the parcel lookup for that flight (or "Cochise County, Arizona" outside a town). It is only ever a town or area name, never a street address or parcel number, so a place with a number in it is refused.
+- `--title "Old barn from above"`: a short title for every picture. Without it, each picture's title is the first sentence of its caption, or "Aerial view near" the place when there is no caption.
 
 ## What you'll see
 
@@ -48,11 +51,31 @@ A folder `Share/<date>/` inside the flight folder:
 - `manifest.json`: for every file, its size, checksum, caption, credit, licence, and whether it is **approved** or **needs review** and why.
 - `social/`: the square, portrait, story and link-preview pictures.
 - `CREDIT.txt` and `LICENSE.txt`: the credit line to copy and the terms in plain English.
-- `public.json`: a tidy list of only the **approved** pictures (names, sizes, caption, description for screen readers, credit, licence, checksum) for the website to read later.
+- `public.json`: a tidy list of only the **approved** pictures (names, sizes, a short title, the town or area, caption, description for screen readers, credit, licence, checksum) for the website to read later.
 
 The terminal prints how many are approved and lists the ones to review. Clips always need review, because only one frame of each is checked.
 
 Which camera file became which picture is written to `.dji-offload/share-<date>.json` in the flight folder, outside the shareable folder.
+
+## Who got what (the give-away log)
+
+Every set you make adds one line to a give-away log, like a guest book: the date, the flight folder, the kind of set, who it was for ("anyone" for an open set), how many files, and where the set was written. To see it:
+
+```
+dji-offload share --log
+```
+
+It prints the log as a simple spreadsheet file (CSV), so you can also open it in Numbers or Excel. It lives in the app's own settings folder, not in the flight folder.
+
+## Did they credit us?
+
+When someone posts one of your pictures, you can check their page gives you credit:
+
+```
+dji-offload share --check-live www.example.com/news/barn-photos
+```
+
+It opens that page **once** (it gives up after 20 seconds) and answers two questions with yes or no: does the page show your company name as the credit, and does it link back to your free-aerials page (the one in `CREDIT.txt`)? If either answer is no, it finishes with an error, so you can use it in a script. It only reads the page; it never posts or changes anything.
 
 ## Check a set later
 
@@ -65,6 +88,10 @@ It looks at every picture in the folder and confirms the credit, the licence and
 ## If something goes wrong
 
 - **"this flight is a client job".** The flight is tagged for a client. Their pictures are theirs, so no free set is made. Use `--client-ok` only if they agreed.
+- **"this flight is kept for the paid library".** The flight is tagged for the library catalog, so it is not given away. Use `--library-ok` only if you changed your mind about selling it.
+- **"--place must be a town or area name only".** Leave out house numbers, roads and parcel numbers: `--place "Sierra Vista, Arizona"`.
+- **`--check-live` says NO, but the credit is on the page.** Some sites (and most social apps) build the page in the browser after it loads, or need a login, so the plain page this check reads does not have the text yet. Look at it yourself in a browser.
+- **`--check-live` says the page "answered HTTP 404" (or another number).** The address is wrong, the post was removed, or the site blocks automatic readers.
 - **"--set partner needs --to".** Say who the partner is: `--set partner --to "Example Ranch Co"`.
 
 - **Everything says "needs review: not scanned".** The face check only works on a Mac with Swift (`xcode-select --install`). Without it, look at every picture yourself.
