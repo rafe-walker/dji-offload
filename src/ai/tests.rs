@@ -575,3 +575,18 @@ fn per_flight_cost_estimate_for_a_six_clip_flight() {
         assert!(c < 0.25);
     }
 }
+
+#[test]
+fn stringified_nested_json_is_decoded() {
+    let v = json!({
+        "picks": "[{\"shot\": \"0001-02\", \"in\": 1, \"out\": 4}]",
+        "captions": "{\"gbp_post\": \"A slow orbit.\", \"x\": \"Orbit\"}",
+        "stills": [],
+        "note": "{not json"
+    });
+    let u = super::pick::unstringify(&v);
+    assert_eq!(u["captions"]["gbp_post"], "A slow orbit.");
+    assert_eq!(u["picks"][0]["shot"], "0001-02");
+    assert_eq!(u["note"], "{not json", "unparseable strings stay as they are");
+    assert!(u["stills"].as_array().unwrap().is_empty());
+}
