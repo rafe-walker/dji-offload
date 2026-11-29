@@ -107,7 +107,9 @@ pub fn rate(v: &[Sample]) -> Rating {
 }
 
 /// The best non-overlapping windows of a shot's samples, best first.
-pub fn best(v: &[Sample]) -> Vec<Window> {
+/// `keep` scales a window's score by things the telemetry alone can't see
+/// (0..1; the sun in the frame, say).
+pub fn best(v: &[Sample], keep: &dyn Fn(&[Sample]) -> f64) -> Vec<Window> {
     let edge = (EDGE_S * HZ) as usize;
     if v.len() < 2 * edge + (MIN_WIN_S * HZ) as usize {
         return Vec::new();
@@ -115,7 +117,15 @@ pub fn best(v: &[Sample]) -> Vec<Window> {
     let body = &v[edge..v.len() - edge];
     let len = ((WIN_S * HZ) as usize).min(body.len());
     let step = ((STEP_S * HZ) as usize).max(1);
-    let mut cands: Vec<(usize, Rating)> = (0..=body.len() - len).step_by(step).map(|i| (i, rate(&body[i..i + len]))).filter(|(_, r)| r.score >= MIN_SCORE).collect();
+    let mut cands: Vec<(usize, Rating)> = (0..=body.len() - len)
+        .step_by(step)
+        .map(|i| {
+            let w = &body[i..i + len];
+            let mut r = rate(w);
+            r.score *= keep(w).clamp(0.0, 1.0);
+            (i, r)
+        })
+        .filter(|(_, r)| r.score >= MIN_SCORE).collect();
     cands.sort_by(|a, b| b.1.score.total_cmp(&a.1.score).then(a.0.cmp(&b.0)));
     let mut out: Vec<(usize, Rating)> = Vec::new();
     for (i, r) in cands {
@@ -189,7 +199,7 @@ mod tests {
     fn the_window_skips_the_turnaround() {
         // hover and spin for 10 s, then fly straight for 12 s
         let v = run(22.0, |t| if t < 10.0 { (0.2, 30.0, 0.0) } else { (6.0, 0.3, 0.0) });
-        let w = best(&v);
+        let w = best(&v, &|_| 1.0);
         assert!(!w.is_empty());
         assert!(w[0].t_in >= 10.0, "{w:?}");
         assert!((w[0].t_out - w[0].t_in - WIN_S).abs() < 0.2, "{w:?}");
@@ -198,7 +208,7 @@ mod tests {
     #[test]
     fn a_long_run_gives_separate_windows() {
         let v = run(40.0, |_| (6.0, 0.3, 0.0));
-        let w = best(&v);
+        let w = best(&v, &|_| 1.0);
         assert_eq!(w.len(), MAX_WINS);
         for (i, a) in w.iter().enumerate() {
             for b in &w[i + 1..] {
@@ -208,7 +218,15 @@ mod tests {
     }
 
     #[test]
+    fn a_window_facing_the_sun_is_dropped() {
+        // the first 12 s look into the sun: the window comes from after that
+        let v = run(30.0, |_| (6.0, 0.3, 0.0));
+        let w = best(&v, &|s| if s[0].t < 12.0 { 0.0 } else { 1.0 });
+        assert!(!w.is_empty() && w.iter().all(|w| w.t_in >= 12.0), "{w:?}");
+    }
+
+    #[test]
     fn a_short_shot_has_no_windows() {
-        assert!(best(&run(4.0, |_| (6.0, 0.0, 0.0))).is_empty());
+        assert!(best(&run(4.0, |_| (6.0, 0.0, 0.0)), &|_| 1.0).is_empty());
     }
 }
