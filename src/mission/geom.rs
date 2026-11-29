@@ -19,10 +19,7 @@ pub fn bearing(a: P, b: P) -> f64 {
 /// Signed area (positive = counter-clockwise).
 pub fn signed_area(poly: &[P]) -> f64 {
     let n = poly.len();
-    (0..n)
-        .map(|i| poly[i].0 * poly[(i + 1) % n].1 - poly[(i + 1) % n].0 * poly[i].1)
-        .sum::<f64>()
-        / 2.0
+    (0..n).map(|i| poly[i].0 * poly[(i + 1) % n].1 - poly[(i + 1) % n].0 * poly[i].1).sum::<f64>() / 2.0
 }
 
 pub fn centroid(poly: &[P]) -> P {
@@ -30,10 +27,7 @@ pub fn centroid(poly: &[P]) -> P {
     let n = poly.len();
     if a.abs() < 1e-9 {
         let k = n.max(1) as f64;
-        return (
-            poly.iter().map(|p| p.0).sum::<f64>() / k,
-            poly.iter().map(|p| p.1).sum::<f64>() / k,
-        );
+        return (poly.iter().map(|p| p.0).sum::<f64>() / k, poly.iter().map(|p| p.1).sum::<f64>() / k);
     }
     let (mut cx, mut cy) = (0.0, 0.0);
     for i in 0..n {
@@ -48,11 +42,7 @@ pub fn centroid(poly: &[P]) -> P {
 fn seg_dist(p: P, a: P, b: P) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len2 = dx * dx + dy * dy;
-    let t = if len2 == 0.0 {
-        0.0
-    } else {
-        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
-    };
+    let t = if len2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) };
     dist(p, (a.0 + t * dx, a.1 + t * dy))
 }
 
@@ -80,10 +70,7 @@ impl Area {
             return None;
         }
         let n = pts.len() as f64;
-        let proj = Proj::new(
-            pts.iter().map(|p| p.1).sum::<f64>() / n,
-            pts.iter().map(|p| p.0).sum::<f64>() / n,
-        );
+        let proj = Proj::new(pts.iter().map(|p| p.1).sum::<f64>() / n, pts.iter().map(|p| p.0).sum::<f64>() / n);
         let mut local: Vec<Vec<P>> = Vec::new();
         for r in usable {
             let mut v: Vec<P> = r.iter().map(|&(lon, lat)| proj.xy(lon, lat)).collect();
@@ -94,20 +81,11 @@ impl Area {
                 local.push(v);
             }
         }
-        let mut outer = local
-            .iter()
-            .max_by(|a, b| signed_area(a).abs().total_cmp(&signed_area(b).abs()))?
-            .clone();
+        let mut outer = local.iter().max_by(|a, b| signed_area(a).abs().total_cmp(&signed_area(b).abs()))?.clone();
         if signed_area(&outer) < 0.0 {
             outer.reverse();
         }
-        Some(Area {
-            proj,
-            centroid: centroid(&outer),
-            area_m2: signed_area(&outer),
-            outer,
-            rings: local,
-        })
+        Some(Area { proj, centroid: centroid(&outer), area_m2: signed_area(&outer), outer, rings: local })
     }
 
     pub fn inside(&self, p: P) -> bool {
@@ -127,11 +105,7 @@ impl Area {
 
     /// Metres outside the parcel (0 when inside).
     pub fn outside_by(&self, p: P) -> f64 {
-        if self.inside(p) {
-            0.0
-        } else {
-            self.dist_to_boundary(p)
-        }
+        if self.inside(p) { 0.0 } else { self.dist_to_boundary(p) }
     }
 
     pub fn lonlat(&self, p: P) -> (f64, f64) {
@@ -185,10 +159,7 @@ pub fn densify(path: &[P], max_step: f64) -> Vec<P> {
         let k = (d / max_step).ceil().max(1.0) as usize;
         for j in 0..k {
             let t = j as f64 / k as f64;
-            out.push((
-                w[0].0 + (w[1].0 - w[0].0) * t,
-                w[0].1 + (w[1].1 - w[0].1) * t,
-            ));
+            out.push((w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t));
         }
     }
     if let Some(&last) = path.last() {
@@ -235,25 +206,12 @@ pub fn best_grid_angle(area: &Area) -> f64 {
 /// compass direction `angle_deg`, a point every `step` metres, ends pulled
 /// `inset` metres in from the boundary. Alternate passes run in opposite
 /// directions. Each pass is returned with its direction of travel (compass degrees).
-pub fn lawnmower(
-    area: &Area,
-    angle_deg: f64,
-    line_gap: f64,
-    step: f64,
-    inset: f64,
-) -> Vec<(Vec<P>, f64)> {
+pub fn lawnmower(area: &Area, angle_deg: f64, line_gap: f64, step: f64, inset: f64) -> Vec<(Vec<P>, f64)> {
     let (u, v) = unit(angle_deg);
     let to_st = |p: P| (p.0 * u.0 + p.1 * u.1, p.0 * v.0 + p.1 * v.1);
     let from_st = |s: f64, t: f64| (s * u.0 + t * v.0, s * u.1 + t * v.1);
-    let rings: Vec<Vec<P>> = area
-        .rings
-        .iter()
-        .map(|r| r.iter().map(|&p| to_st(p)).collect())
-        .collect();
-    let (t0, t1) = rings
-        .iter()
-        .flatten()
-        .fold((f64::MAX, f64::MIN), |(a, b), &(_, t)| (a.min(t), b.max(t)));
+    let rings: Vec<Vec<P>> = area.rings.iter().map(|r| r.iter().map(|&p| to_st(p)).collect()).collect();
+    let (t0, t1) = rings.iter().flatten().fold((f64::MAX, f64::MIN), |(a, b), &(_, t)| (a.min(t), b.max(t)));
     let mut ts = Vec::new();
     let mut t = t0 + line_gap / 2.0;
     while t < t1 {
@@ -288,9 +246,7 @@ pub fn lawnmower(
             }
             let k = ((sb - sa) / step).ceil().max(1.0) as usize;
             let mut pts: Vec<P> = if sb > sa {
-                (0..=k)
-                    .map(|j| from_st(sa + (sb - sa) * j as f64 / k as f64, t))
-                    .collect()
+                (0..=k).map(|j| from_st(sa + (sb - sa) * j as f64 / k as f64, t)).collect()
             } else {
                 vec![from_st(sa, t)]
             };
@@ -313,28 +269,14 @@ pub(crate) mod tests {
     /// A fictional 200 m x 120 m parcel near 31.91, -110.01.
     pub fn rect_rings() -> Vec<Ring> {
         let p = Proj::new(31.91, -110.01);
-        let pts = [
-            (-100.0, -60.0),
-            (100.0, -60.0),
-            (100.0, 60.0),
-            (-100.0, 60.0),
-            (-100.0, -60.0),
-        ];
+        let pts = [(-100.0, -60.0), (100.0, -60.0), (100.0, 60.0), (-100.0, 60.0), (-100.0, -60.0)];
         vec![pts.iter().map(|&(x, y)| p.lonlat(x, y)).collect()]
     }
 
     /// An L-shaped fictional parcel.
     pub fn l_rings() -> Vec<Ring> {
         let p = Proj::new(31.91, -110.01);
-        let pts = [
-            (0.0, 0.0),
-            (200.0, 0.0),
-            (200.0, 80.0),
-            (80.0, 80.0),
-            (80.0, 200.0),
-            (0.0, 200.0),
-            (0.0, 0.0),
-        ];
+        let pts = [(0.0, 0.0), (200.0, 0.0), (200.0, 80.0), (80.0, 80.0), (80.0, 200.0), (0.0, 200.0), (0.0, 0.0)];
         vec![pts.iter().map(|&(x, y)| p.lonlat(x, y)).collect()]
     }
 
@@ -346,10 +288,7 @@ pub(crate) mod tests {
         assert!((ll.1 - 31.91).abs() < 1e-4 && (ll.0 + 110.01).abs() < 1e-4);
         let mut cw = rect_rings();
         cw[0].reverse();
-        assert!(
-            Area::new(&cw).unwrap().area_m2 > 0.0,
-            "outer ring is normalised to counter-clockwise"
-        );
+        assert!(Area::new(&cw).unwrap().area_m2 > 0.0, "outer ring is normalised to counter-clockwise");
         assert!(Area::new(&[vec![(1.0, 1.0), (2.0, 2.0)]]).is_none());
     }
 
@@ -359,14 +298,8 @@ pub(crate) mod tests {
         let pts = circle_points(c, 40.0, 24, 180.0, true);
         assert_eq!(pts.len(), 24);
         assert!(pts.iter().all(|&p| (dist(p, c) - 40.0).abs() < 1e-9));
-        assert!(
-            (bearing(c, pts[0]) - 180.0).abs() < 1e-6,
-            "first point is due south of the centre"
-        );
-        assert!(
-            (bearing(c, pts[6]) - 270.0).abs() < 1e-6,
-            "clockwise from south goes west"
-        );
+        assert!((bearing(c, pts[0]) - 180.0).abs() < 1e-6, "first point is due south of the centre");
+        assert!((bearing(c, pts[6]) - 270.0).abs() < 1e-6, "clockwise from south goes west");
         let ccw = circle_points(c, 40.0, 24, 180.0, false);
         assert!((bearing(c, ccw[6]) - 90.0).abs() < 1e-6);
     }
@@ -378,10 +311,7 @@ pub(crate) mod tests {
         assert!((signed_area(&out) - 120.0 * 120.0).abs() < 1.0);
         let inn = offset_polygon(&sq, -10.0);
         assert!((signed_area(&inn) - 80.0 * 80.0).abs() < 1.0);
-        assert!(
-            inn.iter()
-                .all(|p| p.0 > 9.9 && p.0 < 90.1 && p.1 > 9.9 && p.1 < 90.1)
-        );
+        assert!(inn.iter().all(|p| p.0 > 9.9 && p.0 < 90.1 && p.1 > 9.9 && p.1 < 90.1));
     }
 
     #[test]
@@ -398,16 +328,10 @@ pub(crate) mod tests {
             let passes = lawnmower(&a, best_grid_angle(&a), 30.0, 25.0, 1.5);
             assert!(passes.len() >= 3);
             for (pts, _) in &passes {
-                assert!(
-                    pts.iter().all(|&p| a.inside(p)),
-                    "every grid point is inside the parcel"
-                );
+                assert!(pts.iter().all(|&p| a.inside(p)), "every grid point is inside the parcel");
             }
             let (a0, a1) = (passes[0].1, passes[1].1);
-            assert!(
-                ((a0 - a1).rem_euclid(360.0) - 180.0).abs() < 1e-6,
-                "passes alternate direction"
-            );
+            assert!(((a0 - a1).rem_euclid(360.0) - 180.0).abs() < 1e-6, "passes alternate direction");
         }
     }
 
@@ -415,9 +339,6 @@ pub(crate) mod tests {
     fn best_grid_angle_runs_along_the_long_side() {
         let a = Area::new(&rect_rings()).unwrap();
         let ang = best_grid_angle(&a);
-        assert!(
-            (ang - 90.0).abs() < 1e-9,
-            "east-west lines over a 200 x 120 m parcel, got {ang}"
-        );
+        assert!((ang - 90.0).abs() < 1e-9, "east-west lines over a 200 x 120 m parcel, got {ang}");
     }
 }

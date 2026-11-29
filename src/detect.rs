@@ -32,17 +32,12 @@ pub fn inspect(mount: &Path) -> Option<Source> {
     if !dji_dir {
         return None;
     }
-    Some(Source {
-        mount: mount.to_path_buf(),
-        model: model(mount),
-    })
+    Some(Source { mount: mount.to_path_buf(), model: model(mount) })
 }
 
 /// DJI drones leave a database in `MISC/` named after the model, e.g. `mavic4_edcf.db`.
 fn model(mount: &Path) -> String {
-    let Ok(rd) = fs::read_dir(mount.join("MISC")) else {
-        return "DJI".into();
-    };
+    let Ok(rd) = fs::read_dir(mount.join("MISC")) else { return "DJI".into() };
     for e in rd.flatten() {
         let n = e.file_name().to_string_lossy().to_lowercase();
         if let Some(stem) = n.strip_suffix(".db") {
@@ -51,11 +46,7 @@ fn model(mount: &Path) -> String {
             if !word.is_empty() {
                 let mut w = word.clone();
                 w[..1].make_ascii_uppercase();
-                return if num.is_empty() {
-                    w
-                } else {
-                    format!("{w} {num}")
-                };
+                return if num.is_empty() { w } else { format!("{w} {num}") };
             }
         }
     }
@@ -64,23 +55,15 @@ fn model(mount: &Path) -> String {
 
 /// Every DJI source currently mounted under `root` (normally `/Volumes`).
 pub fn sources(root: &Path) -> Vec<Source> {
-    let Ok(rd) = fs::read_dir(root) else {
-        return vec![];
-    };
+    let Ok(rd) = fs::read_dir(root) else { return vec![] };
     let mut v: Vec<Source> = rd.flatten().filter_map(|e| inspect(&e.path())).collect();
     v.sort_by(|a, b| a.mount.cmp(&b.mount));
     v
 }
 
 fn marked(root: &Path, marker: &str) -> Vec<PathBuf> {
-    let Ok(rd) = fs::read_dir(root) else {
-        return vec![];
-    };
-    let mut v: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.join(marker).exists())
-        .collect();
+    let Ok(rd) = fs::read_dir(root) else { return vec![] };
+    let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.join(marker).exists()).collect();
     v.sort();
     v
 }
@@ -102,10 +85,7 @@ pub fn mark_destination(drive: &Path) -> anyhow::Result<()> {
     if !drive.is_dir() {
         anyhow::bail!("{} is not a mounted drive", drive.display());
     }
-    fs::write(
-        drive.join(DEST_MARKER),
-        "dji-offload copies drone footage here\n",
-    )?;
+    fs::write(drive.join(DEST_MARKER), "dji-offload copies drone footage here\n")?;
     Ok(())
 }
 

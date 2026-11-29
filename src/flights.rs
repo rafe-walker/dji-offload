@@ -69,8 +69,7 @@ pub fn assign_geo(
     split_m: f64,
 ) -> Vec<usize> {
     anchors.resize(known.len(), None);
-    let stored: Vec<(NaiveDate, NaiveDateTime, NaiveDateTime)> =
-        known.iter().map(|f| (f.date, f.start, f.end)).collect();
+    let stored: Vec<(NaiveDate, NaiveDateTime, NaiveDateTime)> = known.iter().map(|f| (f.date, f.start, f.end)).collect();
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by_key(|&i| items[i].time);
     let mut out = vec![usize::MAX; items.len()];
@@ -81,25 +80,10 @@ pub fn assign_geo(
         f.start = f.start.min(t);
         f.end = f.end.max(t);
     };
-    let new_flight = |known: &mut Vec<Flight>,
-                      anchors: &mut Vec<Option<(f64, f64)>>,
-                      t: NaiveDateTime,
-                      pos: Option<(f64, f64)>| {
+    let new_flight = |known: &mut Vec<Flight>, anchors: &mut Vec<Option<(f64, f64)>>, t: NaiveDateTime, pos: Option<(f64, f64)>| {
         let date = t.date();
-        let num = known
-            .iter()
-            .filter(|f| f.date == date)
-            .map(|f| f.num)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        known.push(Flight {
-            date,
-            num,
-            start: t,
-            end: t,
-            folder: None,
-        });
+        let num = known.iter().filter(|f| f.date == date).map(|f| f.num).max().unwrap_or(0) + 1;
+        known.push(Flight { date, num, start: t, end: t, folder: None });
         anchors.push(pos);
         known.len() - 1
     };
@@ -120,13 +104,7 @@ pub fn assign_geo(
                 _ => true,
             })
             .min_by_key(|(_, f)| {
-                if t < f.start {
-                    f.start - t
-                } else if t > f.end {
-                    t - f.end
-                } else {
-                    Duration::zero()
-                }
+                if t < f.start { f.start - t } else if t > f.end { t - f.end } else { Duration::zero() }
             })
             .map(|(idx, _)| idx);
         let idx = match hit {
@@ -145,11 +123,7 @@ pub fn assign_geo(
     }
 
     // Pass 2: files without a position follow the nearest file in time.
-    let placed: Vec<usize> = order
-        .iter()
-        .copied()
-        .filter(|&i| out[i] != usize::MAX)
-        .collect();
+    let placed: Vec<usize> = order.iter().copied().filter(|&i| out[i] != usize::MAX).collect();
     for &i in &order {
         if out[i] != usize::MAX {
             continue;
@@ -170,13 +144,7 @@ pub fn assign_geo(
         }
         for (k, &(d, s, e)) in stored.iter().enumerate() {
             if d == date {
-                let dist = if t < s {
-                    s - t
-                } else if t > e {
-                    t - e
-                } else {
-                    Duration::zero()
-                };
+                let dist = if t < s { s - t } else if t > e { t - e } else { Duration::zero() };
                 consider(secs(dist), k);
             }
         }
@@ -219,15 +187,7 @@ mod tests {
     #[test]
     fn continues_across_downloads() {
         let mut known = vec![];
-        assign(
-            &mut known,
-            &[
-                t("2026-04-28 18:27:06"),
-                t("2026-04-28 18:32:30"),
-                t("2026-04-28 18:37:54"),
-            ],
-            Duration::minutes(10),
-        );
+        assign(&mut known, &[t("2026-04-28 18:27:06"), t("2026-04-28 18:32:30"), t("2026-04-28 18:37:54")], Duration::minutes(10));
         known[0].folder = Some("Flight-1_1827_APN-999-12-345A".into());
         // Second plug-in: tail of flight 1 that was still recording, then flight 2.
         let a = assign(
@@ -237,10 +197,7 @@ mod tests {
         );
         assert_eq!(a, vec![0, 1]);
         assert_eq!(known[0].end, t("2026-04-28 18:39:00"));
-        assert_eq!(
-            known[0].folder.as_deref(),
-            Some("Flight-1_1827_APN-999-12-345A")
-        );
+        assert_eq!(known[0].folder.as_deref(), Some("Flight-1_1827_APN-999-12-345A"));
         assert_eq!(known[1].num, 2);
     }
 
@@ -268,13 +225,7 @@ mod tests {
             it("2026-04-28 18:03:00", Some(B)), // 1.5 km away, only 2 min later
             it("2026-04-28 18:04:00", Some((31.9236, -110.0101))),
         ];
-        let a = assign_geo(
-            &mut known,
-            &mut vec![],
-            &items,
-            Duration::minutes(10),
-            500.0,
-        );
+        let a = assign_geo(&mut known, &mut vec![], &items, Duration::minutes(10), 500.0);
         assert_eq!(a, vec![0, 0, 1, 1]);
         assert_eq!(known.len(), 2);
         assert_eq!(known[1].num, 2);
@@ -288,18 +239,9 @@ mod tests {
     fn small_moves_stay_in_one_flight() {
         let mut known = vec![];
         let items: Vec<Item> = (0..6)
-            .map(|k| Item {
-                time: t("2026-04-28 18:00:00") + Duration::minutes(k),
-                pos: Some((31.91 + 0.002 * k as f64, -110.01)),
-            })
+            .map(|k| Item { time: t("2026-04-28 18:00:00") + Duration::minutes(k), pos: Some((31.91 + 0.002 * k as f64, -110.01)) })
             .collect(); // 220 m hops, 1.1 km in total: never more than 500 m between neighbours
-        let a = assign_geo(
-            &mut known,
-            &mut vec![],
-            &items,
-            Duration::minutes(10),
-            500.0,
-        );
+        let a = assign_geo(&mut known, &mut vec![], &items, Duration::minutes(10), 500.0);
         assert_eq!(a, vec![0; 6]);
     }
 
@@ -313,13 +255,7 @@ mod tests {
             it("2026-04-28 18:03:40", None), // nearer B
             it("2026-04-28 20:00:00", None), // nothing near: its own flight
         ];
-        let a = assign_geo(
-            &mut known,
-            &mut vec![],
-            &items,
-            Duration::minutes(10),
-            500.0,
-        );
+        let a = assign_geo(&mut known, &mut vec![], &items, Duration::minutes(10), 500.0);
         assert_eq!(a, vec![0, 0, 1, 1, 2]);
         assert_eq!(known[0].end, t("2026-04-28 18:01:00"));
     }
@@ -328,17 +264,8 @@ mod tests {
     fn later_download_keeps_flights_and_respects_position() {
         let mut known = vec![];
         let mut anchors = vec![];
-        let first = [
-            it("2026-04-28 18:00:00", Some(A)),
-            it("2026-04-28 18:03:00", Some(B)),
-        ];
-        assign_geo(
-            &mut known,
-            &mut anchors,
-            &first,
-            Duration::minutes(10),
-            500.0,
-        );
+        let first = [it("2026-04-28 18:00:00", Some(A)), it("2026-04-28 18:03:00", Some(B))];
+        assign_geo(&mut known, &mut anchors, &first, Duration::minutes(10), 500.0);
         known[0].folder = Some("Flight-1_1800".into());
         known[1].folder = Some("Flight-2_1803".into());
         // Next plug-in: the callers pass the stored centres as anchors.
@@ -348,13 +275,7 @@ mod tests {
             it("2026-04-28 18:05:30", None),
             it("2026-04-28 18:07:00", Some((31.9101, -110.0100))), // back at A within the gap
         ];
-        let a = assign_geo(
-            &mut known,
-            &mut anchors,
-            &more,
-            Duration::minutes(10),
-            500.0,
-        );
+        let a = assign_geo(&mut known, &mut anchors, &more, Duration::minutes(10), 500.0);
         assert_eq!(a, vec![1, 1, 0]);
         assert_eq!(known.len(), 2);
         assert_eq!(known[1].folder.as_deref(), Some("Flight-2_1803"));

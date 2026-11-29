@@ -20,21 +20,11 @@ pub fn folder_name(f: &Flight, place: &Place) -> String {
 
 fn human(bytes: u64) -> String {
     let gb = bytes as f64 / 1e9;
-    if gb >= 1.0 {
-        format!("{gb:.1} GB")
-    } else {
-        format!("{:.0} MB", bytes as f64 / 1e6)
-    }
+    if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", bytes as f64 / 1e6) }
 }
 
 /// Write (or rewrite) the summary from what is actually in the folder.
-pub fn write(
-    dir: &Path,
-    f: &Flight,
-    place: &Place,
-    model: &str,
-    parcel_source: Option<&str>,
-) -> Result<()> {
+pub fn write(dir: &Path, f: &Flight, place: &Place, model: &str, parcel_source: Option<&str>) -> Result<()> {
     let (mut photos, mut videos, mut bytes) = (0usize, 0usize, 0u64);
     for e in fs::read_dir(dir)?.flatten() {
         let name = e.file_name().to_string_lossy().to_uppercase();
@@ -57,29 +47,21 @@ pub fn write(
         f.start.format("%H:%M"),
         f.end.format("%H:%M")
     );
-    s += &format!(
-        "Photos: {photos}   Videos: {videos}   Size: {}\n\n",
-        human(bytes)
-    );
+    s += &format!("Photos: {photos}   Videos: {videos}   Size: {}\n\n", human(bytes));
 
     match place.main() {
         Some(p) => {
             s += &format!("Parcel (APN):  {}\n", p.apn);
             s += &format!(
                 "Address:       {}\n",
-                p.situs
-                    .as_deref()
-                    .map(title_case)
-                    .unwrap_or_else(|| "none on file with the county".into())
+                p.situs.as_deref().map(title_case).unwrap_or_else(|| "none on file with the county".into())
             );
             if let Some(a) = p.acres {
                 s += &format!("Acres:         {a:.2}\n");
             }
         }
         None if place.geotagged == 0 => s += "Parcel (APN):  no GPS in these files\n",
-        None if parcel_source.is_none() => {
-            s += "Parcel (APN):  parcel database not installed (run `dji-offload parcels update`)\n"
-        }
+        None if parcel_source.is_none() => s += "Parcel (APN):  parcel database not installed (run `dji-offload parcels update`)\n",
         None if place.land.is_some() => s += "Parcel (APN):  none (not a county-taxed parcel)\n",
         None => s += "Parcel (APN):  outside the parcel data (not in Cochise County?)\n",
     }

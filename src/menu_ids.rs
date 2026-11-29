@@ -72,18 +72,9 @@ mod tests {
     #[test]
     fn wipe_ids_follow_the_modes() {
         for m in WIPE_MODES {
-            assert!(
-                MENU_IDS.contains(&format!("{WIPE_PREFIX}{m}").as_str()),
-                "wipe:{m} missing from MENU_IDS"
-            );
+            assert!(MENU_IDS.contains(&format!("{WIPE_PREFIX}{m}").as_str()), "wipe:{m} missing from MENU_IDS");
         }
-        assert_eq!(
-            MENU_IDS
-                .iter()
-                .filter(|i| i.starts_with(WIPE_PREFIX))
-                .count(),
-            WIPE_MODES.len()
-        );
+        assert_eq!(MENU_IDS.iter().filter(|i| i.starts_with(WIPE_PREFIX)).count(), WIPE_MODES.len());
     }
 
     #[test]

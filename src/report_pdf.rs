@@ -39,8 +39,8 @@ use anyhow::Result;
 
 use crate::imaging;
 use crate::pdfkit::{
-    Align, Color, Doc, Font, ImageRef, LETTER_H, LETTER_W, Page, TextStyle, ellipsize,
-    ellipsize_middle, fit_size, measure, wrap,
+    Align, Color, Doc, Font, ImageRef, LETTER_H, LETTER_W, Page, TextStyle, ellipsize, ellipsize_middle, fit_size,
+    measure, wrap,
 };
 
 // ---------------------------------------------------------------------------
@@ -301,16 +301,8 @@ pub(crate) fn scrub(s: &str) -> String {
         out.push(c);
         i += c.len_utf8();
     }
-    let out = out
-        .split(' ')
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if s.ends_with(' ') && !out.is_empty() {
-        out + " "
-    } else {
-        out
-    }
+    let out = out.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    if s.ends_with(' ') && !out.is_empty() { out + " " } else { out }
 }
 
 fn scrub_report(r: &Report) -> Report {
@@ -375,22 +367,9 @@ fn prepare_hero(path: &Path, dark: [u8; 3]) -> Option<Prepared> {
         let (w, h) = (img.width() as f32, img.height() as f32);
         // The largest centred crop with the hero box's aspect.
         let s = (w / W).min(h / HERO_H);
-        let (crop_w, crop_h) = (
-            (W * s).round().max(1.0) as u32,
-            (HERO_H * s).round().max(1.0) as u32,
-        );
-        let (x0, y0) = (
-            ((w - crop_w as f32) / 2.0).max(0.0) as u32,
-            ((h - crop_h as f32) / 2.0).max(0.0) as u32,
-        );
-        let crop = image::imageops::crop_imm(
-            &img,
-            x0,
-            y0,
-            crop_w.min(img.width()),
-            crop_h.min(img.height()),
-        )
-        .to_image();
+        let (crop_w, crop_h) = ((W * s).round().max(1.0) as u32, (HERO_H * s).round().max(1.0) as u32);
+        let (x0, y0) = (((w - crop_w as f32) / 2.0).max(0.0) as u32, ((h - crop_h as f32) / 2.0).max(0.0) as u32);
+        let crop = image::imageops::crop_imm(&img, x0, y0, crop_w.min(img.width()), crop_h.min(img.height())).to_image();
         let mut out = imaging::fit_long_edge(crop, HERO_PX);
         let (ow, oh) = out.dimensions();
         let fade_rows = (oh as f32 * HERO_FADE / HERO_H).round() as u32;
@@ -404,9 +383,7 @@ fn prepare_hero(path: &Path, dark: [u8; 3]) -> Option<Prepared> {
                 }
             }
         }
-        Ok(Prepared {
-            jpeg: imaging::encode_jpeg(&out, HERO_Q)?,
-        })
+        Ok(Prepared { jpeg: imaging::encode_jpeg(&out, HERO_Q)? })
     }));
     r.ok().and_then(Result::ok)
 }
@@ -416,9 +393,7 @@ fn prepare_hero(path: &Path, dark: [u8; 3]) -> Option<Prepared> {
 fn prepare(path: &Path, long_edge: u32, q: u8) -> Option<Prepared> {
     let r = catch_unwind(AssertUnwindSafe(|| -> Result<Prepared> {
         let img = imaging::fit_long_edge(imaging::load_rgb(path, long_edge)?, long_edge);
-        Ok(Prepared {
-            jpeg: imaging::encode_jpeg(&img, q)?,
-        })
+        Ok(Prepared { jpeg: imaging::encode_jpeg(&img, q)? })
     }));
     r.ok().and_then(Result::ok)
 }
@@ -441,35 +416,20 @@ fn prepare_images(doc: &mut Doc, r: &Report) -> Images {
         push(h, Kind::Hero, HERO_PX, HERO_Q);
     }
     for p in &r.photos {
-        let (px, q) = if p.wide {
-            (WIDE_PX, WIDE_Q)
-        } else {
-            (PHOTO_PX, PHOTO_Q)
-        };
+        let (px, q) = if p.wide { (WIDE_PX, WIDE_Q) } else { (PHOTO_PX, PHOTO_Q) };
         push(&p.path, Kind::Photo, px, q);
     }
     for i in &r.index {
         push(&i.path, Kind::Thumb, THUMB_PX, THUMB_Q);
     }
     let done = imaging::par_map(&jobs, |(p, k, px, q)| {
-        if *k == Kind::Hero {
-            prepare_hero(p, r.brand.dark)
-        } else {
-            prepare(p, *px, *q)
-        }
+        if *k == Kind::Hero { prepare_hero(p, r.brand.dark) } else { prepare(p, *px, *q) }
     });
 
-    let mut out = Images {
-        hero: None,
-        photo: HashMap::new(),
-        thumb: HashMap::new(),
-        logo: None,
-    };
+    let mut out = Images { hero: None, photo: HashMap::new(), thumb: HashMap::new(), logo: None };
     for ((path, kind, ..), prep) in jobs.into_iter().zip(done) {
         let Some(prep) = prep else { continue };
-        let Ok(img) = doc.add_jpeg(prep.jpeg) else {
-            continue;
-        };
+        let Ok(img) = doc.add_jpeg(prep.jpeg) else { continue };
         match kind {
             Kind::Hero => out.hero = Some(img),
             Kind::Photo => {
@@ -488,15 +448,10 @@ fn prepare_images(doc: &mut Doc, r: &Report) -> Images {
 fn load_logo(doc: &mut Doc, p: &Path) -> Option<ImageRef> {
     let bytes = std::fs::read(p).ok()?;
     if bytes.starts_with(b"\x89PNG") {
-        let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-            .ok()?
-            .to_rgba8();
+        let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.to_rgba8();
         let img = if img.width().max(img.height()) > 600 {
             let s = 600.0 / img.width().max(img.height()) as f32;
-            let (w, h) = (
-                ((img.width() as f32 * s) as u32).max(1),
-                ((img.height() as f32 * s) as u32).max(1),
-            );
+            let (w, h) = (((img.width() as f32 * s) as u32).max(1), ((img.height() as f32 * s) as u32).max(1));
             image::imageops::resize(&img, w, h, image::imageops::FilterType::Lanczos3)
         } else {
             img
@@ -556,12 +511,7 @@ fn reticle(p: &mut Page, x: f32, y: f32, size: f32, pal: &Pal, tile: bool, opaci
     p.alpha(opacity, 0.7 * opacity);
     p.line_width(2.0 * u);
     for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        p.line(
-            cx + sx * 40.0 * u,
-            cy + sy * 40.0 * u,
-            cx + sx * 25.0 * u,
-            cy + sy * 25.0 * u,
-        );
+        p.line(cx + sx * 40.0 * u, cy + sy * 40.0 * u, cx + sx * 25.0 * u, cy + sy * 25.0 * u);
     }
     p.restore();
     p.restore();
@@ -582,12 +532,7 @@ fn section_head(p: &mut Page, y: f32, num: &str, title: &str, pal: &Pal) -> f32 
     let w = p.text(M, y + 7.0, num, &k);
     p.hrule(M + w + 8.0, M + w + 30.0, y + 4.6, 0.6, pal.accent);
     p.text(M + w + 38.0, y + 7.0, &title.to_uppercase(), &k);
-    p.text(
-        M,
-        y + 36.0,
-        title,
-        &TextStyle::new(Font::Regular, 22.0, pal.ink),
-    );
+    p.text(M, y + 36.0, title, &TextStyle::new(Font::Regular, 22.0, pal.ink));
     y + 58.0
 }
 
@@ -595,12 +540,7 @@ fn section_head(p: &mut Page, y: f32, num: &str, title: &str, pal: &Pal) -> f32 
 fn chrome(p: &mut Page, r: &Report, pal: &Pal, mark: Mark, n: usize, total: usize) {
     draw_mark(p, mark, M, 28.0, 15.0, pal);
     let brand = TextStyle::new(Font::Bold, 6.8, pal.ink).spacing(1.5);
-    let bw = p.text(
-        M + 22.0,
-        38.4,
-        &ellipsize(&r.brand.name.to_uppercase(), &brand, 230.0),
-        &brand,
-    );
+    let bw = p.text(M + 22.0, 38.4, &ellipsize(&r.brand.name.to_uppercase(), &brand, 230.0), &brand);
     let t = TextStyle::new(Font::Regular, 7.4, pal.muted).align(Align::Right);
     let room = (CW - 22.0 - bw - 24.0).max(40.0);
     p.text(W - M, 38.4, &ellipsize(&r.title, &t, room), &t);
@@ -623,11 +563,7 @@ fn wrap_parts(s: &str, style: &TextStyle, max_w: f32, max_lines: usize) -> Vec<S
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for part in s.split(" · ").map(str::trim).filter(|p| !p.is_empty()) {
-        let cand = if cur.is_empty() {
-            part.to_string()
-        } else {
-            format!("{cur} · {part}")
-        };
+        let cand = if cur.is_empty() { part.to_string() } else { format!("{cur} · {part}") };
         if measure(&cand, style) <= max_w {
             cur = cand;
             continue;
@@ -651,14 +587,7 @@ fn wrap_parts(s: &str, style: &TextStyle, max_w: f32, max_lines: usize) -> Vec<S
 }
 
 /// Draw pre-wrapped lines from baseline `y`; returns the next baseline.
-fn draw_lines(
-    p: &mut Page,
-    x: f32,
-    mut y: f32,
-    lines: &[String],
-    style: &TextStyle,
-    leading: f32,
-) -> f32 {
+fn draw_lines(p: &mut Page, x: f32, mut y: f32, lines: &[String], style: &TextStyle, leading: f32) -> f32 {
     for l in lines {
         p.text(x, y, l, style);
         y += leading;
@@ -668,27 +597,17 @@ fn draw_lines(
 
 fn display_url(u: &str) -> String {
     let u = u.trim();
-    let u = u
-        .strip_prefix("https://")
-        .or_else(|| u.strip_prefix("http://"))
-        .unwrap_or(u);
+    let u = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")).unwrap_or(u);
     u.trim_end_matches('/').to_string()
 }
 
 fn url_href(u: &str) -> String {
     let u = u.trim();
-    if u.contains("://") {
-        u.to_string()
-    } else {
-        format!("https://{u}")
-    }
+    if u.contains("://") { u.to_string() } else { format!("https://{u}") }
 }
 
 fn tel_href(t: &str) -> String {
-    let digits: String = t
-        .chars()
-        .filter(|c| c.is_ascii_digit() || *c == '+')
-        .collect();
+    let digits: String = t.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
     format!("tel:{digits}")
 }
 
@@ -766,12 +685,7 @@ fn cover(doc: &mut Doc, r: &Report, pal: &Pal, imgs: &Images, mark: Mark) {
     }
     if !r.date_line.trim().is_empty() {
         p.text(cx, y, "DATE", &lab);
-        p.text(
-            cx,
-            y + 15.0,
-            &ellipsize(&r.date_line, &val, W - x - cx),
-            &val,
-        );
+        p.text(cx, y + 15.0, &ellipsize(&r.date_line, &val, W - x - cx), &val);
     }
 
     // Bottom band.
@@ -786,15 +700,8 @@ fn cover(doc: &mut Doc, r: &Report, pal: &Pal, imgs: &Images, mark: Mark) {
     // QR tile at the right, contacts to its left (right-aligned).
     let mut right = W - M;
     // A URL too long for a QR code just goes without one.
-    let qr_ok = |q: &&str| {
-        qrcode::QrCode::with_error_correction_level(q.trim().as_bytes(), qrcode::EcLevel::M).is_ok()
-    };
-    if let Some(q) = r
-        .qr_url
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .filter(qr_ok)
-    {
+    let qr_ok = |q: &&str| qrcode::QrCode::with_error_correction_level(q.trim().as_bytes(), qrcode::EcLevel::M).is_ok();
+    if let Some(q) = r.qr_url.as_deref().filter(|s| !s.trim().is_empty()).filter(qr_ok) {
         let tile = 66.0;
         let ty = band + 16.0;
         let tx = W - M - tile;
@@ -808,9 +715,7 @@ fn cover(doc: &mut Doc, r: &Report, pal: &Pal, imgs: &Images, mark: Mark) {
         p.link(tx, ty, tile, tile, &url_href(q));
         right = tx - 18.0;
     }
-    let c = TextStyle::new(Font::Regular, 8.2, pal.soft)
-        .spacing(0.3)
-        .align(Align::Right);
+    let c = TextStyle::new(Font::Regular, 8.2, pal.soft).spacing(0.3).align(Align::Right);
     let mut contacts: Vec<(String, String)> = Vec::new();
     if let Some(u) = r.brand.url.as_deref().filter(|s| !s.trim().is_empty()) {
         contacts.push((display_url(u), url_href(u)));
@@ -837,13 +742,7 @@ fn cover(doc: &mut Doc, r: &Report, pal: &Pal, imgs: &Images, mark: Mark) {
     let tx = M + mark_s + 14.0;
     let room = (left - 24.0 - tx).max(80.0);
     let name_up = r.brand.name.trim().to_uppercase();
-    let tag = r
-        .brand
-        .tagline
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_uppercase);
+    let tag = r.brand.tagline.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_uppercase);
     let ts = TextStyle::new(Font::Regular, 6.4, pal.dim).spacing(1.5);
     let one = TextStyle::new(Font::Bold, 10.5, Color::WHITE).spacing(2.4);
     let words: Vec<&str> = name_up.split_whitespace().collect();
@@ -908,12 +807,7 @@ pub(crate) struct Proj {
 impl Proj {
     /// Fit the points into `bx` with `margin` points on every side. `None`
     /// when there are no points.
-    pub(crate) fn fit(
-        pts: &[(f64, f64)],
-        bx: [f32; 4],
-        margin: f32,
-        min_extent_m: f64,
-    ) -> Option<Proj> {
+    pub(crate) fn fit(pts: &[(f64, f64)], bx: [f32; 4], margin: f32, min_extent_m: f64) -> Option<Proj> {
         let (mut lo_x, mut hi_x, mut lo_y, mut hi_y) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
         for &(lon, lat) in pts.iter().filter(|(a, b)| a.is_finite() && b.is_finite()) {
             lo_x = lo_x.min(lon);
@@ -950,18 +844,12 @@ impl Proj {
 
     pub(crate) fn page(&self, lon: f64, lat: f64) -> (f32, f32) {
         let (e, n) = self.metres(lon, lat);
-        (
-            (self.px + e * self.scale) as f32,
-            (self.py - n * self.scale) as f32,
-        )
+        ((self.px + e * self.scale) as f32, (self.py - n * self.scale) as f32)
     }
 
     /// Inverse of `page` in local metres.
     fn page_to_metres(&self, x: f32, y: f32) -> (f64, f64) {
-        (
-            (x as f64 - self.px) / self.scale,
-            (self.py - y as f64) / self.scale,
-        )
+        ((x as f64 - self.px) / self.scale, (self.py - y as f64) / self.scale)
     }
 }
 
@@ -973,11 +861,7 @@ pub(crate) fn nice_floor(x: f64) -> f64 {
     let p = 10f64.powf(x.log10().floor());
     let f = x / p;
     // Guard against 4.9999 from floating point.
-    let f = if (f - f.round()).abs() < 1e-9 {
-        f.round()
-    } else {
-        f
-    };
+    let f = if (f - f.round()).abs() < 1e-9 { f.round() } else { f };
     let m = if f >= 5.0 {
         5.0
     } else if f >= 2.0 {
@@ -1011,27 +895,13 @@ pub(crate) fn scale_bar(pt_per_m: f64, max_pt: f32) -> ScaleBar {
 
 /// "0.5", "20", "1.5 km".
 fn len_label(v: f64, unit: &str) -> String {
-    let (v, unit) = if unit == "m" && v >= 1000.0 {
-        (v / 1000.0, "km")
-    } else {
-        (v, unit)
-    };
-    let s = if (v - v.round()).abs() < 1e-9 {
-        format!("{}", v.round() as i64)
-    } else {
-        format!("{v:.1}")
-    };
-    if unit.is_empty() {
-        s
-    } else {
-        format!("{s} {unit}")
-    }
+    let (v, unit) = if unit == "m" && v >= 1000.0 { (v / 1000.0, "km") } else { (v, unit) };
+    let s = if (v - v.round()).abs() < 1e-9 { format!("{}", v.round() as i64) } else { format!("{v:.1}") };
+    if unit.is_empty() { s } else { format!("{s} {unit}") }
 }
 
 fn map_is_empty(m: &MapData) -> bool {
-    m.parcels.iter().all(|p| p.rings.iter().all(Vec::is_empty))
-        && m.path.is_empty()
-        && m.shots.is_empty()
+    m.parcels.iter().all(|p| p.rings.iter().all(Vec::is_empty)) && m.path.is_empty() && m.shots.is_empty()
 }
 
 /// Clip a page-space polygon to a rectangle (Sutherland–Hodgman).
@@ -1108,11 +978,7 @@ fn site_overview(doc: &mut Doc, r: &Report, pal: &Pal, num: &str) {
     if !map_is_empty(&r.map) {
         // The map takes whatever the legend and facts leave, within reason.
         let legend_h = legend(None, 0.0, &r.map, pal);
-        let facts_h = if r.facts.is_empty() {
-            0.0
-        } else {
-            facts_height(&r.facts, pal) + 22.0
-        };
+        let facts_h = if r.facts.is_empty() { 0.0 } else { facts_height(&r.facts, pal) + 22.0 };
         let map_h = (BOTTOM - y - 12.0 - legend_h - facts_h).clamp(250.0, 420.0);
         draw_map(p, [M, y, CW, map_h], &r.map, pal);
         y += map_h + 12.0;
@@ -1132,26 +998,16 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
     p.restore();
 
     // Fit: the main parcel plus where we flew; everything else is context.
-    let main_pts: Vec<(f64, f64)> = map
-        .parcels
-        .iter()
-        .filter(|m| m.main)
-        .flat_map(|m| m.rings.iter().flatten().copied())
-        .collect();
+    let main_pts: Vec<(f64, f64)> =
+        map.parcels.iter().filter(|m| m.main).flat_map(|m| m.rings.iter().flatten().copied()).collect();
     let mut fit_pts = main_pts.clone();
     fit_pts.extend(map.path.iter().copied());
     fit_pts.extend(map.shots.iter().map(|s| (s.lon, s.lat)));
     fit_pts.extend(map.target.iter().map(|t| (t.lon, t.lat)));
     if fit_pts.is_empty() {
-        fit_pts.extend(
-            map.parcels
-                .iter()
-                .flat_map(|m| m.rings.iter().flatten().copied()),
-        );
+        fit_pts.extend(map.parcels.iter().flat_map(|m| m.rings.iter().flatten().copied()));
     }
-    let Some(proj) = Proj::fit(&fit_pts, bx, 46.0, 40.0) else {
-        return;
-    };
+    let Some(proj) = Proj::fit(&fit_pts, bx, 46.0, 40.0) else { return };
 
     p.save();
     p.rect(x, y, w, h);
@@ -1182,9 +1038,7 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
         p.restore();
     }
 
-    let ring_pts = |ring: &[(f64, f64)]| -> Vec<(f32, f32)> {
-        ring.iter().map(|&(a, b)| proj.page(a, b)).collect()
-    };
+    let ring_pts = |ring: &[(f64, f64)]| -> Vec<(f32, f32)> { ring.iter().map(|&(a, b)| proj.page(a, b)).collect() };
 
     // Mapping footprints: barely there.
     if !map.footprints.is_empty() {
@@ -1201,9 +1055,7 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
     }
 
     // Neighbouring parcels: grey hairlines with small APN labels.
-    let lab = TextStyle::new(Font::Regular, 5.8, Color::hex(0x7F7B71))
-        .spacing(0.25)
-        .align(Align::Center);
+    let lab = TextStyle::new(Font::Regular, 5.8, Color::hex(0x7F7B71)).spacing(0.25).align(Align::Center);
     p.save();
     p.stroke_color(Color::hex(0xA9A498));
     p.line_width(0.45);
@@ -1215,21 +1067,15 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
     }
     p.restore();
     for m in map.parcels.iter().filter(|m| !m.main) {
-        let Some(outer) = m.rings.first() else {
-            continue;
-        };
+        let Some(outer) = m.rings.first() else { continue };
         // Label the part of the parcel that is on the map.
         let pts = clip_ring(&ring_pts(outer), [x + 6.0, y + 6.0, w - 12.0, h - 12.0]);
         if pts.len() < 3 {
             continue;
         }
         let (cx, cy) = centroid(&pts);
-        let (minx, maxx) = pts
-            .iter()
-            .fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
-        let (miny, maxy) = pts
-            .iter()
-            .fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        let (minx, maxx) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (miny, maxy) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
         let tw = measure(&m.apn, &lab);
         if maxx - minx > tw + 10.0 && maxy - miny > 14.0 {
             p.text(cx, cy + 2.0, &m.apn, &lab);
@@ -1319,24 +1165,13 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
     p.circle(nx, ny, 15.0);
     p.stroke();
     p.fill_color(pal.dark);
-    p.polygon(
-        &[(nx, ny - 10.5), (nx - 4.6, ny + 6.5), (nx, ny + 3.2)],
-        true,
-    );
+    p.polygon(&[(nx, ny - 10.5), (nx - 4.6, ny + 6.5), (nx, ny + 3.2)], true);
     p.fill();
     p.fill_color(pal.accent);
-    p.polygon(
-        &[(nx, ny - 10.5), (nx + 4.6, ny + 6.5), (nx, ny + 3.2)],
-        true,
-    );
+    p.polygon(&[(nx, ny - 10.5), (nx + 4.6, ny + 6.5), (nx, ny + 3.2)], true);
     p.fill();
     p.restore();
-    p.text(
-        nx,
-        ny - 18.5,
-        "N",
-        &TextStyle::new(Font::Bold, 6.6, pal.ink).align(Align::Center),
-    );
+    p.text(nx, ny - 18.5, "N", &TextStyle::new(Font::Bold, 6.6, pal.ink).align(Align::Center));
 
     // Scale bar (bottom left): metres above, feet below.
     if bar.metres > 0.0 && bar.feet > 0.0 {
@@ -1351,22 +1186,12 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
         p.restore();
         let t = TextStyle::new(Font::Regular, 5.6, pal.body);
         let bar_h = 2.6;
-        for (i, (val, pt, unit)) in [
-            (bar.metres, bar.metres_pt, "m"),
-            (bar.feet, bar.feet_pt, "ft"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, (val, pt, unit)) in [(bar.metres, bar.metres_pt, "m"), (bar.feet, bar.feet_pt, "ft")].into_iter().enumerate() {
             let top = if i == 0 { by - bar_h } else { by };
             let segs = 4;
             for s in 0..segs {
                 let sx = bx0 + pt * s as f32 / segs as f32;
-                let c = if (s + i) % 2 == 0 {
-                    pal.dark
-                } else {
-                    Color::WHITE
-                };
+                let c = if (s + i) % 2 == 0 { pal.dark } else { Color::WHITE };
                 p.fill_rect(sx, top, pt / segs as f32, bar_h, c);
             }
             p.save();
@@ -1377,12 +1202,7 @@ fn draw_map(p: &mut Page, bx: [f32; 4], map: &MapData, pal: &Pal) {
             p.restore();
             let ly = if i == 0 { top - 3.2 } else { top + bar_h + 6.8 };
             p.text(bx0, ly, "0", &t.align(Align::Center));
-            p.text(
-                bx0 + pt / 2.0,
-                ly,
-                &len_label(val / 2.0, ""),
-                &t.align(Align::Center),
-            );
+            p.text(bx0 + pt / 2.0, ly, &len_label(val / 2.0, ""), &t.align(Align::Center));
             p.text(bx0 + pt - 2.0, ly, &len_label(val, unit), &t);
         }
     }
@@ -1593,12 +1413,7 @@ fn facts_grid(doc: &mut Doc, mut pi: usize, mut y: f32, facts: &[Fact], pal: &Pa
         for (i, (f, ls)) in row.iter().zip(&lines).enumerate() {
             let x = M + i as f32 * (col_w + col_gap);
             p.hrule(x, x + col_w, y, 0.5, pal.hair);
-            p.text(
-                x,
-                y + 13.0,
-                &ellipsize(&f.label.to_uppercase(), &lab, col_w),
-                &lab,
-            );
+            p.text(x, y + 13.0, &ellipsize(&f.label.to_uppercase(), &lab, col_w), &lab);
             for (j, l) in ls.iter().enumerate() {
                 p.text(x, y + 27.0 + 12.5 * j as f32, l, &val);
             }
@@ -1627,11 +1442,7 @@ fn photo_pages(doc: &mut Doc, r: &Report, pal: &Pal, imgs: &Images, num: &str) {
     for (k, group) in pages.iter().enumerate() {
         let pi = new_page(doc);
         let p = doc.page_mut(pi);
-        let y = if k == 0 {
-            section_head(p, TOP, num, "Photographs", pal)
-        } else {
-            TOP
-        };
+        let y = if k == 0 { section_head(p, TOP, num, "Photographs", pal) } else { TOP };
         let avail = BOTTOM - y;
         if let [one] = group.as_slice()
             && !is_portrait(one)
@@ -1676,14 +1487,7 @@ fn photo_wide(p: &mut Page, y: f32, avail: f32, ph: &PhotoPage, img: Option<Imag
     let title = TextStyle::new(Font::Bold, 12.0, pal.ink);
     let col2 = M + 262.0;
     let tw = col2 - M - 34.0 - 24.0;
-    draw_lines(
-        p,
-        M + 34.0,
-        cy + 15.0,
-        &wrap_parts(&ph.title, &title, tw, 3),
-        &title,
-        15.0,
-    );
+    draw_lines(p, M + 34.0, cy + 15.0, &wrap_parts(&ph.title, &title, tw, 3), &title, 15.0);
     let w2 = W - M - col2;
     let mut ty = cy + 9.0;
     if !ph.meta.trim().is_empty() {
@@ -1692,14 +1496,7 @@ fn photo_wide(p: &mut Page, y: f32, avail: f32, ph: &PhotoPage, img: Option<Imag
     }
     if !ph.position.trim().is_empty() {
         let st = TextStyle::new(Font::Regular, 7.8, pal.muted);
-        ty = draw_lines(
-            p,
-            col2,
-            ty,
-            &wrap_parts(&ph.position, &st, w2, 2),
-            &st,
-            11.0,
-        );
+        ty = draw_lines(p, col2, ty, &wrap_parts(&ph.position, &st, w2, 2), &st, 11.0);
     }
     if !ph.file_name.trim().is_empty() {
         let f = TextStyle::new(Font::Regular, 6.6, pal.muted).spacing(0.35);
@@ -1712,14 +1509,7 @@ fn photo_wide(p: &mut Page, y: f32, avail: f32, ph: &PhotoPage, img: Option<Imag
 
 /// One photo, right-aligned and as large as `max_h` allows, with its
 /// caption in the column to its left. Returns the block height.
-fn photo_block(
-    p: &mut Page,
-    y: f32,
-    max_h: f32,
-    ph: &PhotoPage,
-    img: Option<ImageRef>,
-    pal: &Pal,
-) -> f32 {
+fn photo_block(p: &mut Page, y: f32, max_h: f32, ph: &PhotoPage, img: Option<ImageRef>, pal: &Pal) -> f32 {
     let max_w = CW - CAP_MIN - CAP_GAP;
     let (iw, ih) = match img {
         Some(img) => {
@@ -1733,12 +1523,7 @@ fn photo_block(
             let w = h * 1.5;
             p.fill_rect(W - M - w, y, w, h, pal.tint);
             let t = TextStyle::new(Font::Regular, 8.0, pal.muted).align(Align::Center);
-            p.text(
-                W - M - w / 2.0,
-                y + h / 2.0 + 3.0,
-                "Preview unavailable",
-                &t,
-            );
+            p.text(W - M - w / 2.0, y + h / 2.0 + 3.0, "Preview unavailable", &t);
             (w, h)
         }
     };
@@ -1751,36 +1536,15 @@ fn photo_block(
     let mut cy = y + 42.0;
     let title = TextStyle::new(Font::Bold, 11.0, pal.ink);
     if !ph.title.trim().is_empty() {
-        cy = draw_lines(
-            p,
-            x,
-            cy,
-            &wrap_parts(&ph.title, &title, cap_w, 3),
-            &title,
-            14.0,
-        ) + 3.0;
+        cy = draw_lines(p, x, cy, &wrap_parts(&ph.title, &title, cap_w, 3), &title, 14.0) + 3.0;
     }
     let meta = TextStyle::new(Font::Regular, 7.8, pal.body);
     if !ph.meta.trim().is_empty() {
-        cy = draw_lines(
-            p,
-            x,
-            cy,
-            &wrap_parts(&ph.meta, &meta, cap_w, 4),
-            &meta,
-            11.0,
-        ) + 2.0;
+        cy = draw_lines(p, x, cy, &wrap_parts(&ph.meta, &meta, cap_w, 4), &meta, 11.0) + 2.0;
     }
     let pos = TextStyle::new(Font::Regular, 7.8, pal.muted);
     if !ph.position.trim().is_empty() {
-        draw_lines(
-            p,
-            x,
-            cy,
-            &wrap_parts(&ph.position, &pos, cap_w, 3),
-            &pos,
-            11.0,
-        );
+        draw_lines(p, x, cy, &wrap_parts(&ph.position, &pos, cap_w, 3), &pos, 11.0);
     }
     // File name sits on the image's bottom edge, wrapped rather than cut.
     if !ph.file_name.trim().is_empty() {
@@ -1832,11 +1596,7 @@ fn wrap_file_name(name: &str, style: &TextStyle, max_w: f32, max_lines: usize) -
 // ---------------------------------------------------------------------------
 
 fn index_pages(doc: &mut Doc, r: &Report, pal: &Pal, imgs: &Images, num: &str) {
-    let featured: HashMap<&Path, usize> = r
-        .photos
-        .iter()
-        .map(|p| (p.path.as_path(), p.number))
-        .collect();
+    let featured: HashMap<&Path, usize> = r.photos.iter().map(|p| (p.path.as_path(), p.number)).collect();
     let cell_w = (CW - IDX_GUTTER * (IDX_COLS as f32 - 1.0)) / IDX_COLS as f32;
     let box_h = (cell_w * 2.0 / 3.0).round();
     let pitch = box_h + 24.0;
@@ -1848,20 +1608,11 @@ fn index_pages(doc: &mut Doc, r: &Report, pal: &Pal, imgs: &Images, num: &str) {
             let y = section_head(p, TOP, num, "Photo index", pal);
             let total = r.index_total.max(r.index.len());
             let note = if total > r.index.len() {
-                format!(
-                    "First {} of {} photographs · all are listed in Photo index.csv",
-                    r.index.len(),
-                    total
-                )
+                format!("First {} of {} photographs · all are listed in Photo index.csv", r.index.len(), total)
             } else {
                 format!("{total} photographs in this delivery")
             };
-            p.text(
-                W - M,
-                y - 22.0,
-                &note,
-                &TextStyle::new(Font::Regular, 7.4, pal.muted).align(Align::Right),
-            );
+            p.text(W - M, y - 22.0, &note, &TextStyle::new(Font::Regular, 7.4, pal.muted).align(Align::Right));
             y
         } else {
             TOP
@@ -1910,12 +1661,7 @@ fn appendix(doc: &mut Doc, r: &Report, pal: &Pal, num: &str) {
         }
         let p = doc.page_mut(pi);
         p.hrule(M, W - M, y, 0.5, pal.hair);
-        p.text(
-            M,
-            y + 16.0,
-            &ellipsize(&f.label.to_uppercase(), &lab, lab_w - 12.0),
-            &lab,
-        );
+        p.text(M, y + 16.0, &ellipsize(&f.label.to_uppercase(), &lab, lab_w - 12.0), &lab);
         for (j, l) in lines.iter().enumerate() {
             p.text(M + lab_w, y + 16.5 + 12.0 * j as f32, l, &val);
         }
@@ -1981,10 +1727,7 @@ fn check_mark(p: &mut Page, x: f32, y: f32, pal: &Pal) {
     p.stroke_color(pal.accent);
     p.line_width(1.3);
     p.round_caps(true);
-    p.polygon(
-        &[(x + 1.0, y + 4.8), (x + 3.8, y + 7.6), (x + 9.0, y + 1.0)],
-        false,
-    );
+    p.polygon(&[(x + 1.0, y + 4.8), (x + 3.8, y + 7.6), (x + 9.0, y + 1.0)], false);
     p.stroke();
     p.restore();
 }
@@ -2006,23 +1749,13 @@ mod tests {
     fn synth(path: &Path, w: u32, h: u32, seed: u32) {
         let img = RgbImage::from_fn(w, h, |x, y| {
             let n = ((x * 7 + y * 13 + seed * 31) % 23) as u8;
-            Rgb([
-                (80 + (x * 120 / w) as u8).saturating_add(n),
-                (90 + (y * 100 / h) as u8),
-                ((60 + seed * 9) % 255) as u8,
-            ])
+            Rgb([(80 + (x * 120 / w) as u8).saturating_add(n), (90 + (y * 100 / h) as u8), ((60 + seed * 9) % 255) as u8])
         });
         fs::write(path, imaging::encode_jpeg(&img, 85).unwrap()).unwrap();
     }
 
     fn square(lon: f64, lat: f64, d: f64) -> Vec<(f64, f64)> {
-        vec![
-            (lon - d, lat - d),
-            (lon + d, lat - d),
-            (lon + d, lat + d),
-            (lon - d, lat + d),
-            (lon - d, lat - d),
-        ]
+        vec![(lon - d, lat - d), (lon + d, lat - d), (lon + d, lat + d), (lon - d, lat + d), (lon - d, lat - d)]
     }
 
     fn brand() -> Brand {
@@ -2045,11 +1778,7 @@ mod tests {
         let mut shots = Vec::new();
         for i in 0..photos {
             let p = dir.join(format!("DJI_20260428183754_{i:04}_D.JPG"));
-            if Some(i) == portrait_at {
-                synth(&p, 400, 600, i as u32)
-            } else {
-                synth(&p, 600, 400, i as u32)
-            }
+            if Some(i) == portrait_at { synth(&p, 400, 600, i as u32) } else { synth(&p, 600, 400, i as u32) }
             pages.push(PhotoPage {
                 path: p,
                 number: i + 1,
@@ -2059,30 +1788,17 @@ mod tests {
                 file_name: format!("100-Example-Rd_{:04}.jpg", i + 1),
                 wide: i % 3 == 0,
             });
-            shots.push(MapShot {
-                lon: LON + 0.0003 * i as f64,
-                lat: LAT + 0.0002,
-                number: Some(i + 1),
-                nadir: false,
-            });
+            shots.push(MapShot { lon: LON + 0.0003 * i as f64, lat: LAT + 0.0002, number: Some(i + 1), nadir: false });
         }
         let mut idx = Vec::new();
         for i in 0..index {
             let p = dir.join(format!("idx_{i:03}.jpg"));
             synth(&p, 240, 160, i as u32);
-            idx.push(IndexItem {
-                path: p,
-                label: format!("{:03}  DJI_20260428_{i:04}", i + 1),
-            });
+            idx.push(IndexItem { path: p, label: format!("{:03}  DJI_20260428_{i:04}", i + 1) });
         }
         for i in 0..30 {
             let t = i as f64 / 30.0;
-            shots.push(MapShot {
-                lon: LON - 0.001 + 0.002 * t,
-                lat: LAT - 0.0006,
-                number: None,
-                nadir: i % 2 == 0,
-            });
+            shots.push(MapShot { lon: LON - 0.001 + 0.002 * t, lat: LAT - 0.0006, number: None, nadir: i % 2 == 0 });
         }
         Report {
             brand: brand(),
@@ -2093,64 +1809,27 @@ mod tests {
             date_line: "28 April 2026".into(),
             hero: Some(hero),
             facts: vec![
-                Fact {
-                    label: "APN".into(),
-                    value: "999-12-345A".into(),
-                },
-                Fact {
-                    label: "Lot size".into(),
-                    value: "4.12 acres".into(),
-                },
-                Fact {
-                    label: "Jurisdiction".into(),
-                    value: "Unincorporated Example County".into(),
-                },
-                Fact {
-                    label: "Photographs".into(),
-                    value: format!("{photos} featured, {index} delivered"),
-                },
+                Fact { label: "APN".into(), value: "999-12-345A".into() },
+                Fact { label: "Lot size".into(), value: "4.12 acres".into() },
+                Fact { label: "Jurisdiction".into(), value: "Unincorporated Example County".into() },
+                Fact { label: "Photographs".into(), value: format!("{photos} featured, {index} delivered") },
             ],
             map: MapData {
                 parcels: vec![
-                    MapParcel {
-                        apn: "999-12-345A".into(),
-                        rings: vec![square(LON, LAT, 0.0012)],
-                        main: true,
-                    },
-                    MapParcel {
-                        apn: "999-12-346".into(),
-                        rings: vec![square(LON + 0.0026, LAT, 0.0012)],
-                        main: false,
-                    },
+                    MapParcel { apn: "999-12-345A".into(), rings: vec![square(LON, LAT, 0.0012)], main: true },
+                    MapParcel { apn: "999-12-346".into(), rings: vec![square(LON + 0.0026, LAT, 0.0012)], main: false },
                 ],
-                path: (0..20)
-                    .map(|i| {
-                        (
-                            LON - 0.001 + 0.0001 * i as f64,
-                            LAT + 0.0004 * ((i % 4) as f64 - 1.5),
-                        )
-                    })
-                    .collect(),
+                path: (0..20).map(|i| (LON - 0.001 + 0.0001 * i as f64, LAT + 0.0004 * ((i % 4) as f64 - 1.5))).collect(),
                 shots,
                 footprints: vec![square(LON, LAT - 0.0006, 0.0003)],
-                target: Some(MapTarget {
-                    lon: LON,
-                    lat: LAT,
-                    label: "House".into(),
-                }),
+                target: Some(MapTarget { lon: LON, lat: LAT, label: "House".into() }),
             },
             photos: pages,
             index: idx,
             index_total: index,
             technical: vec![
-                Fact {
-                    label: "Capture".into(),
-                    value: "Mavic 4 Pro, 24 mm".into(),
-                },
-                Fact {
-                    label: "Coordinate system".into(),
-                    value: "WGS 84".into(),
-                },
+                Fact { label: "Capture".into(), value: "Mavic 4 Pro, 24 mm".into() },
+                Fact { label: "Coordinate system".into(), value: "WGS 84".into() },
             ],
             integrity: vec!["Every file verified with BLAKE3 after copying.".into()],
             disclaimer: "Parcel boundaries are approximate and for illustration only.".into(),
@@ -2177,19 +1856,9 @@ mod tests {
                 ]
             } else {
                 let (hx, hy) = (dx / 2.0, dy / 2.0);
-                vec![
-                    (cx - hx, cy - hy),
-                    (cx + hx, cy - hy),
-                    (cx + hx, cy + hy),
-                    (cx - hx, cy + hy),
-                    (cx - hx, cy - hy),
-                ]
+                vec![(cx - hx, cy - hy), (cx + hx, cy - hy), (cx + hx, cy + hy), (cx - hx, cy + hy), (cx - hx, cy - hy)]
             };
-            parcels.push(MapParcel {
-                apn: format!("999-12-{:03}", 340 + (i + 1) * 3 + (j + 1)),
-                rings: vec![ring],
-                main,
-            });
+            parcels.push(MapParcel { apn: format!("999-12-{:03}", 340 + (i + 1) * 3 + (j + 1)), rings: vec![ring], main });
         }
         parcels[4].apn = "999-12-345A".into();
         let mut path = Vec::new();
@@ -2198,57 +1867,25 @@ mod tests {
         let lanes = 6;
         for l in 0..lanes {
             let y = LAT - dy * 0.42 + dy * 0.84 * l as f64 / (lanes - 1) as f64;
-            let xs: Vec<f64> = (0..8)
-                .map(|k| LON - dx * 0.42 + dx * 0.84 * k as f64 / 7.0)
-                .collect();
-            let xs: Vec<f64> = if l % 2 == 0 {
-                xs
-            } else {
-                xs.into_iter().rev().collect()
-            };
+            let xs: Vec<f64> = (0..8).map(|k| LON - dx * 0.42 + dx * 0.84 * k as f64 / 7.0).collect();
+            let xs: Vec<f64> = if l % 2 == 0 { xs } else { xs.into_iter().rev().collect() };
             for x in xs {
                 path.push((x, y));
-                shots.push(MapShot {
-                    lon: x,
-                    lat: y,
-                    number: None,
-                    nadir: true,
-                });
-                footprints.push(vec![
-                    (x - 0.00026, y - 0.00018),
-                    (x + 0.00026, y - 0.00018),
-                    (x + 0.00026, y + 0.00018),
-                    (x - 0.00026, y + 0.00018),
-                ]);
+                shots.push(MapShot { lon: x, lat: y, number: None, nadir: true });
+                footprints.push(vec![(x - 0.00026, y - 0.00018), (x + 0.00026, y - 0.00018), (x + 0.00026, y + 0.00018), (x - 0.00026, y + 0.00018)]);
             }
         }
         for k in 0..featured {
             let a = std::f64::consts::TAU * k as f64 / featured.max(1) as f64;
             let (x, y) = (LON + dx * 0.62 * a.cos(), LAT + dy * 0.62 * a.sin());
             path.push((x, y));
-            shots.push(MapShot {
-                lon: x,
-                lat: y,
-                number: Some(k + 1),
-                nadir: false,
-            });
+            shots.push(MapShot { lon: x, lat: y, number: Some(k + 1), nadir: false });
         }
         for k in 0..12 {
             let a = std::f64::consts::TAU * (k as f64 + 0.5) / 12.0;
-            shots.push(MapShot {
-                lon: LON + dx * 0.62 * a.cos(),
-                lat: LAT + dy * 0.62 * a.sin(),
-                number: None,
-                nadir: false,
-            });
+            shots.push(MapShot { lon: LON + dx * 0.62 * a.cos(), lat: LAT + dy * 0.62 * a.sin(), number: None, nadir: false });
         }
-        MapData {
-            parcels,
-            path,
-            shots,
-            footprints,
-            target: None,
-        }
+        MapData { parcels, path, shots, footprints, target: None }
     }
 
     fn pages(pdf: &[u8]) -> usize {
@@ -2267,13 +1904,7 @@ mod tests {
         check_pdf(&pdf);
         assert_eq!(pages(&pdf), 8);
         assert!(String::from_utf8_lossy(&pdf).contains("/Count 8"));
-        assert!(
-            fs::read_dir(out.parent().unwrap()).unwrap().all(|e| !e
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .contains("partial"))
-        );
+        assert!(fs::read_dir(out.parent().unwrap()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains("partial")));
 
         // Nothing names the aircraft maker or model: not in the raw bytes,
         // not in any decompressed content stream, not in the metadata.
@@ -2287,12 +1918,7 @@ mod tests {
         assert!(text.contains("/Creator <FEFF"));
 
         // Links and QR.
-        for uri in [
-            "(https://example.com)",
-            "(tel:5550100199)",
-            "(mailto:hello@example.com)",
-            "(https://example.com/r/999-12-345A)",
-        ] {
+        for uri in ["(https://example.com)", "(tel:5550100199)", "(mailto:hello@example.com)", "(https://example.com/r/999-12-345A)"] {
             assert!(text.contains(&format!("/URI {uri}")), "missing link {uri}");
         }
         // The QR code is many filled module rectangles on the cover.
@@ -2355,13 +1981,7 @@ mod tests {
         // North is up: a point to the north has a smaller page y.
         assert!(p.page(LON, LAT + 0.0001).1 < y0);
         // True aspect: 100 m east and 100 m north are the same length on paper.
-        let q = Proj::fit(
-            &[(LON, LAT), (LON + 0.002, LAT + 0.002)],
-            [0.0, 0.0, 300.0, 300.0],
-            10.0,
-            1.0,
-        )
-        .unwrap();
+        let q = Proj::fit(&[(LON, LAT), (LON + 0.002, LAT + 0.002)], [0.0, 0.0, 300.0, 300.0], 10.0, 1.0).unwrap();
         let (a, _) = q.page(LON, LAT);
         let (b, _) = q.page(LON + 100.0 / q.mx, LAT);
         let (_, c) = q.page(LON, LAT);
@@ -2372,15 +1992,7 @@ mod tests {
         assert!((one.scale - 2.0).abs() < 1e-9);
         assert!(Proj::fit(&[], [0.0, 0.0, 1.0, 1.0], 0.0, 1.0).is_none());
 
-        for (x, want) in [
-            (137.0, 100.0),
-            (0.3, 0.2),
-            (4999.0, 2000.0),
-            (5000.0, 5000.0),
-            (1.0, 1.0),
-            (19.9, 10.0),
-            (20.0, 20.0),
-        ] {
+        for (x, want) in [(137.0, 100.0), (0.3, 0.2), (4999.0, 2000.0), (5000.0, 5000.0), (1.0, 1.0), (19.9, 10.0), (20.0, 20.0)] {
             assert_eq!(nice_floor(x), want, "nice_floor({x})");
         }
         // 1 pt per metre, at most 120 pt: 100 m (100 pt) and 200 ft (60.96 pt).
@@ -2399,38 +2011,18 @@ mod tests {
         let c = clip_ring(&sq, [0.0, 0.0, 100.0, 100.0]);
         assert!(c.iter().all(|p| p.0 >= 0.0 && p.0 <= 50.0));
         let (cx, cy) = centroid(&c);
-        assert!(
-            (cx - 25.0).abs() < 1e-3 && (cy - 35.0).abs() < 1e-3,
-            "{cx} {cy}"
-        );
+        assert!((cx - 25.0).abs() < 1e-3 && (cy - 35.0).abs() < 1e-3, "{cx} {cy}");
         assert!(clip_ring(&sq, [200.0, 200.0, 10.0, 10.0]).is_empty());
 
         let st = TextStyle::new(Font::Regular, 7.8, Color::BLACK);
-        let lines = wrap_parts(
-            "Captured 28 Apr 2026, 18:37 · 24 mm · f/2.8 · 1/1000 s · ISO 100",
-            &st,
-            128.0,
-            4,
-        );
-        assert_eq!(
-            lines,
-            vec![
-                "Captured 28 Apr 2026, 18:37",
-                "24 mm · f/2.8 · 1/1000 s · ISO 100"
-            ]
-        );
+        let lines = wrap_parts("Captured 28 Apr 2026, 18:37 · 24 mm · f/2.8 · 1/1000 s · ISO 100", &st, 128.0, 4);
+        assert_eq!(lines, vec!["Captured 28 Apr 2026, 18:37", "24 mm · f/2.8 · 1/1000 s · ISO 100"]);
     }
 
     #[test]
     fn scrub_removes_aircraft_names() {
-        assert_eq!(
-            scrub("DJI_20260428183754_0217_D.JPG"),
-            "20260428183754_0217_D.JPG"
-        );
-        assert_eq!(
-            scrub("Shot on a DJI Mavic 4 Pro, 24 mm"),
-            "Shot on a 4 Pro, 24 mm"
-        );
+        assert_eq!(scrub("DJI_20260428183754_0217_D.JPG"), "20260428183754_0217_D.JPG");
+        assert_eq!(scrub("Shot on a DJI Mavic 4 Pro, 24 mm"), "Shot on a 4 Pro, 24 mm");
         assert_eq!(scrub("dji-offload"), "offload");
         // Words that merely contain the letters are kept.
         assert_eq!(scrub("Adji Road · Mavica Ln"), "Adji Road · Mavica Ln");
@@ -2445,9 +2037,7 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_report() {
-        let Ok(src) = std::env::var("REPORT_PDF_PHOTOS") else {
-            return;
-        };
+        let Ok(src) = std::env::var("REPORT_PDF_PHOTOS") else { return };
         let mut photos: Vec<PathBuf> = fs::read_dir(&src)
             .unwrap()
             .flatten()
@@ -2478,17 +2068,13 @@ mod tests {
             r.hero = None;
             r.brand.logo = None;
             r.brand.name = "Northfield Precision Aerial Imaging".into();
-            r.title =
-                "Lot 14, 12500 East Very Long Ranch Road Name, Exampleville Junction AZ 85000"
-                    .into();
+            r.title = "Lot 14, 12500 East Very Long Ranch Road Name, Exampleville Junction AZ 85000".into();
             r.photos.truncate(3);
             r.index.truncate(5);
             r.map.footprints.clear();
             r.facts.truncate(3);
         }
-        let out = std::env::var("REPORT_PDF_OUT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| dir.path().join("bench.pdf"));
+        let out = std::env::var("REPORT_PDF_OUT").map(PathBuf::from).unwrap_or_else(|_| dir.path().join("bench.pdf"));
         let t = std::time::Instant::now();
         write_report(&out, &r).unwrap();
         let el = t.elapsed().as_secs_f64();

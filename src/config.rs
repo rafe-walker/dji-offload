@@ -131,6 +131,10 @@ pub struct Config {
     /// Pull flight logs automatically when the controller is plugged in
     /// (menu-bar app only).
     pub controller_auto_pull: bool,
+    /// Cloudflare account id (32 hex characters; not a secret). Empty = cloud sync off.
+    pub cloudflare_account: String,
+    /// Cloudflare D1 database id (a UUID; not a secret).
+    pub cloudflare_d1: String,
 }
 
 impl Default for Config {
@@ -169,6 +173,8 @@ impl Default for Config {
             ai_per_run_budget: 2.0,
             firmware_check: "weekly".into(),
             drafts_dir: String::new(),
+            cloudflare_account: String::new(),
+            cloudflare_d1: String::new(),
             controller_auto_pull: true,
         }
     }
@@ -199,11 +205,7 @@ fn expand_home(v: &str) -> PathBuf {
 impl Config {
     /// The folder for morning reviews (`drafts-dir`, else `<destination>/Drafts`).
     pub fn drafts_root(&self) -> PathBuf {
-        if self.drafts_dir.trim().is_empty() {
-            self.destination.join("Drafts")
-        } else {
-            expand_home(self.drafts_dir.trim())
-        }
+        if self.drafts_dir.trim().is_empty() { self.destination.join("Drafts") } else { expand_home(self.drafts_dir.trim()) }
     }
 
     pub fn save(&self) -> Result<()> {
@@ -234,16 +236,11 @@ impl Config {
                 format!("New flight after a gap of {} min", self.flight_gap_minutes)
             }
             "split-distance" => {
-                self.flight_split_meters = value
-                    .parse()
-                    .context("split-distance is a number of metres (0 turns it off)")?;
+                self.flight_split_meters = value.parse().context("split-distance is a number of metres (0 turns it off)")?;
                 if self.flight_split_meters == 0 {
                     "Splitting flights by distance: off".to_string()
                 } else {
-                    format!(
-                        "New flight when files are more than {} m apart",
-                        self.flight_split_meters
-                    )
+                    format!("New flight when files are more than {} m apart", self.flight_split_meters)
                 }
             }
             "low-space" => {
@@ -256,28 +253,15 @@ impl Config {
             }
             "controller-auto-pull" => {
                 self.controller_auto_pull = yes(value)?;
-                format!(
-                    "Pull flight logs when the controller is plugged in: {}",
-                    if self.controller_auto_pull {
-                        "on"
-                    } else {
-                        "off"
-                    }
-                )
+                format!("Pull flight logs when the controller is plugged in: {}", if self.controller_auto_pull { "on" } else { "off" })
             }
             "eject" => {
                 self.eject_when_done = yes(value)?;
-                format!(
-                    "Eject after offload: {}",
-                    if self.eject_when_done { "on" } else { "off" }
-                )
+                format!("Eject after offload: {}", if self.eject_when_done { "on" } else { "off" })
             }
             "parcels" => {
                 self.parcels = yes(value)?;
-                format!(
-                    "Parcel tagging: {}",
-                    if self.parcels { "on" } else { "off" }
-                )
+                format!("Parcel tagging: {}", if self.parcels { "on" } else { "off" })
             }
             "ask-job" => {
                 let v = value.to_lowercase();
@@ -293,24 +277,15 @@ impl Config {
             }
             "checks" => {
                 self.field_checks = yes(value)?;
-                format!(
-                    "Blur/exposure and coverage checks: {}",
-                    if self.field_checks { "on" } else { "off" }
-                )
+                format!("Blur/exposure and coverage checks: {}", if self.field_checks { "on" } else { "off" })
             }
             "rename" => {
                 self.rename_delivery = yes(value)?;
-                format!(
-                    "Rename delivered photos by content: {}",
-                    if self.rename_delivery { "on" } else { "off" }
-                )
+                format!("Rename delivered photos by content: {}", if self.rename_delivery { "on" } else { "off" })
             }
             "overlay" => {
                 self.overlay = yes(value)?;
-                format!(
-                    "Parcel lines on client photos: {}",
-                    if self.overlay { "on" } else { "off" }
-                )
+                format!("Parcel lines on client photos: {}", if self.overlay { "on" } else { "off" })
             }
             "report-photos" => {
                 self.report_photos = value.parse().context("report-photos is a number")?;
@@ -329,21 +304,14 @@ impl Config {
                         if hex_rgb(&v).is_none() {
                             anyhow::bail!("colours look like #C9A84C");
                         }
-                        if field == "dark" {
-                            self.brand.dark = v
-                        } else {
-                            self.brand.accent = v
-                        }
+                        if field == "dark" { self.brand.dark = v } else { self.brand.accent = v }
                     }
                     "logo" => {
                         let src = PathBuf::from(&v);
                         if !src.is_file() {
                             anyhow::bail!("{} is not a file", src.display());
                         }
-                        let ext = src
-                            .extension()
-                            .map(|e| e.to_string_lossy().to_lowercase())
-                            .unwrap_or_default();
+                        let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
                         if !matches!(ext.as_str(), "png" | "jpg" | "jpeg") {
                             anyhow::bail!("the logo must be a PNG or JPEG");
                         }
@@ -351,28 +319,19 @@ impl Config {
                         fs::copy(&src, &dst)?;
                         self.brand.logo = dst.display().to_string();
                     }
-                    _ => anyhow::bail!(
-                        "brand settings: name, tagline, url, phone, email, logo, dark, accent"
-                    ),
+                    _ => anyhow::bail!("brand settings: name, tagline, url, phone, email, logo, dark, accent"),
                 }
                 format!("Brand {field} set")
             }
             "log-utc-offset" => {
-                self.log_utc_offset_minutes = value
-                    .parse()
-                    .context("log-utc-offset is minutes east of UTC, e.g. -420")?;
+                self.log_utc_offset_minutes = value.parse().context("log-utc-offset is minutes east of UTC, e.g. -420")?;
                 if !(-840..=840).contains(&self.log_utc_offset_minutes) {
                     anyhow::bail!("log-utc-offset must be between -840 and 840 minutes");
                 }
-                format!(
-                    "Flight-log local time is UTC{:+} min",
-                    self.log_utc_offset_minutes
-                )
+                format!("Flight-log local time is UTC{:+} min", self.log_utc_offset_minutes)
             }
             "rc-cache-warn" => {
-                let gb: f64 = value
-                    .parse()
-                    .context("rc-cache-warn is a number of GB, e.g. 1.5 (0 = off)")?;
+                let gb: f64 = value.parse().context("rc-cache-warn is a number of GB, e.g. 1.5 (0 = off)")?;
                 if !gb.is_finite() || gb < 0.0 {
                     anyhow::bail!("rc-cache-warn must be 0 or more GB");
                 }
@@ -389,11 +348,7 @@ impl Config {
                     "D-Log M LUT cleared".to_string()
                 } else {
                     let p = PathBuf::from(value);
-                    if !p.is_file()
-                        || !p
-                            .extension()
-                            .is_some_and(|e| e.eq_ignore_ascii_case("cube"))
-                    {
+                    if !p.is_file() || !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cube")) {
                         anyhow::bail!("{} is not a .cube file", p.display());
                     }
                     self.dlogm_lut = p.display().to_string();
@@ -437,9 +392,7 @@ impl Config {
                 format!("Smart AI model: {}", self.ai_model_smart)
             }
             "ai-monthly-budget" => {
-                let v: f64 = value
-                    .parse()
-                    .context("ai-monthly-budget is a number of US dollars, e.g. 150")?;
+                let v: f64 = value.parse().context("ai-monthly-budget is a number of US dollars, e.g. 150")?;
                 if !v.is_finite() || v < 0.0 {
                     anyhow::bail!("ai-monthly-budget must be 0 or more dollars");
                 }
@@ -447,9 +400,7 @@ impl Config {
                 format!("AI monthly budget: ${v:.2}")
             }
             "ai-per-run-budget" => {
-                let v: f64 = value
-                    .parse()
-                    .context("ai-per-run-budget is a number of US dollars, e.g. 2")?;
+                let v: f64 = value.parse().context("ai-per-run-budget is a number of US dollars, e.g. 2")?;
                 if !v.is_finite() || v <= 0.0 {
                     anyhow::bail!("ai-per-run-budget must be more than 0 dollars");
                 }
@@ -466,9 +417,27 @@ impl Config {
                     format!("Drafts go to {}", self.drafts_dir)
                 }
             }
-            _ => anyhow::bail!(
-                "unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir or controller-auto-pull"
-            ),
+            "cloudflare-account" => {
+                let v = value.trim();
+                if v.is_empty() || v.eq_ignore_ascii_case("off") {
+                    self.cloudflare_account = String::new();
+                    "Cloudflare account cleared; cloud sync is off".to_string()
+                } else {
+                    self.cloudflare_account = crate::cloud::valid_account(v)?;
+                    "Cloudflare account saved (see `dji-offload cloud status`)".to_string()
+                }
+            }
+            "cloudflare-d1" => {
+                let v = value.trim();
+                if v.is_empty() || v.eq_ignore_ascii_case("off") {
+                    self.cloudflare_d1 = String::new();
+                    "Cloudflare D1 database cleared; cloud sync is off".to_string()
+                } else {
+                    self.cloudflare_d1 = crate::cloud::valid_database(v)?;
+                    "Cloudflare D1 database saved (see `dji-offload cloud status`)".to_string()
+                }
+            }
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1, cloudflare-token or controller-auto-pull"),
         };
         self.save()?;
         Ok(msg)
@@ -482,20 +451,14 @@ impl Config {
             return Ok(c);
         }
         let text = fs::read_to_string(&p)?;
-        let c: Config =
-            toml::from_str(&text).with_context(|| format!("reading {}", p.display()))?;
+        let c: Config = toml::from_str(&text).with_context(|| format!("reading {}", p.display()))?;
         // After an upgrade, write any new settings into the file (with their
         // defaults) so they are visible and editable.
         let full = toml::to_string_pretty(&c)?;
         let missing = full
             .lines()
             .filter_map(|l| l.split_once(" = ").map(|(k, _)| k.trim()))
-            .any(|k| {
-                !text.lines().any(|l| {
-                    l.trim_start().starts_with(&format!("{k} "))
-                        || l.trim_start().starts_with(&format!("{k}="))
-                })
-            });
+            .any(|k| !text.lines().any(|l| l.trim_start().starts_with(&format!("{k} ")) || l.trim_start().starts_with(&format!("{k}="))));
         if missing {
             let _ = fs::write(&p, full);
         }
@@ -509,32 +472,14 @@ mod tests {
 
     #[test]
     fn upgrade_fills_in_new_settings() {
-        let _guard = crate::testutil::HOME_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _guard = crate::testutil::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var("DJI_OFFLOAD_HOME", d.path()) };
-        fs::write(
-            d.path().join("config.toml"),
-            "destination = \"/tmp/x\"\nflight_gap_minutes = 12\n",
-        )
-        .unwrap();
+        fs::write(d.path().join("config.toml"), "destination = \"/tmp/x\"\nflight_gap_minutes = 12\n").unwrap();
         let c = Config::load().unwrap();
-        assert_eq!(
-            (
-                c.flight_gap_minutes,
-                c.wipe_after_offload.as_str(),
-                c.flight_split_meters
-            ),
-            (12, "never", 500)
-        );
+        assert_eq!((c.flight_gap_minutes, c.wipe_after_offload.as_str(), c.flight_split_meters), (12, "never", 500));
         let text = fs::read_to_string(d.path().join("config.toml")).unwrap();
-        assert!(
-            text.contains("wipe_after_offload")
-                && text.contains("flight_gap_minutes = 12")
-                && text.contains("flight_split_meters = 500"),
-            "{text}"
-        );
+        assert!(text.contains("wipe_after_offload") && text.contains("flight_gap_minutes = 12") && text.contains("flight_split_meters = 500"), "{text}");
 
         let mut c = Config::load().unwrap();
         c.set("wipe", "Ask").unwrap();
@@ -543,10 +488,7 @@ mod tests {
         c.set("split-distance", "750").unwrap();
         assert!(c.set("split-distance", "-1").is_err());
         let mut c = Config::load().unwrap();
-        assert_eq!(
-            (c.wipe_after_offload.as_str(), c.eject_when_done),
-            ("ask", false)
-        );
+        assert_eq!((c.wipe_after_offload.as_str(), c.eject_when_done), ("ask", false));
         assert_eq!(c.flight_split_meters, 750);
         assert_eq!(c.rc_cache_warn_gb, 1.5);
         assert!(c.controller_auto_pull);

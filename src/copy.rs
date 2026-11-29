@@ -28,12 +28,7 @@ fn hash_file(path: &Path) -> Result<blake3::Hash> {
 }
 
 /// Hash a file, reporting `Phase::Check` progress as `offset + read` of `total`.
-fn hash_file_with(
-    path: &Path,
-    offset: u64,
-    total: u64,
-    progress: Progress,
-) -> Result<blake3::Hash> {
+fn hash_file_with(path: &Path, offset: u64, total: u64, progress: Progress) -> Result<blake3::Hash> {
     let mut f = File::open(path)?;
     let mut h = blake3::Hasher::new();
     let mut buf = vec![0u8; BUF];
@@ -81,10 +76,7 @@ pub fn copy_verified_with(src: &Path, dst: &Path, progress: Progress) -> Result<
                 return Ok(Outcome::AlreadyThere(a.to_hex().to_string()));
             }
         }
-        bail!(
-            "{} already exists and differs from the drone's copy; leaving it alone",
-            dst.display()
-        );
+        bail!("{} already exists and differs from the drone's copy; leaving it alone", dst.display());
     }
 
     let name = dst.file_name().context("no file name")?.to_string_lossy();
@@ -113,10 +105,7 @@ pub fn copy_verified_with(src: &Path, dst: &Path, progress: Progress) -> Result<
         let want = h.finalize();
         let got = hash_file_with(&partial, 0, src_meta.len(), progress)?;
         if want != got {
-            bail!(
-                "verification failed for {} (copy does not match the drone)",
-                src.display()
-            );
+            bail!("verification failed for {} (copy does not match the drone)", src.display());
         }
         fs::rename(&partial, dst)?;
         Ok(want.to_hex().to_string())
@@ -157,38 +146,16 @@ mod tests {
         fs::write(&src, vec![1u8; size]).unwrap();
         let dst = d.path().join("out/clip.MP4");
         let mut seen: Vec<(Phase, u64, u64)> = Vec::new();
-        copy_verified_with(&src, &dst, &mut |p, done, total| {
-            seen.push((p, done, total))
-        })
-        .unwrap();
-        let of = |ph| {
-            seen.iter()
-                .filter(|s| s.0 == ph)
-                .map(|s| s.1)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            of(Phase::Copy),
-            vec![BUF as u64, 2 * BUF as u64, size as u64]
-        );
-        assert_eq!(
-            of(Phase::Check),
-            vec![BUF as u64, 2 * BUF as u64, size as u64]
-        );
+        copy_verified_with(&src, &dst, &mut |p, done, total| seen.push((p, done, total))).unwrap();
+        let of = |ph| seen.iter().filter(|s| s.0 == ph).map(|s| s.1).collect::<Vec<_>>();
+        assert_eq!(of(Phase::Copy), vec![BUF as u64, 2 * BUF as u64, size as u64]);
+        assert_eq!(of(Phase::Check), vec![BUF as u64, 2 * BUF as u64, size as u64]);
         assert!(seen.iter().all(|s| s.2 == size as u64));
 
         // Already there: both files are read, shown as one check pass of twice the size.
         seen.clear();
-        assert!(matches!(
-            copy_verified_with(&src, &dst, &mut |p, done, total| seen
-                .push((p, done, total)))
-            .unwrap(),
-            Outcome::AlreadyThere(_)
-        ));
-        assert!(
-            seen.iter()
-                .all(|s| s.0 == Phase::Check && s.2 == 2 * size as u64)
-        );
+        assert!(matches!(copy_verified_with(&src, &dst, &mut |p, done, total| seen.push((p, done, total))).unwrap(), Outcome::AlreadyThere(_)));
+        assert!(seen.iter().all(|s| s.0 == Phase::Check && s.2 == 2 * size as u64));
         assert_eq!(seen.last().unwrap().1, 2 * size as u64);
     }
 

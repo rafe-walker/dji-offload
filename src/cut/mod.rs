@@ -42,13 +42,8 @@ fn find_ffprobe() -> Result<PathBuf> {
 
 pub fn parse_probe(json: &str) -> Result<Probe> {
     let v: serde_json::Value = serde_json::from_str(json).context("reading ffprobe output")?;
-    let duration = v["format"]["duration"]
-        .as_str()
-        .and_then(|s| s.parse::<f64>().ok())
-        .or_else(|| v["format"]["duration"].as_f64());
-    let st = v["streams"]
-        .as_array()
-        .and_then(|a| a.iter().find(|s| s["codec_type"] == "video"));
+    let duration = v["format"]["duration"].as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v["format"]["duration"].as_f64());
+    let st = v["streams"].as_array().and_then(|a| a.iter().find(|s| s["codec_type"] == "video"));
     Ok(Probe {
         duration: duration.context("the file has no length (not a media file?)")?,
         width: st.and_then(|s| s["width"].as_u64()).map(|w| w as u32),
@@ -61,14 +56,7 @@ pub fn probe_file(ffprobe: &Path, p: &Path) -> Result<Probe> {
         bail!("file not found: {}", p.display());
     }
     let o = Command::new(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration:stream=codec_type,width,height",
-            "-of",
-            "json",
-        ])
+        .args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json"])
         .arg(p)
         .output()
         .context("running ffprobe")?;
@@ -126,12 +114,7 @@ pub fn draw_card(text: &str, w: u32, h: u32) -> RgbImage {
 // ---------- sources and colour ----------
 
 /// What to read for a clip and whether to apply the LUT.
-pub fn source_for(
-    plan_lut: bool,
-    clip: &Path,
-    lut: Option<&Path>,
-    notes: &mut Vec<String>,
-) -> (PathBuf, Option<PathBuf>) {
+pub fn source_for(plan_lut: bool, clip: &Path, lut: Option<&Path>, notes: &mut Vec<String>) -> (PathBuf, Option<PathBuf>) {
     let flight = clip.parent().unwrap_or_else(|| Path::new("."));
     let ready = crate::editcopy::out_path(flight, clip);
     if ready.is_file() {
@@ -140,13 +123,7 @@ pub fn source_for(
     if !plan_lut {
         return (clip.to_path_buf(), None);
     }
-    let color_md = crate::video::srt_path(clip)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| {
-            crate::video::parse_srt_frames(&t)
-                .iter()
-                .find_map(|f| f.color_md.clone())
-        });
+    let color_md = crate::video::srt_path(clip).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| crate::video::parse_srt_frames(&t).iter().find_map(|f| f.color_md.clone()));
     match stills::plan_color(color_md.as_deref(), lut, false) {
         ColorPlan::Apply(l) => (clip.to_path_buf(), Some(l)),
         ColorPlan::DlogMNoLut => {
@@ -161,26 +138,12 @@ pub fn source_for(
 
 fn has_videotoolbox(ffmpeg: &Path) -> bool {
     cfg!(target_os = "macos")
-        && Command::new(ffmpeg)
-            .args(["-hide_banner", "-encoders"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).contains("h264_videotoolbox"))
-            .unwrap_or(false)
+        && Command::new(ffmpeg).args(["-hide_banner", "-encoders"]).output().map(|o| String::from_utf8_lossy(&o.stdout).contains("h264_videotoolbox")).unwrap_or(false)
 }
 
 /// Video bitrate ceiling in kbit/s: a size budget when the preset has one, else a sane default.
-pub fn rate_cap_kbps(
-    width: u32,
-    height: u32,
-    secs: f64,
-    max_mb: Option<f64>,
-    has_audio: bool,
-) -> u32 {
-    let default = if width.max(height) > 2500 {
-        60_000
-    } else {
-        20_000
-    };
+pub fn rate_cap_kbps(width: u32, height: u32, secs: f64, max_mb: Option<f64>, has_audio: bool) -> u32 {
+    let default = if width.max(height) > 2500 { 60_000 } else { 20_000 };
     match max_mb {
         Some(mb) => {
             let total_kbit = mb * 0.9 * 8000.0; // 10% headroom for the container and audio
@@ -203,19 +166,14 @@ fn spawn(ffmpeg: &Path, a: &[String]) -> std::io::Result<std::process::Child> {
         } else {
             Command::new(ffmpeg)
         };
-        c.args(a)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+        c.args(a).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
     };
     go(true).or_else(|_| go(false))
 }
 
 /// `out_time_us=1234567` or `out_time_ms=...` (microseconds despite the name) -> seconds.
 pub fn progress_secs(line: &str) -> Option<f64> {
-    let v = line
-        .strip_prefix("out_time_us=")
-        .or_else(|| line.strip_prefix("out_time_ms="))?;
+    let v = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms="))?;
     v.trim().parse::<f64>().ok().map(|us| us / 1e6)
 }
 
@@ -245,10 +203,7 @@ fn run_ffmpeg(ffmpeg: &Path, a: &[String], total: f64, quiet: bool) -> Result<()
     }
     if !status.success() {
         let tail: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
-        bail!(
-            "ffmpeg failed: {}",
-            tail[tail.len().saturating_sub(4)..].join(" | ")
-        );
+        bail!("ffmpeg failed: {}", tail[tail.len().saturating_sub(4)..].join(" | "));
     }
     Ok(())
 }
@@ -273,10 +228,7 @@ pub struct Tools {
 
 impl Tools {
     pub fn find() -> Result<Tools> {
-        Ok(Tools {
-            ffmpeg: stills::find_tool("ffmpeg").context(stills::FFMPEG_HINT)?,
-            ffprobe: find_ffprobe()?,
-        })
+        Ok(Tools { ffmpeg: stills::find_tool("ffmpeg").context(stills::FFMPEG_HINT)?, ffprobe: find_ffprobe()? })
     }
 }
 
@@ -285,16 +237,8 @@ fn scaled(v: u32, f: f64) -> u32 {
 }
 
 /// Validate and render a plan to `out`.
-pub fn render(
-    mut p: Plan,
-    out: &Path,
-    lut: Option<&Path>,
-    test_scale: Option<f64>,
-    quiet: bool,
-    tools: &Tools,
-) -> Result<Rendered> {
-    plan::validate(&p, &|f| probe_file(&tools.ffprobe, f))
-        .map_err(|e| anyhow::anyhow!("the plan has problems:\n  - {}", e.join("\n  - ")))?;
+pub fn render(mut p: Plan, out: &Path, lut: Option<&Path>, test_scale: Option<f64>, quiet: bool, tools: &Tools) -> Result<Rendered> {
+    plan::validate(&p, &|f| probe_file(&tools.ffprobe, f)).map_err(|e| anyhow::anyhow!("the plan has problems:\n  - {}", e.join("\n  - ")))?;
     for c in p.clips.iter_mut() {
         // out points a hair past the end (container rounding) are fine; the clamp keeps ffmpeg from waiting
         c.out = c.out.max(c.tin + 0.1);
@@ -308,11 +252,7 @@ pub fn render(
         p.height = scaled(p.height, f);
     }
     let mut notes = Vec::new();
-    let tmp = std::env::temp_dir().join(format!(
-        "dji-offload-cut-{}-{}",
-        std::process::id(),
-        chrono::Utc::now().timestamp_millis()
-    ));
+    let tmp = std::env::temp_dir().join(format!("dji-offload-cut-{}-{}", std::process::id(), chrono::Utc::now().timestamp_millis()));
     std::fs::create_dir_all(&tmp)?;
     let result = (|| -> Result<Rendered> {
         let card = |name: &str, c: &Option<plan::Card>| -> Result<Option<(PathBuf, f64)>> {
@@ -320,9 +260,7 @@ pub fn render(
                 None => Ok(None),
                 Some(c) => {
                     let path = tmp.join(format!("{name}.png"));
-                    draw_card(&c.text, p.width, p.height)
-                        .save(&path)
-                        .with_context(|| format!("writing {}", path.display()))?;
+                    draw_card(&c.text, p.width, p.height).save(&path).with_context(|| format!("writing {}", path.display()))?;
                     Ok(Some((path, c.secs)))
                 }
             }
@@ -332,15 +270,7 @@ pub fn render(
             .iter()
             .map(|c| {
                 let (src, l) = source_for(p.lut, &c.src, lut, &mut notes);
-                JobClip {
-                    src,
-                    tin: c.tin,
-                    src_secs: c.out - c.tin,
-                    speed: c.speed,
-                    xfade: c.xfade,
-                    crop: c.crop,
-                    lut: l,
-                }
+                JobClip { src, tin: c.tin, src_secs: c.out - c.tin, speed: c.speed, xfade: c.xfade, crop: c.crop, lut: l }
             })
             .collect();
         let job = Job {
@@ -350,12 +280,7 @@ pub fn render(
             title: card("title", &p.title)?,
             clips,
             end: card("end", &p.end_card)?,
-            audio: p.audio.as_ref().map(|a| JobAudio {
-                src: a.src.clone(),
-                start: a.start,
-                gain_db: a.gain_db,
-                fade_out: a.fade_out,
-            }),
+            audio: p.audio.as_ref().map(|a| JobAudio { src: a.src.clone(), start: a.start, gain_db: a.gain_db, fade_out: a.fade_out }),
         };
         let total = graph::total_secs(&job);
         if let Some(d) = out.parent() {
@@ -368,27 +293,12 @@ pub fn render(
         let mut tries = 0;
         let mut size;
         loop {
-            let enc = if vt {
-                Enc::Videotoolbox {
-                    kbps: cap.min(if p.width.max(p.height) > 2500 {
-                        40_000
-                    } else {
-                        16_000
-                    }),
-                }
-            } else {
-                Enc::X264 { maxrate_kbps: cap }
-            };
+            let enc = if vt { Enc::Videotoolbox { kbps: cap.min(if p.width.max(p.height) > 2500 { 40_000 } else { 16_000 }) } } else { Enc::X264 { maxrate_kbps: cap } };
             let a = graph::args(&job, enc, &part);
             if let Err(e) = run_ffmpeg(&tools.ffmpeg, &a, total, quiet) {
                 if vt {
                     notes.push("hardware encoder failed, used the software one".into());
-                    run_ffmpeg(
-                        &tools.ffmpeg,
-                        &graph::args(&job, Enc::X264 { maxrate_kbps: cap }, &part),
-                        total,
-                        quiet,
-                    )?;
+                    run_ffmpeg(&tools.ffmpeg, &graph::args(&job, Enc::X264 { maxrate_kbps: cap }, &part), total, quiet)?;
                 } else {
                     return Err(e);
                 }
@@ -398,30 +308,15 @@ pub fn render(
             match max_mb {
                 Some(mb) if size as f64 > mb * 1_000_000.0 && tries < 3 => {
                     cap = (cap as f64 * 0.7) as u32;
-                    notes.push(format!(
-                        "first pass was {:.1} MB, over the {mb} MB limit; trying again smaller",
-                        size as f64 / 1e6
-                    ));
+                    notes.push(format!("first pass was {:.1} MB, over the {mb} MB limit; trying again smaller", size as f64 / 1e6));
                 }
-                Some(mb) if size as f64 > mb * 1_000_000.0 => {
-                    bail!("could not get the video under {mb} MB")
-                }
+                Some(mb) if size as f64 > mb * 1_000_000.0 => bail!("could not get the video under {mb} MB"),
                 _ => break,
             }
         }
         std::fs::rename(&part, out).with_context(|| format!("writing {}", out.display()))?;
-        let secs = probe_file(&tools.ffprobe, out)
-            .map(|p| p.duration)
-            .unwrap_or(total);
-        Ok(Rendered {
-            out: out.to_path_buf(),
-            secs,
-            bytes: size,
-            width: p.width,
-            height: p.height,
-            max_mb,
-            notes,
-        })
+        let secs = probe_file(&tools.ffprobe, out).map(|p| p.duration).unwrap_or(total);
+        Ok(Rendered { out: out.to_path_buf(), secs, bytes: size, width: p.width, height: p.height, max_mb, notes })
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     result
@@ -429,18 +324,8 @@ pub fn render(
 
 pub fn summary(r: &Rendered) -> String {
     let mb = r.bytes as f64 / 1e6;
-    let lim = r
-        .max_mb
-        .map(|m| format!(" (limit {m} MB)"))
-        .unwrap_or_default();
-    format!(
-        "{}\n{:.1} s, {}x{}, {:.1} MB{lim}",
-        r.out.display(),
-        r.secs,
-        r.width,
-        r.height,
-        mb
-    )
+    let lim = r.max_mb.map(|m| format!(" (limit {m} MB)")).unwrap_or_default();
+    format!("{}\n{:.1} s, {}x{}, {:.1} MB{lim}", r.out.display(), r.secs, r.width, r.height, mb)
 }
 
 // ---------- command ----------
@@ -451,23 +336,11 @@ fn stamp() -> String {
 
 fn flight_of_picks(p: &Path) -> PathBuf {
     // <flight>/.dji-offload/picks.json
-    p.parent()
-        .and_then(|d| {
-            if d.file_name().is_some_and(|n| n == ".dji-offload") {
-                d.parent()
-            } else {
-                None
-            }
-        })
-        .or_else(|| p.parent())
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf()
+    p.parent().and_then(|d| if d.file_name().is_some_and(|n| n == ".dji-offload") { d.parent() } else { None }).or_else(|| p.parent()).unwrap_or_else(|| Path::new(".")).to_path_buf()
 }
 
 fn lut_of(cfg: &Config) -> Option<PathBuf> {
-    (!cfg.dlogm_lut.is_empty())
-        .then(|| PathBuf::from(&cfg.dlogm_lut))
-        .filter(|p| p.is_file())
+    (!cfg.dlogm_lut.is_empty()).then(|| PathBuf::from(&cfg.dlogm_lut)).filter(|p| p.is_file())
 }
 
 fn index_for(flight: &Path, cfg: &Config) -> crate::shots::ShotIndex {
@@ -476,10 +349,7 @@ fn index_for(flight: &Path, cfg: &Config) -> crate::shots::ShotIndex {
         return i;
     }
     eprintln!("indexing the flight (no shot index yet)...");
-    let logs = crate::pointing::LogLookup::open(
-        &crate::logs::Paths::from_config(cfg).decoded_dir(),
-        cfg.log_utc_offset_minutes,
-    );
+    let logs = crate::pointing::LogLookup::open(&crate::logs::Paths::from_config(cfg).decoded_dir(), cfg.log_utc_offset_minutes);
     let o = crate::shots::IndexOpts {
         logs: (!logs.is_empty()).then_some(&logs),
         aim: None,
@@ -501,13 +371,7 @@ pub fn run(a: Args, cfg: &Config) -> Result<()> {
     }
     let pr_name = a.preset.clone();
     let (mut plan, flight, default_name) = if let Some(pf) = &a.plan {
-        (
-            Plan::load(pf)?,
-            None,
-            pf.file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "cut".into()),
-        )
+        (Plan::load(pf)?, None, pf.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "cut".into()))
     } else {
         let pr = plan::preset(pr_name.as_deref().unwrap_or("gbp30"), a.four_k)?;
         let (flight, picks) = if let Some(f) = &a.auto {
@@ -516,17 +380,10 @@ pub fn run(a: Args, cfg: &Config) -> Result<()> {
                 picks::Picks::load(&existing)?
             } else {
                 let idx = index_for(f, cfg);
-                let name = f
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
+                let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let p = picks::heuristic_picks(&name, &idx);
                 let path = p.save(f)?;
-                eprintln!(
-                    "no picks.json yet; chose shots by simple rules and saved {}",
-                    path.display()
-                );
+                eprintln!("no picks.json yet; chose shots by simple rules and saved {}", path.display());
                 p
             };
             (f.clone(), picks)

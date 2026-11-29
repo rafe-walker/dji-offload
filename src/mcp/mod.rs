@@ -50,9 +50,7 @@ pub type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
 /// Write one message as one line and flush it.
 pub fn send(out: &Out, msg: &Value) {
-    let Ok(mut line) = serde_json::to_string(msg) else {
-        return;
-    };
+    let Ok(mut line) = serde_json::to_string(msg) else { return };
     line.push('\n');
     if let Ok(mut w) = out.lock() {
         let _ = w.write_all(line.as_bytes());
@@ -73,21 +71,14 @@ const HEARTBEAT: Duration = Duration::from_secs(3);
 
 impl Progress {
     pub fn new(token: Option<Value>, out: Out) -> Progress {
-        Progress {
-            token,
-            out,
-            counter: AtomicU64::new(0),
-        }
+        Progress { token, out, counter: AtomicU64::new(0) }
     }
 
     /// One progress notification (the number only ever goes up, as the spec requires).
     pub fn note(&self, message: &str) {
         if let Some(t) = &self.token {
             let n = self.counter.fetch_add(1, Ordering::SeqCst) + 1;
-            send(
-                &self.out,
-                &json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": t, "progress": n, "message": message}}),
-            );
+            send(&self.out, &json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": t, "progress": n, "message": message}}));
         }
     }
 
@@ -107,10 +98,7 @@ impl Progress {
                     waited += Duration::from_millis(100);
                     if waited >= HEARTBEAT && !done.load(Ordering::SeqCst) {
                         waited = Duration::ZERO;
-                        self.note(&format!(
-                            "{label}: still working ({} s)",
-                            started.elapsed().as_secs()
-                        ));
+                        self.note(&format!("{label}: still working ({} s)", started.elapsed().as_secs()));
                     }
                 }
             });
@@ -140,11 +128,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(ctx: Ctx, out: Out) -> Server {
-        Server {
-            ctx,
-            out,
-            initialized: false,
-        }
+        Server { ctx, out, initialized: false }
     }
 
     /// Handle one line. Returns the reply to send, if any (notifications and
@@ -152,48 +136,26 @@ impl Server {
     pub fn handle_line(&mut self, line: &str) -> Option<Value> {
         let v: Value = match serde_json::from_str(line) {
             Ok(v) => v,
-            Err(e) => {
-                return Some(error_reply(
-                    Value::Null,
-                    PARSE_ERROR,
-                    &format!("Parse error: {e}"),
-                ));
-            }
+            Err(e) => return Some(error_reply(Value::Null, PARSE_ERROR, &format!("Parse error: {e}"))),
         };
         let Some(obj) = v.as_object() else {
-            let msg = if v.is_array() {
-                "Invalid Request: batches are not supported; send one message per line"
-            } else {
-                "Invalid Request: a message must be a JSON object"
-            };
+            let msg = if v.is_array() { "Invalid Request: batches are not supported; send one message per line" } else { "Invalid Request: a message must be a JSON object" };
             return Some(error_reply(Value::Null, INVALID_REQUEST, msg));
         };
         let id = obj.get("id").cloned();
         let id_ok = matches!(id, None | Some(Value::String(_)) | Some(Value::Number(_)));
         if !id_ok {
-            return Some(error_reply(
-                Value::Null,
-                INVALID_REQUEST,
-                "Invalid Request: id must be a string or a number",
-            ));
+            return Some(error_reply(Value::Null, INVALID_REQUEST, "Invalid Request: id must be a string or a number"));
         }
         if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-            return Some(error_reply(
-                id.unwrap_or(Value::Null),
-                INVALID_REQUEST,
-                "Invalid Request: jsonrpc must be \"2.0\"",
-            ));
+            return Some(error_reply(id.unwrap_or(Value::Null), INVALID_REQUEST, "Invalid Request: jsonrpc must be \"2.0\""));
         }
         let Some(method) = obj.get("method").and_then(Value::as_str) else {
             // A response to something we sent (we send no requests); ignore it.
             if id.is_some() && (obj.contains_key("result") || obj.contains_key("error")) {
                 return None;
             }
-            return Some(error_reply(
-                id.unwrap_or(Value::Null),
-                INVALID_REQUEST,
-                "Invalid Request: no method",
-            ));
+            return Some(error_reply(id.unwrap_or(Value::Null), INVALID_REQUEST, "Invalid Request: no method"));
         };
         let params = obj.get("params").cloned().unwrap_or(Value::Null);
         let Some(id) = id else {
@@ -209,18 +171,11 @@ impl Server {
         })
     }
 
-    fn dispatch(
-        &mut self,
-        method: &str,
-        params: &Value,
-    ) -> std::result::Result<Value, (i64, String)> {
+    fn dispatch(&mut self, method: &str, params: &Value) -> std::result::Result<Value, (i64, String)> {
         match method {
             "ping" => Ok(json!({})),
             "initialize" => self.initialize(params),
-            _ if !self.initialized => Err((
-                NOT_INITIALIZED,
-                "Server not initialized: send initialize first".into(),
-            )),
+            _ if !self.initialized => Err((NOT_INITIALIZED, "Server not initialized: send initialize first".into())),
             "tools/list" => Ok(json!({"tools": tools::definitions()})),
             "tools/call" => self.call(params),
             _ => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
@@ -229,16 +184,9 @@ impl Server {
 
     fn initialize(&mut self, params: &Value) -> std::result::Result<Value, (i64, String)> {
         let Some(asked) = params.get("protocolVersion").and_then(Value::as_str) else {
-            return Err((
-                INVALID_PARAMS,
-                "Invalid params: protocolVersion (a string) is required".into(),
-            ));
+            return Err((INVALID_PARAMS, "Invalid params: protocolVersion (a string) is required".into()));
         };
-        let version = if SUPPORTED.contains(&asked) {
-            asked
-        } else {
-            LATEST
-        };
+        let version = if SUPPORTED.contains(&asked) { asked } else { LATEST };
         // Some clients skip the `initialized` notification; be forgiving and
         // serve once initialize has been answered.
         self.initialized = true;
@@ -252,39 +200,24 @@ impl Server {
 
     fn call(&mut self, params: &Value) -> std::result::Result<Value, (i64, String)> {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
-            return Err((
-                INVALID_PARAMS,
-                "Invalid params: name (a string) is required".into(),
-            ));
+            return Err((INVALID_PARAMS, "Invalid params: name (a string) is required".into()));
         };
         let args = match params.get("arguments") {
             None | Some(Value::Null) => json!({}),
             Some(a) if a.is_object() => a.clone(),
-            Some(_) => {
-                return Err((
-                    INVALID_PARAMS,
-                    "Invalid params: arguments must be an object".into(),
-                ));
-            }
+            Some(_) => return Err((INVALID_PARAMS, "Invalid params: arguments must be an object".into())),
         };
         let Some(tool) = tools::find(name) else {
             return Err((INVALID_PARAMS, format!("Unknown tool: {name}")));
         };
-        let token = params
-            .pointer("/_meta/progressToken")
-            .filter(|t| t.is_string() || t.is_number())
-            .cloned();
+        let token = params.pointer("/_meta/progressToken").filter(|t| t.is_string() || t.is_number()).cloned();
         let progress = Progress::new(token, self.out.clone());
         // Problems with the arguments or with the work itself are tool
         // errors (isError), so the model can read them and try again.
-        let outcome = tools::validate_args(&tool.schema(), &args)
-            .map_err(anyhow::Error::msg)
-            .and_then(|()| (tool.run)(&self.ctx, &args, &progress));
+        let outcome = tools::validate_args(&tool.schema(), &args).map_err(anyhow::Error::msg).and_then(|()| (tool.run)(&self.ctx, &args, &progress));
         Ok(match outcome {
             Ok(content) => json!({"content": content, "isError": false}),
-            Err(e) => {
-                json!({"content": [{"type": "text", "text": format!("{e:#}")}], "isError": true})
-            }
+            Err(e) => json!({"content": [{"type": "text", "text": format!("{e:#}")}], "isError": true}),
         })
     }
 }
@@ -344,16 +277,10 @@ pub fn run_cmd(print_config: bool, roots: Vec<PathBuf>) -> Result<()> {
             bail!("--root {} is not a folder", r.display());
         }
     }
-    let ctx = Ctx {
-        cfg: None,
-        extra_roots: roots,
-    };
+    let ctx = Ctx { cfg: None, extra_roots: roots };
     let stdin = io::stdin();
     let out: Out = Arc::new(Mutex::new(Box::new(io::stdout())));
-    eprintln!(
-        "dji-offload MCP server {} ready on stdio (protocol {LATEST})",
-        env!("CARGO_PKG_VERSION")
-    );
+    eprintln!("dji-offload MCP server {} ready on stdio (protocol {LATEST})", env!("CARGO_PKG_VERSION"));
     serve(ctx, stdin.lock(), out)?;
     Ok(())
 }

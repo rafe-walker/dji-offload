@@ -18,10 +18,7 @@ pub const NIGHTLY_LABEL: &str = "io.github.rafe-walker.dji-offload.nightly";
 
 /// Escape text for use inside an AppleScript string literal.
 pub fn applescript_escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', " ")
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', " ")
 }
 
 pub fn notify(title: &str, message: &str) {
@@ -67,19 +64,13 @@ pub fn eject(mount: &Path) -> Result<()> {
     }
     let out = Command::new("diskutil").arg("eject").arg(mount).output()?;
     if !out.status.success() {
-        bail!(
-            "diskutil eject: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        bail!("diskutil eject: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
 }
 
 fn plist_for(label: &str) -> Result<PathBuf> {
-    Ok(dirs::home_dir()
-        .context("no home")?
-        .join("Library/LaunchAgents")
-        .join(format!("{label}.plist")))
+    Ok(dirs::home_dir().context("no home")?.join("Library/LaunchAgents").join(format!("{label}.plist")))
 }
 
 fn agent_plist() -> Result<PathBuf> {
@@ -110,16 +101,11 @@ fn install_binary(state: &Path) -> Result<PathBuf> {
 }
 
 fn log_path() -> Result<PathBuf> {
-    Ok(dirs::home_dir()
-        .context("no home")?
-        .join("Library/Logs/dji-offload.log"))
+    Ok(dirs::home_dir().context("no home")?.join("Library/Logs/dji-offload.log"))
 }
 
 fn plist_text(label: &str, bin: &Path, args: &[&str], keys: &str) -> Result<String> {
-    let args: String = args
-        .iter()
-        .map(|a| format!("\n    <string>{a}</string>"))
-        .collect();
+    let args: String = args.iter().map(|a| format!("\n    <string>{a}</string>")).collect();
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -149,19 +135,10 @@ fn write_agent(label: &str, text: &str, start: bool) -> Result<PathBuf> {
     fs::write(&path, text)?;
     if start && cfg!(target_os = "macos") {
         let domain = format!("gui/{}", uid());
-        let _ = Command::new("launchctl")
-            .args(["bootout", &domain])
-            .arg(&path)
-            .output();
-        let out = Command::new("launchctl")
-            .args(["bootstrap", &domain])
-            .arg(&path)
-            .output()?;
+        let _ = Command::new("launchctl").args(["bootout", &domain]).arg(&path).output();
+        let out = Command::new("launchctl").args(["bootstrap", &domain]).arg(&path).output()?;
         if !out.status.success() {
-            bail!(
-                "launchctl bootstrap: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
+            bail!("launchctl bootstrap: {}", String::from_utf8_lossy(&out.stderr).trim());
         }
     }
     Ok(path)
@@ -174,10 +151,7 @@ fn remove_agent(label: &str, stop: bool) -> Result<()> {
     let path = plist_for(label)?;
     if stop && cfg!(target_os = "macos") {
         let domain = format!("gui/{}", uid());
-        let _ = Command::new("launchctl")
-            .args(["bootout", &domain])
-            .arg(&path)
-            .output();
+        let _ = Command::new("launchctl").args(["bootout", &domain]).arg(&path).output();
     }
     if path.exists() {
         fs::remove_file(&path)?;
@@ -196,11 +170,7 @@ pub fn running_as(label: &str) -> bool {
 pub fn install(state: &Path) -> Result<PathBuf> {
     let bin = install_binary(state)?;
     let keys = "  <key>StartOnMount</key><true/>\n  <key>RunAtLoad</key><false/>";
-    let path = write_agent(
-        LABEL,
-        &plist_text(LABEL, &bin, &["run", "--auto"], keys)?,
-        true,
-    )?;
+    let path = write_agent(LABEL, &plist_text(LABEL, &bin, &["run", "--auto"], keys)?, true)?;
     remove_agent(MENUBAR_LABEL, !running_as(MENUBAR_LABEL))?;
     Ok(path)
 }
@@ -223,19 +193,12 @@ pub fn install_menubar(state: &Path, start: bool) -> Result<PathBuf> {
     if me != bin
         && let Err(why) = bundle::sign(&app)
     {
-        eprintln!(
-            "warning: could not sign {} ({why}); it runs unsigned",
-            app.display()
-        );
+        eprintln!("warning: could not sign {} ({why}); it runs unsigned", app.display());
     }
     println!("App: {}", app.display());
     remove_agent(LABEL, true)?;
     let keys = "  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key>\n  <dict><key>SuccessfulExit</key><false/></dict>\n  <key>LimitLoadToSessionType</key><string>Aqua</string>";
-    write_agent(
-        MENUBAR_LABEL,
-        &plist_text(MENUBAR_LABEL, &bin, &["menubar"], keys)?,
-        start,
-    )
+    write_agent(MENUBAR_LABEL, &plist_text(MENUBAR_LABEL, &bin, &["menubar"], keys)?, start)
 }
 
 /// Remove both agents (a running menu-bar app quits) and the app bundle.
@@ -246,9 +209,7 @@ pub fn uninstall() -> Result<()> {
     let home = dirs::home_dir().context("no home")?;
     // The agents are gone either way; a bundle we cannot delete is a warning.
     match bundle::remove(&bundle::candidate_dirs(&home)) {
-        Ok(gone) => gone
-            .iter()
-            .for_each(|app| println!("Removed {}", app.display())),
+        Ok(gone) => gone.iter().for_each(|app| println!("Removed {}", app.display())),
         Err(e) => eprintln!("warning: {e:#}"),
     }
     Ok(())
@@ -266,9 +227,7 @@ pub fn parse_at(s: &str) -> Result<(u32, u32)> {
 }
 
 fn nightly_log_path() -> Result<PathBuf> {
-    Ok(dirs::home_dir()
-        .context("no home")?
-        .join("Library/Logs/dji-offload-nightly.log"))
+    Ok(dirs::home_dir().context("no home")?.join("Library/Logs/dji-offload-nightly.log"))
 }
 
 /// The nightly agent's plist: `dji-offload nightly` every day at `hour:minute`
@@ -308,11 +267,7 @@ pub fn nightly_plist_text(bin: &Path, hour: u32, minute: u32, log: &Path) -> Str
 pub fn install_nightly(state: &Path, at: &str) -> Result<PathBuf> {
     let (h, m) = parse_at(at)?;
     let bin = install_binary(state)?;
-    write_agent(
-        NIGHTLY_LABEL,
-        &nightly_plist_text(&bin, h, m, &nightly_log_path()?),
-        true,
-    )
+    write_agent(NIGHTLY_LABEL, &nightly_plist_text(&bin, h, m, &nightly_log_path()?), true)
 }
 
 /// Remove only the nightly agent.
@@ -321,9 +276,7 @@ pub fn uninstall_nightly() -> Result<()> {
 }
 
 pub fn nightly_installed() -> bool {
-    plist_for(NIGHTLY_LABEL)
-        .map(|p| p.exists())
-        .unwrap_or(false)
+    plist_for(NIGHTLY_LABEL).map(|p| p.exists()).unwrap_or(false)
 }
 
 /// The `StartOnMount` agent (`run --auto` on every mount) is installed.
@@ -333,9 +286,7 @@ pub fn installed() -> bool {
 
 /// The menu-bar app starts at login.
 pub fn menubar_installed() -> bool {
-    plist_for(MENUBAR_LABEL)
-        .map(|p| p.exists())
-        .unwrap_or(false)
+    plist_for(MENUBAR_LABEL).map(|p| p.exists()).unwrap_or(false)
 }
 
 /// `~/.local/bin/dji-offload` -> the installed binary, so `dji-offload` works
@@ -351,19 +302,10 @@ pub fn add_shortcut(bin: &Path) -> Result<PathBuf> {
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink(bin, &link).context("creating the shortcut")?;
-    let mentioned = [
-        ".zshrc",
-        ".zprofile",
-        ".bash_profile",
-        ".bashrc",
-        ".profile",
-    ]
-    .iter()
-    .filter_map(|f| fs::read_to_string(home.join(f)).ok())
-    .any(|t| {
-        t.lines()
-            .any(|l| !l.trim_start().starts_with('#') && l.contains(".local/bin"))
-    });
+    let mentioned = [".zshrc", ".zprofile", ".bash_profile", ".bashrc", ".profile"]
+        .iter()
+        .filter_map(|f| fs::read_to_string(home.join(f)).ok())
+        .any(|t| t.lines().any(|l| !l.trim_start().starts_with('#') && l.contains(".local/bin")));
     if !mentioned {
         let mut text = fs::read_to_string(home.join(".zprofile")).unwrap_or_default();
         if !text.is_empty() && !text.ends_with('\n') {
@@ -377,16 +319,11 @@ pub fn add_shortcut(bin: &Path) -> Result<PathBuf> {
 
 /// Remove the shortcut if it points at our binary.
 pub fn remove_shortcut() -> Result<()> {
-    let link = dirs::home_dir()
-        .context("no home")?
-        .join(".local/bin/dji-offload");
+    let link = dirs::home_dir().context("no home")?.join(".local/bin/dji-offload");
     if let Ok(target) = fs::read_link(&link)
-        && target
-            .to_string_lossy()
-            .contains("dji-offload/bin/dji-offload")
-    {
-        fs::remove_file(&link)?;
-    }
+        && target.to_string_lossy().contains("dji-offload/bin/dji-offload") {
+            fs::remove_file(&link)?;
+        }
     Ok(())
 }
 
@@ -411,23 +348,11 @@ mod agent_tests {
     #[test]
     fn the_two_agents_differ_as_intended() {
         let bin = Path::new("/x/bin/dji-offload");
-        let mount = plist_text(
-            LABEL,
-            bin,
-            &["run", "--auto"],
-            "  <key>StartOnMount</key><true/>",
-        )
-        .unwrap();
-        assert!(
-            mount.contains("<string>run</string>\n    <string>--auto</string>")
-                && mount.contains("StartOnMount")
-        );
+        let mount = plist_text(LABEL, bin, &["run", "--auto"], "  <key>StartOnMount</key><true/>").unwrap();
+        assert!(mount.contains("<string>run</string>\n    <string>--auto</string>") && mount.contains("StartOnMount"));
         let keys = "  <key>RunAtLoad</key><true/>";
         let mb = plist_text(MENUBAR_LABEL, bin, &["menubar"], keys).unwrap();
-        assert!(
-            mb.contains(&format!("<string>{MENUBAR_LABEL}</string>"))
-                && mb.contains("<string>menubar</string>")
-        );
+        assert!(mb.contains(&format!("<string>{MENUBAR_LABEL}</string>")) && mb.contains("<string>menubar</string>"));
         assert!(!mb.contains("StartOnMount"));
         assert_ne!(plist_for(LABEL).unwrap(), plist_for(MENUBAR_LABEL).unwrap());
     }
@@ -439,12 +364,7 @@ mod nightly_tests {
 
     #[test]
     fn nightly_plist_is_stable() {
-        let text = nightly_plist_text(
-            Path::new("/Users/x/Library/Application Support/dji-offload/bin/dji-offload"),
-            2,
-            30,
-            Path::new("/Users/x/Library/Logs/dji-offload-nightly.log"),
-        );
+        let text = nightly_plist_text(Path::new("/Users/x/Library/Application Support/dji-offload/bin/dji-offload"), 2, 30, Path::new("/Users/x/Library/Logs/dji-offload-nightly.log"));
         let want = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

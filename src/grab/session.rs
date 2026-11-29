@@ -83,44 +83,26 @@ impl Session {
 
     /// The live grab within [`DUP_FRAMES`] of frame `n` of `clip`, if any.
     pub fn dup_of(&self, clip: usize, n: u64) -> Option<u64> {
-        self.grabs
-            .iter()
-            .find(|g| {
-                g.clip == clip
-                    && matches!(g.state, State::Saving | State::Saved)
-                    && g.n.abs_diff(n) <= DUP_FRAMES
-            })
-            .map(|g| g.gid)
+        self.grabs.iter().find(|g| g.clip == clip && matches!(g.state, State::Saving | State::Saved) && g.n.abs_diff(n) <= DUP_FRAMES).map(|g| g.gid)
     }
 
     /// A path no live or removed grab of this session uses.
     pub fn taken(&self, p: &Path) -> bool {
-        self.grabs
-            .iter()
-            .any(|g| g.path == p && g.state != State::Failed)
+        self.grabs.iter().any(|g| g.path == p && g.state != State::Failed)
     }
 
     /// A new grab being saved to `path`.
     pub fn begin(&mut self, clip: usize, n: u64, path: PathBuf) -> u64 {
         self.next += 1;
         let gid = self.next;
-        self.grabs.push(Grab {
-            gid,
-            clip,
-            n,
-            path,
-            state: State::Saving,
-            remove_when_saved: false,
-        });
+        self.grabs.push(Grab { gid, clip, n, path, state: State::Saving, remove_when_saved: false });
         self.undo.push(Action::Grabbed(gid));
         gid
     }
 
     /// The file is written. Returns a change when it was removed meanwhile.
     pub fn saved(&mut self, gid: u64) -> Result<Option<Change>> {
-        let Some(g) = self.get(gid) else {
-            return Ok(None);
-        };
+        let Some(g) = self.get(gid) else { return Ok(None) };
         if g.remove_when_saved {
             g.remove_when_saved = false;
             g.state = State::Removed;
@@ -141,9 +123,7 @@ impl Session {
     }
 
     fn take_out(&mut self, gid: u64) -> Result<Option<Change>> {
-        let Some(g) = self.get(gid) else {
-            return Ok(None);
-        };
+        let Some(g) = self.get(gid) else { return Ok(None) };
         match g.state {
             State::Saved => {
                 put_away(&g.path)?;
@@ -160,18 +140,12 @@ impl Session {
 
     /// The newest still in the tray.
     pub fn last_live(&self) -> Option<u64> {
-        self.grabs
-            .iter()
-            .rev()
-            .find(|g| matches!(g.state, State::Saving | State::Saved))
-            .map(|g| g.gid)
+        self.grabs.iter().rev().find(|g| matches!(g.state, State::Saving | State::Saved)).map(|g| g.gid)
     }
 
     /// ⌫ on `gid` (or the newest still).
     pub fn remove(&mut self, gid: Option<u64>) -> Result<Option<Change>> {
-        let Some(gid) = gid.or_else(|| self.last_live()) else {
-            return Ok(None);
-        };
+        let Some(gid) = gid.or_else(|| self.last_live()) else { return Ok(None) };
         let c = self.take_out(gid)?;
         if c.is_some() {
             self.undo.push(Action::Removed(gid));
@@ -210,10 +184,7 @@ impl Session {
 
     /// Stills in the tray.
     pub fn live(&self) -> usize {
-        self.grabs
-            .iter()
-            .filter(|g| matches!(g.state, State::Saving | State::Saved))
-            .count()
+        self.grabs.iter().filter(|g| matches!(g.state, State::Saving | State::Saved)).count()
     }
 }
 
@@ -298,9 +269,6 @@ mod tests {
         assert!(s.taken(&d.path().join("a.jpg")));
         // undo skips the failed one and takes back a
         assert_eq!(s.undo().unwrap(), Some(Change::Removed(a)));
-        assert_eq!(
-            removed_path(Path::new("/x/Stills/a.jpg")),
-            Path::new("/x/Stills/.removed/a.jpg")
-        );
+        assert_eq!(removed_path(Path::new("/x/Stills/a.jpg")), Path::new("/x/Stills/.removed/a.jpg"));
     }
 }

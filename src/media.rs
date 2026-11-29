@@ -58,9 +58,7 @@ pub fn scan(volume: &Path, skip_ext: &[String]) -> Result<Vec<MediaFile>> {
 }
 
 fn walk(dir: &Path, skip_ext: &[String], out: &mut Vec<MediaFile>) -> Result<()> {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return Ok(());
-    };
+    let Ok(rd) = fs::read_dir(dir) else { return Ok(()) };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
@@ -91,22 +89,14 @@ fn walk(dir: &Path, skip_ext: &[String], out: &mut Vec<MediaFile>) -> Result<()>
                     .map(|t| chrono::DateTime::<chrono::Local>::from(t).naive_local())
             })
             .unwrap_or_default();
-        out.push(MediaFile {
-            path,
-            name,
-            size: meta.len(),
-            taken,
-            ext,
-        });
+        out.push(MediaFile { path, name, size: meta.len(), taken, ext });
     }
     Ok(())
 }
 
 fn read_exif(path: &Path) -> Option<exif::Exif> {
     let file = fs::File::open(path).ok()?;
-    exif::Reader::new()
-        .read_from_container(&mut BufReader::new(file))
-        .ok()
+    exif::Reader::new().read_from_container(&mut BufReader::new(file)).ok()
 }
 
 fn exif_time(path: &Path) -> Option<NaiveDateTime> {
@@ -139,22 +129,13 @@ fn exif_gps(path: &Path) -> Option<(f64, f64)> {
     let ex = read_exif(path)?;
     let coord = |tag, reftag| -> Option<f64> {
         let f = ex.get_field(tag, exif::In::PRIMARY)?;
-        let exif::Value::Rational(ref v) = f.value else {
-            return None;
-        };
+        let exif::Value::Rational(ref v) = f.value else { return None };
         if v.len() < 3 {
             return None;
         }
         let deg = v[0].to_f64() + v[1].to_f64() / 60.0 + v[2].to_f64() / 3600.0;
-        let r = ex
-            .get_field(reftag, exif::In::PRIMARY)?
-            .display_value()
-            .to_string();
-        Some(if r.contains('S') || r.contains('W') {
-            -deg
-        } else {
-            deg
-        })
+        let r = ex.get_field(reftag, exif::In::PRIMARY)?.display_value().to_string();
+        Some(if r.contains('S') || r.contains('W') { -deg } else { deg })
     };
     let lat = coord(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef)?;
     let lon = coord(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef)?;
@@ -172,10 +153,9 @@ pub fn srt_gps(path: &Path) -> Option<(f64, f64)> {
         let lat = field(&line, "latitude");
         let lon = field(&line, "longitude");
         if let (Some(lat), Some(lon)) = (lat, lon)
-            && (lat != 0.0 || lon != 0.0)
-        {
-            return Some((lat, lon));
-        }
+            && (lat != 0.0 || lon != 0.0) {
+                return Some((lat, lon));
+            }
     }
     None
 }

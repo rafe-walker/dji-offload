@@ -22,11 +22,8 @@ pub fn api_key() -> Result<String> {
             return Ok(k);
         }
     }
-    let out = Command::new("security")
-        .args(["find-generic-password", "-s", SERVICE, "-w"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
+    let out =
+        Command::new("security").args(["find-generic-password", "-s", SERVICE, "-w"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
     if let Ok(o) = out
         && o.status.success()
     {
@@ -49,10 +46,7 @@ pub enum KeyState {
 /// Whether a key is available. The value is read (so a locked keychain shows up)
 /// but its output is captured and dropped, never printed.
 pub fn key_state() -> KeyState {
-    if std::env::var(ENV)
-        .map(|k| !k.trim().is_empty())
-        .unwrap_or(false)
-    {
+    if std::env::var(ENV).map(|k| !k.trim().is_empty()).unwrap_or(false) {
         return KeyState::Found;
     }
     // Without -w, `security` prints attributes only, never the password.
@@ -75,11 +69,7 @@ pub fn key_state() -> KeyState {
         .output()
         .map(|o| o.status.success() && !o.stdout.iter().all(|b| b.is_ascii_whitespace()))
         .unwrap_or(false);
-    if readable {
-        KeyState::Found
-    } else {
-        KeyState::Locked
-    }
+    if readable { KeyState::Found } else { KeyState::Locked }
 }
 
 /// Check a pasted key without ever echoing it back.
@@ -115,16 +105,7 @@ pub fn set_key_from_stdin() -> Result<()> {
 fn store(key: &str) -> Result<()> {
     // The key goes to `security` as its -w value; it is never passed to this program as an argument.
     let st = Command::new("security")
-        .args([
-            "add-generic-password",
-            "-U",
-            "-s",
-            SERVICE,
-            "-a",
-            ACCOUNT,
-            "-w",
-            key,
-        ])
+        .args(["add-generic-password", "-U", "-s", SERVICE, "-a", ACCOUNT, "-w", key])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

@@ -81,18 +81,13 @@ pub fn parse_clock(s: &str) -> Option<NaiveTime> {
 }
 
 const STOP: [&str; 20] = [
-    "the", "a", "an", "of", "with", "and", "shot", "shots", "clip", "clips", "toward", "towards",
-    "over", "in", "at", "show", "me", "find", "best", "some",
+    "the", "a", "an", "of", "with", "and", "shot", "shots", "clip", "clips", "toward", "towards", "over", "in", "at", "show", "me", "find", "best", "some",
 ];
 
 /// Read a free-text query into a filter (merged into `f`). Unknown words are
 /// an error, so a typo is never silently ignored.
 pub fn parse_query(q: &str, f: &mut Filter) -> Result<()> {
-    let words: Vec<String> = q
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|w| !w.is_empty())
-        .map(|w| w.to_ascii_lowercase())
-        .collect();
+    let words: Vec<String> = q.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).map(|w| w.to_ascii_lowercase()).collect();
     let mut i = 0;
     let mut unknown = Vec::new();
     while i < words.len() {
@@ -120,8 +115,7 @@ pub fn parse_query(q: &str, f: &mut Filter) -> Result<()> {
                     Some(ap @ ("pm" | "am")) => (format!("{n}{ap}"), 3),
                     _ => (n.to_string(), 2),
                 };
-                let t = parse_clock(&txt)
-                    .ok_or_else(|| anyhow::anyhow!("`{w} {txt}`: give a time like 4pm or 16:30"))?;
+                let t = parse_clock(&txt).ok_or_else(|| anyhow::anyhow!("`{w} {txt}`: give a time like 4pm or 16:30"))?;
                 if w == "after" {
                     f.after = Some(t);
                 } else {
@@ -154,8 +148,7 @@ pub fn parse_query(q: &str, f: &mut Filter) -> Result<()> {
                     f.lit.push(l);
                 } else if let Some(l) = Light::parse(w) {
                     f.light.push(l);
-                } else if let Some(n) = w.strip_prefix("top").and_then(|n| n.parse::<usize>().ok())
-                {
+                } else if let Some(n) = w.strip_prefix("top").and_then(|n| n.parse::<usize>().ok()) {
                     f.top = Some(n);
                 } else {
                     unknown.push(w.to_string());
@@ -168,25 +161,15 @@ pub fn parse_query(q: &str, f: &mut Filter) -> Result<()> {
         bail!(
             "did not understand {} in the query. Words that work: a move ({}), a light (golden hour, blue hour, daylight, harsh), \
              backlit/side-lit/front-lit, smooth/smoothest, target/house, parcel, after 4pm, before 10:30, morning, afternoon",
-            unknown
-                .iter()
-                .map(|w| format!("`{w}`"))
-                .collect::<Vec<_>>()
-                .join(", "),
-            super::ALL_MOVES
-                .iter()
-                .map(|m| m.label())
-                .collect::<Vec<_>>()
-                .join(", ")
+            unknown.iter().map(|w| format!("`{w}`")).collect::<Vec<_>>().join(", "),
+            super::ALL_MOVES.iter().map(|m| m.label()).collect::<Vec<_>>().join(", ")
         );
     }
     Ok(())
 }
 
 fn time_of(s: &Shot) -> Option<NaiveTime> {
-    NaiveDateTime::parse_from_str(s.start_local.as_deref()?, "%Y-%m-%d %H:%M:%S")
-        .ok()
-        .map(|t| t.time())
+    NaiveDateTime::parse_from_str(s.start_local.as_deref()?, "%Y-%m-%d %H:%M:%S").ok().map(|t| t.time())
 }
 
 impl Filter {
@@ -230,12 +213,7 @@ impl Filter {
 
     fn key(&self, s: &Shot) -> f64 {
         match self.sort {
-            Sort::Best => {
-                s.confidence
-                    * s.smoothness.unwrap_or(0.7)
-                    * (0.5 + 0.5 * s.on_target.unwrap_or(0.5))
-                    * (s.dur_s.min(10.0) / 10.0).sqrt()
-            }
+            Sort::Best => s.confidence * s.smoothness.unwrap_or(0.7) * (0.5 + 0.5 * s.on_target.unwrap_or(0.5)) * (s.dur_s.min(10.0) / 10.0).sqrt(),
             Sort::Smooth => s.smoothness.unwrap_or(-1.0),
             Sort::Target => s.on_target.unwrap_or(-1.0),
             Sort::Sharp => s.sharpness.unwrap_or(-1.0),
@@ -262,16 +240,7 @@ mod tests {
     use super::*;
 
     #[allow(clippy::too_many_arguments)]
-    fn shot(
-        id: &str,
-        kind: Move,
-        smooth: f64,
-        light: Light,
-        lit: Lit,
-        target: f64,
-        time: &str,
-        dur: f64,
-    ) -> Shot {
+    fn shot(id: &str, kind: Move, smooth: f64, light: Light, lit: Lit, target: f64, time: &str, dur: f64) -> Shot {
         Shot {
             id: id.into(),
             clip: "c.MP4".into(),
@@ -306,66 +275,12 @@ mod tests {
 
     fn shots() -> Vec<Shot> {
         vec![
-            shot(
-                "0001-01",
-                Move::Takeoff,
-                0.9,
-                Light::Daylight,
-                Lit::SideLit,
-                0.0,
-                "15:00:00",
-                6.0,
-            ),
-            shot(
-                "0001-02",
-                Move::Reveal,
-                0.8,
-                Light::GoldenHour,
-                Lit::Backlit,
-                0.9,
-                "16:41:00",
-                12.0,
-            ),
-            shot(
-                "0001-03",
-                Move::Reveal,
-                0.95,
-                Light::GoldenHour,
-                Lit::Backlit,
-                0.7,
-                "16:43:00",
-                9.0,
-            ),
-            shot(
-                "0002-01",
-                Move::Reveal,
-                0.6,
-                Light::Daylight,
-                Lit::Backlit,
-                0.9,
-                "15:10:00",
-                8.0,
-            ),
-            shot(
-                "0002-02",
-                Move::Orbit,
-                0.9,
-                Light::GoldenHour,
-                Lit::SideLit,
-                1.0,
-                "16:50:00",
-                20.0,
-            ),
-            shot(
-                "0002-03",
-                Move::Transit,
-                0.99,
-                Light::GoldenHour,
-                Lit::FrontLit,
-                0.1,
-                "16:55:00",
-                15.0,
-            ),
+            shot("0001-01", Move::Takeoff, 0.9, Light::Daylight, Lit::SideLit, 0.0, "15:00:00", 6.0),
+            shot("0001-02", Move::Reveal, 0.8, Light::GoldenHour, Lit::Backlit, 0.9, "16:41:00", 12.0),
+            shot("0001-03", Move::Reveal, 0.95, Light::GoldenHour, Lit::Backlit, 0.7, "16:43:00", 9.0),
+            shot("0002-01", Move::Reveal, 0.6, Light::Daylight, Lit::Backlit, 0.9, "15:10:00", 8.0),
+            shot("0002-02", Move::Orbit, 0.9, Light::GoldenHour, Lit::SideLit, 1.0, "16:50:00", 20.0),
+            shot("0002-03", Move::Transit, 0.99, Light::GoldenHour, Lit::FrontLit, 0.1, "16:55:00", 15.0),
         ]
     }
 
@@ -376,51 +291,23 @@ mod tests {
     #[test]
     fn options_filter_and_sort() {
         let all = shots();
-        let f = Filter {
-            moves: vec![Move::Reveal],
-            light: vec![Light::GoldenHour],
-            smooth: Some(0.7),
-            target: true,
-            ..Default::default()
-        };
+        let f = Filter { moves: vec![Move::Reveal], light: vec![Light::GoldenHour], smooth: Some(0.7), target: true, ..Default::default() };
         assert_eq!(ids(&f.apply(all.iter())), vec!["0001-03", "0001-02"]);
-        let f = Filter {
-            moves: vec![Move::Reveal],
-            sort: Sort::Target,
-            ..Default::default()
-        };
-        assert_eq!(
-            ids(&f.apply(all.iter())),
-            vec!["0001-02", "0002-01", "0001-03"]
-        );
-        let f = Filter {
-            sort: Sort::Time,
-            top: Some(2),
-            ..Default::default()
-        };
+        let f = Filter { moves: vec![Move::Reveal], sort: Sort::Target, ..Default::default() };
+        assert_eq!(ids(&f.apply(all.iter())), vec!["0001-02", "0002-01", "0001-03"]);
+        let f = Filter { sort: Sort::Time, top: Some(2), ..Default::default() };
         // take-off left out unless asked for
         assert_eq!(ids(&f.apply(all.iter())), vec!["0001-02", "0001-03"]);
-        let f = Filter {
-            moves: vec![Move::Takeoff],
-            ..Default::default()
-        };
+        let f = Filter { moves: vec![Move::Takeoff], ..Default::default() };
         assert_eq!(ids(&f.apply(all.iter())), vec!["0001-01"]);
-        let f = Filter {
-            min_secs: Some(15.0),
-            sort: Sort::Long,
-            ..Default::default()
-        };
+        let f = Filter { min_secs: Some(15.0), sort: Sort::Long, ..Default::default() };
         assert_eq!(ids(&f.apply(all.iter())), vec!["0002-02", "0002-03"]);
     }
 
     #[test]
     fn plain_words_become_filters() {
         let mut f = Filter::default();
-        parse_query(
-            "the smoothest backlit reveal toward the house, after 4 pm",
-            &mut f,
-        )
-        .unwrap();
+        parse_query("the smoothest backlit reveal toward the house, after 4 pm", &mut f).unwrap();
         assert_eq!(f.moves, vec![Move::Reveal]);
         assert_eq!(f.lit, vec![Lit::Backlit]);
         assert!(f.target);
@@ -430,21 +317,13 @@ mod tests {
 
         let mut f = Filter::default();
         parse_query("golden hour orbit top1", &mut f).unwrap();
-        assert_eq!(
-            (f.light.clone(), f.moves.clone(), f.top),
-            (vec![Light::GoldenHour], vec![Move::Orbit], Some(1))
-        );
+        assert_eq!((f.light.clone(), f.moves.clone(), f.top), (vec![Light::GoldenHour], vec![Move::Orbit], Some(1)));
         let mut f = Filter::default();
         parse_query("top down before 10:30am", &mut f).unwrap();
         assert_eq!(f.moves, vec![Move::TopDown]);
         assert_eq!(f.before, NaiveTime::from_hms_opt(10, 30, 0));
         let mut f = Filter::default();
-        assert!(
-            parse_query("reveal with zoomies", &mut f)
-                .unwrap_err()
-                .to_string()
-                .contains("`zoomies`")
-        );
+        assert!(parse_query("reveal with zoomies", &mut f).unwrap_err().to_string().contains("`zoomies`"));
         assert!(parse_query("after teatime", &mut Filter::default()).is_err());
     }
 

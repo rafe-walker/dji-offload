@@ -28,19 +28,10 @@ pub enum Reply {
 /// understand (it is then ignored, as HTTP allows); `Some(Err)` when it asks
 /// for nothing that exists.
 pub fn parse(header: &str, total: u64) -> Option<Result<(u64, u64), ()>> {
-    let spec = header
-        .trim()
-        .strip_prefix("bytes=")?
-        .split(',')
-        .next()?
-        .trim();
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
     let (a, b) = spec.split_once('-')?;
     let (a, b) = (a.trim(), b.trim());
-    let num = |s: &str| -> Option<u64> {
-        (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
-            .then(|| s.parse().ok())
-            .flatten()
-    };
+    let num = |s: &str| -> Option<u64> { (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.parse().ok()).flatten() };
     if a.is_empty() {
         // bytes=-N: the last N bytes.
         let n = num(b)?;
@@ -66,19 +57,11 @@ pub fn parse(header: &str, total: u64) -> Option<Result<(u64, u64), ()>> {
 pub fn plan(total: u64, header: Option<&str>, cap: u64) -> Reply {
     let cap = cap.max(1);
     match header.and_then(|h| parse(h, total)) {
-        Some(Ok((start, end))) => Reply::Partial {
-            start,
-            end: end.min(start + cap - 1),
-            total,
-        },
+        Some(Ok((start, end))) => Reply::Partial { start, end: end.min(start + cap - 1), total },
         Some(Err(())) => Reply::Unsatisfiable { total },
         None if total <= WHOLE_UP_TO.max(cap) => Reply::Full { total },
         // No range on a big file: start it off; the player asks for the rest.
-        None => Reply::Partial {
-            start: 0,
-            end: cap - 1,
-            total,
-        },
+        None => Reply::Partial { start: 0, end: cap - 1, total },
     }
 }
 
@@ -140,14 +123,7 @@ mod tests {
         assert_eq!(parse("bytes=1000-", 1000), Some(Err(())));
         assert_eq!(parse("bytes=-0", 1000), Some(Err(())));
         assert_eq!(parse("bytes=0-", 0), Some(Err(())));
-        for bad in [
-            "items=0-1",
-            "bytes=a-b",
-            "bytes=5-2",
-            "bytes=",
-            "bytes=+1-2",
-            "bytes=1",
-        ] {
+        for bad in ["items=0-1", "bytes=a-b", "bytes=5-2", "bytes=", "bytes=+1-2", "bytes=1"] {
             assert_eq!(parse(bad, 1000), None, "{bad}");
         }
     }
@@ -156,51 +132,24 @@ mod tests {
     fn replies_are_capped() {
         let total = 100 * 1024 * 1024;
         let r = plan(total, Some("bytes=0-"), MAX_SLICE);
-        assert_eq!(
-            r,
-            Reply::Partial {
-                start: 0,
-                end: MAX_SLICE - 1,
-                total
-            }
-        );
+        assert_eq!(r, Reply::Partial { start: 0, end: MAX_SLICE - 1, total });
         assert_eq!(r.status(), 206);
         assert_eq!(r.span(), (0, MAX_SLICE));
-        assert!(r.headers().contains(&(
-            "Content-Range",
-            format!("bytes 0-{}/{total}", MAX_SLICE - 1)
-        )));
+        assert!(r.headers().contains(&("Content-Range", format!("bytes 0-{}/{total}", MAX_SLICE - 1))));
         // a small range inside the cap is served as asked
         assert_eq!(plan(total, Some("bytes=10-19"), MAX_SLICE).span(), (10, 10));
         // the tail
         let r = plan(total, Some("bytes=-10"), MAX_SLICE);
-        assert_eq!(
-            r,
-            Reply::Partial {
-                start: total - 10,
-                end: total - 1,
-                total
-            }
-        );
+        assert_eq!(r, Reply::Partial { start: total - 10, end: total - 1, total });
         // past the end
         let r = plan(total, Some("bytes=999999999999-"), MAX_SLICE);
         assert_eq!((r.status(), r.span()), (416, (0, 0)));
-        assert!(
-            r.headers()
-                .contains(&("Content-Range", format!("bytes */{total}")))
-        );
+        assert!(r.headers().contains(&("Content-Range", format!("bytes */{total}"))));
         // no range: small files whole, big ones start off with a slice
         assert_eq!(plan(5000, None, MAX_SLICE), Reply::Full { total: 5000 });
-        assert_eq!(
-            plan(5000, Some("lines=1-2"), MAX_SLICE),
-            Reply::Full { total: 5000 }
-        );
+        assert_eq!(plan(5000, Some("lines=1-2"), MAX_SLICE), Reply::Full { total: 5000 });
         assert_eq!(plan(total, None, MAX_SLICE).status(), 206);
-        assert!(
-            plan(5000, None, MAX_SLICE)
-                .headers()
-                .contains(&("Accept-Ranges", "bytes".into()))
-        );
+        assert!(plan(5000, None, MAX_SLICE).headers().contains(&("Accept-Ranges", "bytes".into())));
     }
 
     #[test]

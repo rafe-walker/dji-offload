@@ -67,19 +67,8 @@ pub enum Move {
     Descend,
 }
 
-pub const ALL_MOVES: [Move; 11] = [
-    Move::Takeoff,
-    Move::Landing,
-    Move::Transit,
-    Move::Hover,
-    Move::Orbit,
-    Move::Reveal,
-    Move::PullBack,
-    Move::TopDown,
-    Move::Pan,
-    Move::Climb,
-    Move::Descend,
-];
+pub const ALL_MOVES: [Move; 11] =
+    [Move::Takeoff, Move::Landing, Move::Transit, Move::Hover, Move::Orbit, Move::Reveal, Move::PullBack, Move::TopDown, Move::Pan, Move::Climb, Move::Descend];
 
 impl Move {
     pub fn label(self) -> &'static str {
@@ -100,16 +89,8 @@ impl Move {
 
     /// `orbit`, `pull-back`, `pullback`, `dronie`, `topdown`, `top-down`, `nadir`…
     pub fn parse(s: &str) -> Option<Move> {
-        let k: String = s
-            .to_ascii_lowercase()
-            .chars()
-            .filter(|c| c.is_ascii_alphabetic())
-            .collect();
-        let k = k
-            .strip_suffix('s')
-            .filter(|_| k != "pass")
-            .unwrap_or(&k)
-            .to_string();
+        let k: String = s.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphabetic()).collect();
+        let k = k.strip_suffix('s').filter(|_| k != "pass").unwrap_or(&k).to_string();
         Some(match k.as_str() {
             "takeoff" | "launch" => Move::Takeoff,
             "landing" | "land" => Move::Landing,
@@ -265,8 +246,7 @@ impl ShotIndex {
     pub fn is_current(&self, clips: &[PathBuf]) -> bool {
         self.clips.len() == clips.len()
             && self.clips.iter().zip(clips).all(|(c, p)| {
-                p.file_name().is_some_and(|n| n.to_string_lossy() == c.clip)
-                    && fs::metadata(p).map(|m| m.len()).ok() == Some(c.size)
+                p.file_name().is_some_and(|n| n.to_string_lossy() == c.clip) && fs::metadata(p).map(|m| m.len()).ok() == Some(c.size)
             })
     }
 }
@@ -305,11 +285,8 @@ pub fn fit_circle(pts: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
         return None;
     }
     let n = pts.len() as f64;
-    let (mx, my) = pts
-        .iter()
-        .fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
-    let (mut suu, mut svv, mut suv, mut suuu, mut svvv, mut suvv, mut svuu) =
-        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mx, my) = pts.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+    let (mut suu, mut svv, mut suv, mut suuu, mut svvv, mut suvv, mut svuu) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for (x, y) in pts {
         let (u, v) = (x - mx, y - my);
         suu += u * u;
@@ -329,12 +306,7 @@ pub fn fit_circle(pts: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
     let vc = (suu * b2 - suv * b1) / det;
     let r = (uc * uc + vc * vc + (suu + svv) / n).sqrt();
     let (cx, cy) = (uc + mx, vc + my);
-    let rms = (pts
-        .iter()
-        .map(|(x, y)| ((x - cx).hypot(y - cy) - r).powi(2))
-        .sum::<f64>()
-        / n)
-        .sqrt();
+    let rms = (pts.iter().map(|(x, y)| ((x - cx).hypot(y - cy) - r).powi(2)).sum::<f64>() / n).sqrt();
     (r.is_finite()).then_some((cx, cy, r, rms))
 }
 
@@ -372,14 +344,7 @@ fn orbit_check(v: &[Sample]) -> Option<Circle> {
     if aim_off.is_some_and(|a| a > 45.0) {
         return None;
     }
-    Some(Circle {
-        cx,
-        cy,
-        r,
-        rms,
-        arc_deg: arc,
-        aim_off_deg: aim_off,
-    })
+    Some(Circle { cx, cy, r, rms, arc_deg: arc, aim_off_deg: aim_off })
 }
 
 /// Take-off and landing: the start and end of the clip spent near the ground.
@@ -388,31 +353,21 @@ fn ground_zones(v: &[Sample]) -> Vec<Option<Move>> {
     let mut out = vec![None; n];
     let first = v.iter().position(|p| p.alt.is_some());
     let last = v.iter().rposition(|p| p.alt.is_some());
-    let (Some(first), Some(last)) = (first, last) else {
-        return out;
-    };
+    let (Some(first), Some(last)) = (first, last) else { return out };
     let (a0, a1) = (v[first].alt.unwrap(), v[last].alt.unwrap());
     let high_first = v.iter().position(|p| p.alt.is_some_and(|a| a >= TAKEOFF_M));
-    let high_last = v
-        .iter()
-        .rposition(|p| p.alt.is_some_and(|a| a >= TAKEOFF_M));
+    let high_last = v.iter().rposition(|p| p.alt.is_some_and(|a| a >= TAKEOFF_M));
     match (high_first, high_last) {
         (Some(hf), Some(hl)) => {
             if a0 < GROUND_M {
                 out[..hf].iter_mut().for_each(|o| *o = Some(Move::Takeoff));
             }
             if a1 < GROUND_M {
-                out[hl + 1..]
-                    .iter_mut()
-                    .for_each(|o| *o = Some(Move::Landing));
+                out[hl + 1..].iter_mut().for_each(|o| *o = Some(Move::Landing));
             }
         }
         _ if a0.min(a1) < GROUND_M => {
-            let m = if a1 > a0 {
-                Move::Takeoff
-            } else {
-                Move::Landing
-            };
+            let m = if a1 > a0 { Move::Takeoff } else { Move::Landing };
             out.iter_mut().for_each(|o| *o = Some(m));
         }
         _ => {}
@@ -447,15 +402,12 @@ pub fn raw_labels(v: &[Sample]) -> Vec<Move> {
             if let Some(cr) = p.course_rate
                 && hs >= 1.0
                 && cr.abs() >= ORBIT_DPS
-                && p.yaw_rate
-                    .is_none_or(|yr| yr.abs() >= ORBIT_DPS * 0.5 && yr.signum() == cr.signum())
+                && p.yaw_rate.is_none_or(|yr| yr.abs() >= ORBIT_DPS * 0.5 && yr.signum() == cr.signum())
             {
                 return Move::Orbit;
             }
             let look = p.cam_yaw.or(p.heading);
-            let fwd = look.map(|y| {
-                (p.ve * y.to_radians().sin() + p.vn * y.to_radians().cos()) / hs.max(1e-6)
-            });
+            let fwd = look.map(|y| (p.ve * y.to_radians().sin() + p.vn * y.to_radians().cos()) / hs.max(1e-6));
             if fwd.is_some_and(|f| f >= 0.5) && p.pitch_rate.is_some_and(|r| r >= REVEAL_DPS) {
                 return Move::Reveal;
             }
@@ -488,17 +440,8 @@ fn mode_filter(l: &[Move], half: usize) -> Vec<Move> {
                     None => counts.push((*m, 1)),
                 }
             }
-            let own = counts
-                .iter()
-                .find(|(k, _)| *k == l[i])
-                .map(|c| c.1)
-                .unwrap_or(0);
-            counts
-                .into_iter()
-                .filter(|c| c.1 > own)
-                .max_by_key(|c| c.1)
-                .map(|c| c.0)
-                .unwrap_or(l[i])
+            let own = counts.iter().find(|(k, _)| *k == l[i]).map(|c| c.1).unwrap_or(0);
+            counts.into_iter().filter(|c| c.1 > own).max_by_key(|c| c.1).map(|c| c.0).unwrap_or(l[i])
         })
         .collect()
 }
@@ -568,10 +511,7 @@ fn mean(v: impl Iterator<Item = f64>) -> Option<f64> {
 /// Mean of a column over the first / last second of a run.
 fn ends(v: &[Sample], f: impl Fn(&Sample) -> Option<f64>) -> Option<(f64, f64)> {
     let k = (HZ as usize).min(v.len()).max(1);
-    Some((
-        mean(v[..k].iter().filter_map(&f))?,
-        mean(v[v.len() - k..].iter().filter_map(&f))?,
-    ))
+    Some((mean(v[..k].iter().filter_map(&f))?, mean(v[v.len() - k..].iter().filter_map(&f))?))
 }
 
 /// Check a run's move against the whole run; returns the move it really is.
@@ -591,16 +531,10 @@ fn validate(v: &[Sample], kind: Move) -> (Move, Option<Circle>) {
         },
         Move::Pan => {
             let turn: f64 = v.iter().filter_map(|p| p.yaw_rate).sum::<f64>() / HZ;
-            if turn.abs() >= 20.0 {
-                (Move::Pan, None)
-            } else {
-                (Move::Hover, None)
-            }
+            if turn.abs() >= 20.0 { (Move::Pan, None) } else { (Move::Hover, None) }
         }
         Move::Climb | Move::Descend => match ends(v, |p| p.alt) {
-            Some((a, b)) if (b - a).abs() >= 3.0 => {
-                (if b > a { Move::Climb } else { Move::Descend }, None)
-            }
+            Some((a, b)) if (b - a).abs() >= 3.0 => (if b > a { Move::Climb } else { Move::Descend }, None),
             _ => (Move::Hover, None),
         },
         k => (k, None),
@@ -630,26 +564,12 @@ pub fn segment(s: &Series) -> Vec<Segment> {
     for (x, c) in r.into_iter().zip(circles) {
         match out.last_mut() {
             Some(last) if last.kind == x.2 && x.2 != Move::Orbit => last.end = x.1,
-            _ => out.push(Segment {
-                start: x.0,
-                end: x.1,
-                kind: x.2,
-                confidence: 0.0,
-                orbit: c,
-            }),
+            _ => out.push(Segment { start: x.0, end: x.1, kind: x.2, confidence: 0.0, orbit: c }),
         }
     }
     for seg in &mut out {
-        let agree = raw[seg.start..seg.end]
-            .iter()
-            .filter(|m| **m == seg.kind)
-            .count() as f64
-            / (seg.end - seg.start) as f64;
-        let mut conf = if seg.kind == Move::Transit || seg.kind == Move::Hover {
-            agree.max(0.5)
-        } else {
-            agree
-        };
+        let agree = raw[seg.start..seg.end].iter().filter(|m| **m == seg.kind).count() as f64 / (seg.end - seg.start) as f64;
+        let mut conf = if seg.kind == Move::Transit || seg.kind == Move::Hover { agree.max(0.5) } else { agree };
         if let Some(c) = &seg.orbit {
             conf *= 1.0 - 0.5 * (c.rms / c.r / 0.2).min(1.0);
             if let Some(a) = c.aim_off_deg {
@@ -712,9 +632,7 @@ pub fn utc_of(local: chrono::NaiveDateTime, offset_min: i32) -> f64 {
 
 /// Circular mean of angles, degrees.
 fn mean_angle(v: impl Iterator<Item = f64>) -> Option<f64> {
-    let (s, c, n) = v.fold((0.0, 0.0, 0usize), |(s, c, n), a| {
-        (s + a.to_radians().sin(), c + a.to_radians().cos(), n + 1)
-    });
+    let (s, c, n) = v.fold((0.0, 0.0, 0usize), |(s, c, n), a| (s + a.to_radians().sin(), c + a.to_radians().cos(), n + 1));
     (n > 0 && s.hypot(c) > 1e-9).then(|| s.atan2(c).to_degrees().rem_euclid(360.0))
 }
 
@@ -722,15 +640,8 @@ fn mean_angle(v: impl Iterator<Item = f64>) -> Option<f64> {
 /// one move snaps into the next; an edit trims there) and the worst 5% of
 /// samples (one bump is not a shaky shot).
 pub fn shot_jitter(v: &[Sample]) -> Option<f64> {
-    let edge = if v.len() as f64 >= 2.0 * HZ {
-        (HZ / 2.0) as usize
-    } else {
-        0
-    };
-    let mut j: Vec<f64> = v[edge..v.len() - edge]
-        .iter()
-        .filter_map(|p| p.jitter)
-        .collect();
+    let edge = if v.len() as f64 >= 2.0 * HZ { (HZ / 2.0) as usize } else { 0 };
+    let mut j: Vec<f64> = v[edge..v.len() - edge].iter().filter_map(|p| p.jitter).collect();
     if j.is_empty() {
         return None;
     }
@@ -745,39 +656,24 @@ pub fn smoothness_of(jitter_rms: f64) -> f64 {
 }
 
 /// Numbers for one segment. `sharp` measures frames between two times.
-pub fn make_shot(
-    s: &Series,
-    seg: &Segment,
-    clip: &str,
-    no: &str,
-    idx: usize,
-    ctx: &Ctx,
-    sharp: &dyn Fn(f64, f64) -> Option<f64>,
-) -> Shot {
+pub fn make_shot(s: &Series, seg: &Segment, clip: &str, no: &str, idx: usize, ctx: &Ctx, sharp: &dyn Fn(f64, f64) -> Option<f64>) -> Shot {
     let v = &s.samples[seg.start..seg.end];
     let start_s = v[0].t;
-    let end_s = if seg.end < s.samples.len() {
-        s.samples[seg.end].t
-    } else {
-        s.secs.max(v[v.len() - 1].t)
-    };
+    let end_s = if seg.end < s.samples.len() { s.samples[seg.end].t } else { s.secs.max(v[v.len() - 1].t) };
     let height = mean(v.iter().filter_map(|p| p.alt));
     let climb = ends(v, |p| p.alt).map(|(a, b)| round(b - a, 1));
     let speed = mean(v.iter().map(|p| p.speed)).unwrap_or(0.0);
     let max_speed = v.iter().map(|p| p.speed).fold(0.0, f64::max);
     let pitch = ends(v, |p| p.pitch);
     let jitter = shot_jitter(v);
-    let turn = (v.iter().any(|p| p.yaw_rate.is_some()))
-        .then(|| v.iter().filter_map(|p| p.yaw_rate).sum::<f64>() / HZ);
+    let turn = (v.iter().any(|p| p.yaw_rate.is_some())).then(|| v.iter().filter_map(|p| p.yaw_rate).sum::<f64>() / HZ);
     let cam_heading = mean_angle(v.iter().filter_map(|p| p.cam_yaw));
 
     // Sun at the middle of the shot, from the mean position.
     let mid = &v[v.len() / 2];
     let pos = mean(v.iter().filter_map(|p| p.lat)).zip(mean(v.iter().filter_map(|p| p.lon)));
     let sun = match (pos, mid.local.or_else(|| v.iter().find_map(|p| p.local))) {
-        (Some((lat, lon)), Some(local)) => {
-            Some(sun::position(lat, lon, utc_of(local, ctx.utc_offset_min)))
-        }
+        (Some((lat, lon)), Some(local)) => Some(sun::position(lat, lon, utc_of(local, ctx.utc_offset_min))),
         _ => None,
     };
     let lit = sun.as_ref().and_then(|sp| {
@@ -795,27 +691,13 @@ pub fn make_shot(
     });
 
     let sun_in_frame = sun.as_ref().and_then(|sp| {
-        let hits: Vec<bool> = v
-            .iter()
-            .step_by(5)
-            .filter_map(|p| Some(sun::in_frame(p.cam_yaw?, p.pitch?, sp)))
-            .collect();
-        (!hits.is_empty()).then(|| {
-            round(
-                hits.iter().filter(|h| **h).count() as f64 / hits.len() as f64,
-                2,
-            )
-        })
+        let hits: Vec<bool> = v.iter().step_by(5).filter_map(|p| Some(sun::in_frame(p.cam_yaw?, p.pitch?, sp))).collect();
+        (!hits.is_empty()).then(|| round(hits.iter().filter(|h| **h).count() as f64 / hits.len() as f64, 2))
     });
 
     let frac = |f: &dyn Fn(&Sample) -> Option<bool>| -> Option<f64> {
         let hits: Vec<bool> = v.iter().step_by(HZ as usize).filter_map(f).collect();
-        (!hits.is_empty()).then(|| {
-            round(
-                hits.iter().filter(|h| **h).count() as f64 / hits.len() as f64,
-                2,
-            )
-        })
+        (!hits.is_empty()).then(|| round(hits.iter().filter(|h| **h).count() as f64 / hits.len() as f64, 2))
     };
     let on_target = frac(&|p| on_target_at(s, p, ctx));
     let on_parcel = frac(&|p| on_parcel_at(s, p, ctx));
@@ -838,9 +720,7 @@ pub fn make_shot(
         start_s: round(start_s, 1),
         end_s: round(end_s, 1),
         dur_s: round(end_s - start_s, 1),
-        start_local: v[0]
-            .local
-            .map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string()),
+        start_local: v[0].local.map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string()),
         kind: seg.kind,
         confidence: seg.confidence,
         height_m: height.map(|h| round(h, 1)),
@@ -866,18 +746,8 @@ pub fn make_shot(
 }
 
 /// All shots of one clip's series.
-pub fn shots_of(
-    s: &Series,
-    clip: &str,
-    no: &str,
-    ctx: &Ctx,
-    sharp: &dyn Fn(f64, f64) -> Option<f64>,
-) -> Vec<Shot> {
-    segment(s)
-        .iter()
-        .enumerate()
-        .map(|(i, seg)| make_shot(s, seg, clip, no, i, ctx, sharp))
-        .collect()
+pub fn shots_of(s: &Series, clip: &str, no: &str, ctx: &Ctx, sharp: &dyn Fn(f64, f64) -> Option<f64>) -> Vec<Shot> {
+    segment(s).iter().enumerate().map(|(i, seg)| make_shot(s, seg, clip, no, i, ctx, sharp)).collect()
 }
 
 // ---------- reading a clip ----------
@@ -904,11 +774,7 @@ pub fn load_clip(path: &Path, logs: Option<&crate::pointing::LogLookup>) -> Load
     let series = series::build(&frames, probe.secs, logs);
     LoadedClip {
         path: path.to_path_buf(),
-        name: path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
+        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         no: crate::grab::clip_no(path),
         size: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
         width: probe.width,
@@ -923,18 +789,9 @@ pub fn load_clip(path: &Path, logs: Option<&crate::pointing::LogLookup>) -> Load
 /// Where sharpness numbers come from for a clip.
 pub enum Sharpener {
     /// Per-frame sharpness already in the Still Grabber's cache.
-    Cached {
-        per_frame: Vec<f32>,
-        fps: f64,
-    },
+    Cached { per_frame: Vec<f32>, fps: f64 },
     /// Read a few frames with ffmpeg.
-    Ffmpeg {
-        ffmpeg: PathBuf,
-        input: PathBuf,
-        lut: Option<PathBuf>,
-        w: u32,
-        h: u32,
-    },
+    Ffmpeg { ffmpeg: PathBuf, input: PathBuf, lut: Option<PathBuf>, w: u32, h: u32 },
     None,
 }
 
@@ -947,33 +804,16 @@ impl Sharpener {
         let meta = crate::grab::load_meta(&cache, &crate::grab::source_key(&c.path, lut));
         let fps = c.fps.filter(|f| *f > 1.0).unwrap_or(30.0);
         if !meta.sharp.is_empty() {
-            return Sharpener::Cached {
-                per_frame: meta.sharp,
-                fps,
-            };
+            return Sharpener::Cached { per_frame: meta.sharp, fps };
         }
-        let Some(ff) = ffmpeg else {
-            return Sharpener::None;
-        };
-        let (input, lut) = if meta.proxy {
-            (cache.proxy.clone(), None)
-        } else {
-            (c.path.clone(), lut.map(Path::to_path_buf))
-        };
+        let Some(ff) = ffmpeg else { return Sharpener::None };
+        let (input, lut) = if meta.proxy { (cache.proxy.clone(), None) } else { (c.path.clone(), lut.map(Path::to_path_buf)) };
         let w = crate::grab::ffmpeg::SCORE_WIDTH;
         let h = match (c.width, c.height) {
-            (Some(vw), Some(vh)) if vw > 0 => {
-                (((w as f64 * vh as f64 / vw as f64).round() as u32).max(2) + 1) & !1
-            }
+            (Some(vw), Some(vh)) if vw > 0 => (((w as f64 * vh as f64 / vw as f64).round() as u32).max(2) + 1) & !1,
             _ => 180,
         };
-        Sharpener::Ffmpeg {
-            ffmpeg: ff.to_path_buf(),
-            input,
-            lut,
-            w,
-            h,
-        }
+        Sharpener::Ffmpeg { ffmpeg: ff.to_path_buf(), input, lut, w, h }
     }
 
     pub fn source(&self) -> &'static str {
@@ -988,19 +828,13 @@ impl Sharpener {
     pub fn between(&self, a: f64, b: f64) -> Option<f64> {
         match self {
             Sharpener::Cached { per_frame, fps } => {
-                let (i, j) = (
-                    (a * fps).floor().max(0.0) as usize,
-                    ((b * fps).ceil() as usize).min(per_frame.len()),
-                );
+                let (i, j) = ((a * fps).floor().max(0.0) as usize, ((b * fps).ceil() as usize).min(per_frame.len()));
                 mean(per_frame.get(i..j)?.iter().map(|x| *x as f64))
             }
             Sharpener::Ffmpeg { .. } => {
                 // Three frames inside the shot, away from its edges.
                 let d = (b - a).max(0.0);
-                let vals: Vec<f64> = [0.2, 0.5, 0.8]
-                    .iter()
-                    .filter_map(|k| self.at(a + d * k))
-                    .collect();
+                let vals: Vec<f64> = [0.2, 0.5, 0.8].iter().filter_map(|k| self.at(a + d * k)).collect();
                 mean(vals.into_iter())
             }
             Sharpener::None => None,
@@ -1010,16 +844,8 @@ impl Sharpener {
     /// Sharpness of the frame at `t`.
     pub fn at(&self, t: f64) -> Option<f64> {
         match self {
-            Sharpener::Cached { per_frame, fps } => per_frame
-                .get((t * fps).round().max(0.0) as usize)
-                .map(|x| *x as f64),
-            Sharpener::Ffmpeg {
-                ffmpeg,
-                input,
-                lut,
-                w,
-                h,
-            } => {
+            Sharpener::Cached { per_frame, fps } => per_frame.get((t * fps).round().max(0.0) as usize).map(|x| *x as f64),
+            Sharpener::Ffmpeg { ffmpeg, input, lut, w, h } => {
                 let mut args = crate::grab::ffmpeg::gray_args(input, Some(t), Some(1), *w, *h);
                 if let Some(l) = lut
                     && let Some(i) = args.iter().position(|x| x == "-vf")
@@ -1027,20 +853,9 @@ impl Sharpener {
                     args[i + 1] = format!("{},{}", crate::grab::ffmpeg::lut_filter(l), args[i + 1]);
                 }
                 let mut out = None;
-                crate::grab::ffmpeg::read_gray(
-                    ffmpeg,
-                    &args,
-                    *w,
-                    *h,
-                    &std::sync::atomic::AtomicBool::new(false),
-                    |y| {
-                        out = Some(crate::imaging::laplacian_variance(
-                            y,
-                            *w as usize,
-                            *h as usize,
-                        ));
-                    },
-                )
+                crate::grab::ffmpeg::read_gray(ffmpeg, &args, *w, *h, &std::sync::atomic::AtomicBool::new(false), |y| {
+                    out = Some(crate::imaging::laplacian_variance(y, *w as usize, *h as usize));
+                })
                 .ok()?;
                 out
             }
@@ -1066,40 +881,19 @@ pub struct IndexOpts<'a> {
 
 /// The LUT to apply to a clip's frames, by its colour mode.
 pub fn clip_lut(c: &LoadedClip, lut: Option<&Path>) -> Option<PathBuf> {
-    match crate::stills::plan_color(
-        c.series.color_md.as_deref(),
-        lut.filter(|p| p.is_file()),
-        false,
-    ) {
+    match crate::stills::plan_color(c.series.color_md.as_deref(), lut.filter(|p| p.is_file()), false) {
         crate::stills::ColorPlan::Apply(p) => Some(p),
         _ => None,
     }
 }
 
 pub fn index_clip(c: &LoadedClip, o: &IndexOpts) -> (ClipShots, &'static str) {
-    let ctx = Ctx {
-        aim: o.aim,
-        utc_offset_min: o.utc_offset_min,
-        width: c.width,
-        height: c.height,
-    };
+    let ctx = Ctx { aim: o.aim, utc_offset_min: o.utc_offset_min, width: c.width, height: c.height };
     let lut = clip_lut(c, o.lut.as_deref());
-    let sharp = if o.no_frames {
-        Sharpener::None
-    } else {
-        Sharpener::for_clip(c, o.ffmpeg.as_deref(), lut.as_deref())
-    };
+    let sharp = if o.no_frames { Sharpener::None } else { Sharpener::for_clip(c, o.ffmpeg.as_deref(), lut.as_deref()) };
     let shots = shots_of(&c.series, &c.name, &c.no, &ctx, &|a, b| sharp.between(a, b));
     (
-        ClipShots {
-            clip: c.name.clone(),
-            no: c.no.clone(),
-            secs: round(c.series.secs, 1),
-            size: c.size,
-            has_gps: c.series.has_gps,
-            from_log: c.series.from_log,
-            shots,
-        },
+        ClipShots { clip: c.name.clone(), no: c.no.clone(), secs: round(c.series.secs, 1), size: c.size, has_gps: c.series.has_gps, from_log: c.series.from_log, shots },
         sharp.source(),
     )
 }
@@ -1121,11 +915,7 @@ pub fn index_flight(flight: &Path, o: &IndexOpts, progress: &dyn Fn(&str)) -> Sh
     ShotIndex {
         schema: SCHEMA.into(),
         version: VERSION,
-        flight: flight
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
+        flight: flight.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         generated: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         utc_offset_min: o.utc_offset_min,
         target: o.target_label.clone(),
@@ -1150,27 +940,14 @@ pub fn mph(ms: f64) -> f64 {
 }
 
 fn pct(v: Option<f64>) -> String {
-    v.map(|x| format!("{:.0}%", x * 100.0))
-        .unwrap_or_else(|| "-".into())
+    v.map(|x| format!("{:.0}%", x * 100.0)).unwrap_or_else(|| "-".into())
 }
 
 /// The compact table `shots` prints.
 pub fn table(shots: &[&Shot]) -> String {
     let mut t = format!(
         "{:<8} {:>7} {:>6}  {:<10} {:>4} {:>7} {:>6} {:>6}  {:<12} {:<9} {:>6} {:>6} {:>5}\n",
-        "shot",
-        "start",
-        "dur",
-        "move",
-        "conf",
-        "height",
-        "speed",
-        "smooth",
-        "light",
-        "sun",
-        "target",
-        "parcel",
-        "sharp"
+        "shot", "start", "dur", "move", "conf", "height", "speed", "smooth", "light", "sun", "target", "parcel", "sharp"
     );
     for s in shots {
         t += &format!(
@@ -1180,24 +957,14 @@ pub fn table(shots: &[&Shot]) -> String {
             s.dur_s,
             s.kind.label(),
             s.confidence,
-            s.height_m
-                .map(|h| format!("{:.0} ft", ft(h)))
-                .unwrap_or_else(|| "-".into()),
+            s.height_m.map(|h| format!("{:.0} ft", ft(h))).unwrap_or_else(|| "-".into()),
             format!("{:.0} mph", mph(s.speed_ms)),
-            s.smoothness
-                .map(|x| format!("{x:.2}"))
-                .unwrap_or_else(|| "-".into()),
+            s.smoothness.map(|x| format!("{x:.2}")).unwrap_or_else(|| "-".into()),
             s.light.map(|l| l.label()).unwrap_or("-"),
-            if s.faces_sun() {
-                "sun!"
-            } else {
-                s.lit.map(|l| l.label()).unwrap_or("-")
-            },
+            if s.faces_sun() { "sun!" } else { s.lit.map(|l| l.label()).unwrap_or("-") },
             pct(s.on_target),
             pct(s.on_parcel),
-            s.sharpness
-                .map(|x| format!("{x:.0}"))
-                .unwrap_or_else(|| "-".into()),
+            s.sharpness.map(|x| format!("{x:.0}")).unwrap_or_else(|| "-".into()),
         );
     }
     t
@@ -1212,17 +979,9 @@ pub fn summary(i: &ShotIndex) -> String {
     let n: usize = counts.values().sum();
     let mut parts: Vec<(Move, usize)> = counts.into_iter().collect();
     parts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let list: Vec<String> = parts
-        .iter()
-        .map(|(m, c)| format!("{c} {}", m.label()))
-        .collect();
+    let list: Vec<String> = parts.iter().map(|(m, c)| format!("{c} {}", m.label())).collect();
     let pl = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
-    format!(
-        "{} in {}: {}",
-        pl(n, "shot", "shots"),
-        pl(i.clips.len(), "clip", "clips"),
-        list.join(", ")
-    )
+    format!("{} in {}: {}", pl(n, "shot", "shots"), pl(i.clips.len(), "clip", "clips"), list.join(", "))
 }
 
 #[cfg(test)]
@@ -1246,13 +1005,7 @@ pub(crate) mod synth {
     }
 
     pub fn st(x: f64, y: f64, alt: f64, pitch: f64, yaw: f64) -> State {
-        State {
-            x,
-            y,
-            alt,
-            pitch,
-            yaw,
-        }
+        State { x, y, alt, pitch, yaw }
     }
 
     fn ll(x: f64, y: f64) -> (f64, f64) {
@@ -1261,22 +1014,12 @@ pub(crate) mod synth {
     }
 
     fn ts(ms: u64) -> String {
-        format!(
-            "{:02}:{:02}:{:02},{:03}",
-            ms / 3_600_000,
-            ms / 60_000 % 60,
-            ms / 1000 % 60,
-            ms % 1000
-        )
+        format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
     }
 
     /// `secs` of footage at 30 fps starting 2026-11-28 `clock` local (UTC-7).
     pub fn srt_and_log(secs: f64, clock: &str, f: &dyn Fn(f64) -> State) -> (String, String) {
-        let start = chrono::NaiveDateTime::parse_from_str(
-            &format!("2026-11-28 {clock}"),
-            "%Y-%m-%d %H:%M:%S",
-        )
-        .unwrap();
+        let start = chrono::NaiveDateTime::parse_from_str(&format!("2026-11-28 {clock}"), "%Y-%m-%d %H:%M:%S").unwrap();
         let mut srt = String::new();
         let frames = (secs * 30.0).round() as u64;
         for k in 0..frames {
@@ -1295,12 +1038,8 @@ pub(crate) mod synth {
                 s.alt + 1400.0
             );
         }
-        let utc0 = (start + chrono::Duration::minutes(420))
-            .and_utc()
-            .timestamp() as f64;
-        let mut csv = String::from(
-            "t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n",
-        );
+        let utc0 = (start + chrono::Duration::minutes(420)).and_utc().timestamp() as f64;
+        let mut csv = String::from("t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n");
         let n = (secs * 10.0).round() as usize;
         for i in 0..=n + 5 {
             let t = i as f64 / 10.0;
@@ -1333,9 +1072,7 @@ pub(crate) mod synth {
 
     /// A tiny deterministic noise source, -1..1.
     pub fn noise(seed: u64) -> f64 {
-        let mut x = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         x ^= x >> 33;
         x = x.wrapping_mul(0xff51afd7ed558ccd);
         x ^= x >> 33;
@@ -1373,45 +1110,18 @@ mod tests {
         // Orbit: 60 m radius around the origin, 6°/s, camera on the centre.
         let orbit = |t: f64| {
             let a = (6.0 * t).to_radians();
-            st(
-                60.0 * a.sin(),
-                60.0 * a.cos(),
-                40.0,
-                -25.0,
-                (6.0 * t + 180.0).rem_euclid(360.0),
-            )
+            st(60.0 * a.sin(), 60.0 * a.cos(), 40.0, -25.0, (6.0 * t + 180.0).rem_euclid(360.0))
         };
         let (k, segs, s) = one(20.0, &orbit);
         assert_eq!(k, Move::Orbit, "{segs:?}");
-        let c = segs
-            .iter()
-            .find(|g| g.kind == Move::Orbit)
-            .unwrap()
-            .orbit
-            .unwrap();
+        let c = segs.iter().find(|g| g.kind == Move::Orbit).unwrap().orbit.unwrap();
         assert!((c.r - 60.0).abs() < 2.0, "{c:?}");
         assert!(c.arc_deg > 90.0, "{c:?}");
         // the fitted centre is the origin
-        let ctx = Ctx {
-            aim: None,
-            utc_offset_min: -420,
-            width: None,
-            height: None,
-        };
-        let shot = make_shot(
-            &s,
-            segs.iter().find(|g| g.kind == Move::Orbit).unwrap(),
-            "c.MP4",
-            "0001",
-            0,
-            &ctx,
-            &|_, _| None,
-        );
+        let ctx = Ctx { aim: None, utc_offset_min: -420, width: None, height: None };
+        let shot = make_shot(&s, segs.iter().find(|g| g.kind == Move::Orbit).unwrap(), "c.MP4", "0001", 0, &ctx, &|_, _| None);
         let o = shot.orbit.clone().unwrap();
-        assert!(
-            (o.lat - ORIGIN.0).abs() < 2e-5 && (o.lon - ORIGIN.1).abs() < 2e-5,
-            "{o:?}"
-        );
+        assert!((o.lat - ORIGIN.0).abs() < 2e-5 && (o.lon - ORIGIN.1).abs() < 2e-5, "{o:?}");
         assert!(shot.confidence > 0.6, "{shot:?}");
 
         // Reveal: forward north at 4 m/s, tilting up from -60° to -5°.
@@ -1430,13 +1140,7 @@ mod tests {
         // Flying a curve with the camera looking ahead is not an orbit.
         let curve = |t: f64| {
             let a = (6.0 * t).to_radians();
-            st(
-                60.0 * a.sin(),
-                60.0 * a.cos(),
-                40.0,
-                -10.0,
-                (6.0 * t + 90.0).rem_euclid(360.0),
-            )
+            st(60.0 * a.sin(), 60.0 * a.cos(), 40.0, -10.0, (6.0 * t + 90.0).rem_euclid(360.0))
         };
         let (k, segs, _) = one(20.0, &curve);
         assert_eq!(k, Move::Transit, "{segs:?}");
@@ -1454,31 +1158,13 @@ mod tests {
                 // orbit around (0, 60 + 60) entering heading east
                 let a = (6.0 * (t - 20.0)).to_radians();
                 let (cx, cy) = (60.0, 60.0);
-                st(
-                    cx - 60.0 * a.cos(),
-                    cy + 60.0 * a.sin(),
-                    20.0,
-                    -25.0,
-                    (90.0 + 6.0 * (t - 20.0)).rem_euclid(360.0),
-                )
+                st(cx - 60.0 * a.cos(), cy + 60.0 * a.sin(), 20.0, -25.0, (90.0 + 6.0 * (t - 20.0)).rem_euclid(360.0))
             } else if t < 46.0 {
                 let a = (6.0 * 20.0f64).to_radians();
-                st(
-                    60.0 - 60.0 * a.cos(),
-                    60.0 + 60.0 * a.sin(),
-                    20.0,
-                    -25.0,
-                    210.0,
-                )
+                st(60.0 - 60.0 * a.cos(), 60.0 + 60.0 * a.sin(), 20.0, -25.0, 210.0)
             } else {
                 let a = (6.0 * 20.0f64).to_radians();
-                st(
-                    60.0 - 60.0 * a.cos(),
-                    60.0 + 60.0 * a.sin(),
-                    (20.0 - 3.0 * (t - 46.0)).max(0.0),
-                    -25.0,
-                    210.0,
-                )
+                st(60.0 - 60.0 * a.cos(), 60.0 + 60.0 * a.sin(), (20.0 - 3.0 * (t - 46.0)).max(0.0), -25.0, 210.0)
             }
         };
         let s = series(56.0, &f);
@@ -1486,25 +1172,13 @@ mod tests {
         let k: Vec<Move> = segs.iter().map(|g| g.kind).collect();
         assert_eq!(k.first(), Some(&Move::Takeoff), "{k:?}");
         assert_eq!(k.last(), Some(&Move::Landing), "{k:?}");
-        let orbit = segs
-            .iter()
-            .find(|g| g.kind == Move::Orbit)
-            .unwrap_or_else(|| panic!("{segs:?}"));
+        let orbit = segs.iter().find(|g| g.kind == Move::Orbit).unwrap_or_else(|| panic!("{segs:?}"));
         let (a, b) = (orbit.start as f64 / HZ, orbit.end as f64 / HZ);
-        assert!(
-            (a - 20.0).abs() < 2.0 && (b - 40.0).abs() < 2.0,
-            "orbit {a}..{b} {k:?}"
-        );
-        assert!(
-            k.contains(&Move::Transit) && k.contains(&Move::Hover),
-            "{k:?}"
-        );
+        assert!((a - 20.0).abs() < 2.0 && (b - 40.0).abs() < 2.0, "orbit {a}..{b} {k:?}");
+        assert!(k.contains(&Move::Transit) && k.contains(&Move::Hover), "{k:?}");
         // no shot shorter than the minimum, except take-off/landing
         for g in &segs {
-            assert!(
-                g.kind.is_ground() || (g.end - g.start) as f64 >= MIN_SHOT_S * HZ,
-                "{g:?}"
-            );
+            assert!(g.kind.is_ground() || (g.end - g.start) as f64 >= MIN_SHOT_S * HZ, "{g:?}");
         }
         // the shots tile the clip
         assert_eq!(segs[0].start, 0);
@@ -1515,21 +1189,8 @@ mod tests {
     #[test]
     fn smoothness_drops_with_a_jerky_camera() {
         let clean = series(20.0, &|t| st(0.0, 5.0 * t, 40.0, -20.0, 0.0));
-        let jerky = series(20.0, &|t| {
-            st(
-                0.0,
-                5.0 * t,
-                40.0,
-                -20.0 + 1.5 * noise((t * 10.0) as u64 + 7),
-                4.0 * noise((t * 10.0) as u64),
-            )
-        });
-        let ctx = Ctx {
-            aim: None,
-            utc_offset_min: -420,
-            width: None,
-            height: None,
-        };
+        let jerky = series(20.0, &|t| st(0.0, 5.0 * t, 40.0, -20.0 + 1.5 * noise((t * 10.0) as u64 + 7), 4.0 * noise((t * 10.0) as u64)));
+        let ctx = Ctx { aim: None, utc_offset_min: -420, width: None, height: None };
         let a = shots_of(&clean, "a", "0001", &ctx, &|_, _| None);
         let b = shots_of(&jerky, "b", "0002", &ctx, &|_, _| None);
         let (sa, sb) = (a[0].smoothness.unwrap(), b[0].smoothness.unwrap());
@@ -1537,60 +1198,25 @@ mod tests {
         assert!(sb < 0.5, "{sb}");
         assert!(smoothness_of(0.0) == 1.0 && smoothness_of(5.0) < 0.4);
         // One snap at a cut point does not make a steady shot shaky.
-        let snap = series(20.0, &|t| {
-            st(0.0, 5.0 * t, 40.0, -20.0, if t < 10.0 { 0.0 } else { 30.0 })
-        });
-        let one = Segment {
-            start: 0,
-            end: snap.samples.len(),
-            kind: Move::Transit,
-            confidence: 1.0,
-            orbit: None,
-        };
+        let snap = series(20.0, &|t| st(0.0, 5.0 * t, 40.0, -20.0, if t < 10.0 { 0.0 } else { 30.0 }));
+        let one = Segment { start: 0, end: snap.samples.len(), kind: Move::Transit, confidence: 1.0, orbit: None };
         let sh = make_shot(&snap, &one, "c", "0003", 0, &ctx, &|_, _| None);
         assert!(sh.smoothness.unwrap() > 0.8, "{sh:?}");
     }
 
     #[test]
     fn sun_in_frame_from_heading_and_pitch() {
-        let ctx = Ctx {
-            aim: None,
-            utc_offset_min: -420,
-            width: None,
-            height: None,
-        };
+        let ctx = Ctx { aim: None, utc_offset_min: -420, width: None, height: None };
         // 22:41 UTC: sun in the south-west, ~16 deg up. Camera looking at it, nearly level.
-        let into = shots_of(
-            &series(12.0, &|_| st(60.0, 60.0, 40.0, -5.0, 225.0)),
-            "a",
-            "0001",
-            &ctx,
-            &|_, _| None,
-        );
-        assert!(
-            into[0].sun_in_frame.unwrap() > 0.9 && into[0].faces_sun(),
-            "{:?}",
-            into[0]
-        );
+        let into = shots_of(&series(12.0, &|_| st(60.0, 60.0, 40.0, -5.0, 225.0)), "a", "0001", &ctx, &|_, _| None);
+        assert!(into[0].sun_in_frame.unwrap() > 0.9 && into[0].faces_sun(), "{:?}", into[0]);
         assert!(table(&[&into[0]]).contains("sun!"));
         // same heading but tilted well down: the sun is above the frame
-        let down = shots_of(
-            &series(12.0, &|_| st(60.0, 60.0, 40.0, -50.0, 225.0)),
-            "a",
-            "0002",
-            &ctx,
-            &|_, _| None,
-        );
+        let down = shots_of(&series(12.0, &|_| st(60.0, 60.0, 40.0, -50.0, 225.0)), "a", "0002", &ctx, &|_, _| None);
         assert_eq!(down[0].sun_in_frame, Some(0.0));
         assert!(!table(&[&down[0]]).contains("sun!"));
         // looking away from the sun
-        let away = shots_of(
-            &series(12.0, &|_| st(60.0, 60.0, 40.0, -5.0, 45.0)),
-            "a",
-            "0003",
-            &ctx,
-            &|_, _| None,
-        );
+        let away = shots_of(&series(12.0, &|_| st(60.0, 60.0, 40.0, -5.0, 45.0)), "a", "0003", &ctx, &|_, _| None);
         assert_eq!(away[0].sun_in_frame, Some(0.0));
     }
 
@@ -1601,28 +1227,11 @@ mod tests {
         // Late afternoon in November, camera facing the low south-west sun,
         // the example parcel 80 m to the south-west.
         let s = series(12.0, &|_| st(60.0, 60.0, 40.0, -20.0, 225.0));
-        let ring = vec![vec![
-            (-110.0102, 31.9098),
-            (-110.0098, 31.9098),
-            (-110.0098, 31.9102),
-            (-110.0102, 31.9102),
-            (-110.0102, 31.9098),
-        ]];
+        let ring = vec![vec![(-110.0102, 31.9098), (-110.0098, 31.9098), (-110.0098, 31.9102), (-110.0102, 31.9102), (-110.0102, 31.9098)]];
         let site = Site::new(&ring).unwrap();
         let aim = Aim::for_flight(&Choices::default(), Some(&site)).unwrap();
-        let ctx = Ctx {
-            aim: Some(&aim),
-            utc_offset_min: -420,
-            width: Some(3840),
-            height: Some(2160),
-        };
-        let shots = shots_of(
-            &s,
-            "DJI_20261128154130_0001_D.MP4",
-            "0001",
-            &ctx,
-            &|a, b| Some(100.0 + a + b),
-        );
+        let ctx = Ctx { aim: Some(&aim), utc_offset_min: -420, width: Some(3840), height: Some(2160) };
+        let shots = shots_of(&s, "DJI_20261128154130_0001_D.MP4", "0001", &ctx, &|a, b| Some(100.0 + a + b));
         assert_eq!(shots.len(), 1);
         let sh = &shots[0];
         assert_eq!(sh.id, "0001-01");
@@ -1649,17 +1258,9 @@ mod tests {
 
     #[test]
     fn circle_fit() {
-        let pts: Vec<(f64, f64)> = (0..50)
-            .map(|i| (i as f64 * 0.05f64).sin_cos())
-            .map(|(s, c)| (10.0 + 25.0 * s, -5.0 + 25.0 * c))
-            .collect();
+        let pts: Vec<(f64, f64)> = (0..50).map(|i| (i as f64 * 0.05f64).sin_cos()).map(|(s, c)| (10.0 + 25.0 * s, -5.0 + 25.0 * c)).collect();
         let (cx, cy, r, rms) = fit_circle(&pts).unwrap();
-        assert!(
-            (cx - 10.0).abs() < 1e-6
-                && (cy + 5.0).abs() < 1e-6
-                && (r - 25.0).abs() < 1e-6
-                && rms < 1e-6
-        );
+        assert!((cx - 10.0).abs() < 1e-6 && (cy + 5.0).abs() < 1e-6 && (r - 25.0).abs() < 1e-6 && rms < 1e-6);
         assert!(fit_circle(&[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)]).is_none());
         assert!(fit_circle(&[(0.0, 0.0)]).is_none());
     }
@@ -1667,19 +1268,8 @@ mod tests {
     #[test]
     fn json_round_trip_and_staleness() {
         let s = series(20.0, &|t| st(0.0, 4.0 * t, 30.0, -60.0 + 2.75 * t, 0.0));
-        let ctx = Ctx {
-            aim: None,
-            utc_offset_min: -420,
-            width: None,
-            height: None,
-        };
-        let shots = shots_of(
-            &s,
-            "DJI_20261128154130_0001_D.MP4",
-            "0001",
-            &ctx,
-            &|_, _| None,
-        );
+        let ctx = Ctx { aim: None, utc_offset_min: -420, width: None, height: None };
+        let shots = shots_of(&s, "DJI_20261128154130_0001_D.MP4", "0001", &ctx, &|_, _| None);
         let d = tempfile::tempdir().unwrap();
         let clip = d.path().join("DJI_20261128154130_0001_D.MP4");
         fs::write(&clip, b"0123456789").unwrap();
@@ -1691,54 +1281,27 @@ mod tests {
             utc_offset_min: -420,
             target: None,
             sharpness_from: "none".into(),
-            clips: vec![ClipShots {
-                clip: "DJI_20261128154130_0001_D.MP4".into(),
-                no: "0001".into(),
-                secs: 20.0,
-                size: 10,
-                has_gps: true,
-                from_log: true,
-                shots,
-            }],
+            clips: vec![ClipShots { clip: "DJI_20261128154130_0001_D.MP4".into(), no: "0001".into(), secs: 20.0, size: 10, has_gps: true, from_log: true, shots }],
         };
         let p = idx.save(d.path()).unwrap();
         assert!(p.ends_with(".dji-offload/shots.json"));
         let back = ShotIndex::load(d.path()).unwrap();
         assert_eq!(back, idx);
         let text = fs::read_to_string(&p).unwrap();
-        assert!(
-            text.contains("\"move\": \"reveal\"")
-                && text.contains("\"schema\": \"dji-offload/shots\""),
-            "{text}"
-        );
+        assert!(text.contains("\"move\": \"reveal\"") && text.contains("\"schema\": \"dji-offload/shots\""), "{text}");
         assert!(!text.to_lowercase().contains("mavic") && !text.contains("DJI Mini"));
         assert!(back.is_current(std::slice::from_ref(&clip)));
         fs::write(&clip, b"changed size").unwrap();
         assert!(!back.is_current(std::slice::from_ref(&clip)));
         // an older version still reads (new fields default to unknown); a newer one does not
         fs::write(&p, text.replace("\"version\": 2", "\"version\": 1")).unwrap();
-        assert_eq!(
-            ShotIndex::load(d.path())
-                .unwrap()
-                .shots()
-                .next()
-                .unwrap()
-                .sun_in_frame,
-            back.shots().next().unwrap().sun_in_frame
-        );
+        assert_eq!(ShotIndex::load(d.path()).unwrap().shots().next().unwrap().sun_in_frame, back.shots().next().unwrap().sun_in_frame);
         fs::write(&p, text.replace("\"version\": 2", "\"version\": 99")).unwrap();
         assert!(ShotIndex::load(d.path()).is_none());
         // the table and summary
         let t = table(&back.shots().collect::<Vec<_>>());
-        assert!(
-            t.contains("0001-01") && t.contains("reveal") && t.contains("98 ft"),
-            "{t}"
-        );
-        assert!(
-            summary(&back).starts_with("1 shot in 1 clip: 1 reveal"),
-            "{}",
-            summary(&back)
-        );
+        assert!(t.contains("0001-01") && t.contains("reveal") && t.contains("98 ft"), "{t}");
+        assert!(summary(&back).starts_with("1 shot in 1 clip: 1 reveal"), "{}", summary(&back));
     }
 
     #[test]

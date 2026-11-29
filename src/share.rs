@@ -44,12 +44,7 @@ const VISION_TIMEOUT: Duration = Duration::from_secs(180);
 const GOLD: [u8; 3] = [0xC9, 0xA2, 0x27];
 const INK: [u8; 3] = [0x0B, 0x0B, 0x0C];
 /// Social copies: name, width, height. Never upscaled beyond the source.
-pub const SOCIAL: [(&str, u32, u32); 4] = [
-    ("square", 1080, 1080),
-    ("portrait", 1080, 1350),
-    ("story", 1080, 1920),
-    ("card", 1200, 630),
-];
+pub const SOCIAL: [(&str, u32, u32); 4] = [("square", 1080, 1080), ("portrait", 1080, 1350), ("story", 1080, 1920), ("card", 1200, 630)];
 
 // ---------------------------------------------------------------------------
 // Licence sets
@@ -117,16 +112,12 @@ impl Licence {
         Ok(match kind {
             SetKind::Open => Licence::open(),
             SetKind::Partner => {
-                let Some(p) = to else {
-                    bail!("--set partner needs --to \"Partner name\" (who the pictures are for)")
-                };
+                let Some(p) = to else { bail!("--set partner needs --to \"Partner name\" (who the pictures are for)") };
                 Licence {
                     kind,
                     name: format!("Licensed to {p} only, no redistribution"),
                     url: String::new(),
-                    terms: format!(
-                        "Free to use with credit by {p} only. No redistribution. Credit: {CREDIT_NAME}. Terms: {PAGE_URL}"
-                    ),
+                    terms: format!("Free to use with credit by {p} only. No redistribution. Credit: {CREDIT_NAME}. Terms: {PAGE_URL}"),
                     to: Some(p.into()),
                 }
             }
@@ -136,9 +127,7 @@ impl Licence {
                     kind,
                     name: format!("Free local-area promotion use ({a}), credit required"),
                     url: String::new(),
-                    terms: format!(
-                        "Free to use with credit to promote {a} only. No resale or redistribution. Credit: {CREDIT_NAME}. Terms: {PAGE_URL}"
-                    ),
+                    terms: format!("Free to use with credit to promote {a} only. No resale or redistribution. Credit: {CREDIT_NAME}. Terms: {PAGE_URL}"),
                     to: Some(a.into()),
                 }
             }
@@ -168,21 +157,14 @@ impl Meta {
         Meta::licensed(year, caption, gps, &Licence::open())
     }
 
-    pub fn licensed(
-        year: i32,
-        caption: Option<&str>,
-        gps: Option<(f64, f64)>,
-        l: &Licence,
-    ) -> Meta {
+    pub fn licensed(year: i32, caption: Option<&str>, gps: Option<(f64, f64)>, l: &Licence) -> Meta {
         Meta {
             artist: CREDIT_NAME.into(),
             copyright: format!("\u{a9} {year} {CREDIT_NAME}. {}", l.name),
             terms: l.terms.clone(),
             web: PAGE_URL.into(),
             licence_url: l.url.clone(),
-            caption: caption
-                .map(|c| c.trim().to_string())
-                .filter(|c| !c.is_empty()),
+            caption: caption.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()),
             gps,
         }
     }
@@ -203,13 +185,7 @@ impl Val {
                 (2, b.len() as u32, b)
             }
             Val::Long(v) => (4, 1, v.to_be_bytes().to_vec()),
-            Val::Rationals(r) => (
-                5,
-                r.len() as u32,
-                r.iter()
-                    .flat_map(|(n, d)| n.to_be_bytes().into_iter().chain(d.to_be_bytes()))
-                    .collect(),
-            ),
+            Val::Rationals(r) => (5, r.len() as u32, r.iter().flat_map(|(n, d)| n.to_be_bytes().into_iter().chain(d.to_be_bytes())).collect()),
         }
     }
 }
@@ -248,11 +224,7 @@ fn dms(v: f64) -> Vec<(u32, u32)> {
     let d = v.floor();
     let m = ((v - d) * 60.0).floor();
     let s = ((v - d) * 60.0 - m) * 60.0;
-    vec![
-        (d as u32, 1),
-        (m as u32, 1),
-        ((s * 10000.0).round() as u32, 10000),
-    ]
+    vec![(d as u32, 1), (m as u32, 1), ((s * 10000.0).round() as u32, 10000)]
 }
 
 /// A TIFF block: IFD0 with `entries`, plus a GPS IFD when `gps` is given.
@@ -280,10 +252,7 @@ pub(crate) fn tiff_block(mut entries: Vec<(u16, Val)>, gps: Option<(f64, f64)>) 
 }
 
 fn exif_segment(meta: &Meta) -> Vec<u8> {
-    let mut e = vec![
-        (0x013b, Val::Ascii(meta.artist.clone())),
-        (0x8298, Val::Ascii(meta.copyright.clone())),
-    ];
+    let mut e = vec![(0x013b, Val::Ascii(meta.artist.clone())), (0x8298, Val::Ascii(meta.copyright.clone()))];
     if let Some(c) = &meta.caption {
         e.push((0x010e, Val::Ascii(c.clone())));
     }
@@ -293,42 +262,24 @@ fn exif_segment(meta: &Meta) -> Vec<u8> {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 pub fn xmp_packet(meta: &Meta) -> String {
-    let alt = |tag: &str, v: &str| {
-        format!(
-            "   <{tag}><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></{tag}>\n",
-            esc(v)
-        )
-    };
+    let alt = |tag: &str, v: &str| format!("   <{tag}><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></{tag}>\n", esc(v));
     let mut body = String::new();
-    body.push_str(&format!(
-        "   <dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>\n",
-        esc(&meta.artist)
-    ));
+    body.push_str(&format!("   <dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>\n", esc(&meta.artist)));
     body.push_str(&alt("dc:rights", &meta.copyright));
     if let Some(c) = &meta.caption {
         body.push_str(&alt("dc:title", c));
         body.push_str(&alt("dc:description", c));
     }
     body.push_str(&alt("xmpRights:UsageTerms", &meta.terms));
-    body.push_str(&format!(
-        "   <xmpRights:WebStatement>{}</xmpRights:WebStatement>\n",
-        esc(&meta.web)
-    ));
+    body.push_str(&format!("   <xmpRights:WebStatement>{}</xmpRights:WebStatement>\n", esc(&meta.web)));
     body.push_str("   <xmpRights:Marked>True</xmpRights:Marked>\n");
     format!(
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmpRights=\"http://ns.adobe.com/xap/1.0/rights/\" xmlns:cc=\"http://creativecommons.org/ns#\"{}>\n{body}  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>",
-        if meta.licence_url.is_empty() {
-            String::new()
-        } else {
-            format!(" cc:license=\"{}\"", esc(&meta.licence_url))
-        }
+        if meta.licence_url.is_empty() { String::new() } else { format!(" cc:license=\"{}\"", esc(&meta.licence_url)) }
     )
 }
 
@@ -438,15 +389,9 @@ pub fn exiftool_args(meta: &Meta, file: &Path) -> Vec<String> {
     }
     if let Some((lat, lon)) = meta.gps {
         t(format!("-GPSLatitude={}", lat.abs()));
-        t(format!(
-            "-GPSLatitudeRef={}",
-            if lat < 0.0 { "S" } else { "N" }
-        ));
+        t(format!("-GPSLatitudeRef={}", if lat < 0.0 { "S" } else { "N" }));
         t(format!("-GPSLongitude={}", lon.abs()));
-        t(format!(
-            "-GPSLongitudeRef={}",
-            if lon < 0.0 { "W" } else { "E" }
-        ));
+        t(format!("-GPSLongitudeRef={}", if lon < 0.0 { "W" } else { "E" }));
     }
     a.push(file.display().to_string());
     a
@@ -455,16 +400,10 @@ pub fn exiftool_args(meta: &Meta, file: &Path) -> Vec<String> {
 fn embed_exiftool(exiftool: &Path, jpeg: &[u8], meta: &Meta, tmp_dir: &Path) -> Result<Vec<u8>> {
     let tmp = tmp_dir.join(format!(".share-{}.jpg", std::process::id()));
     fs::write(&tmp, jpeg)?;
-    let res = Command::new(exiftool)
-        .args(exiftool_args(meta, &tmp))
-        .output()
-        .context("running exiftool");
+    let res = Command::new(exiftool).args(exiftool_args(meta, &tmp)).output().context("running exiftool");
     let out = match res {
         Ok(o) if o.status.success() => fs::read(&tmp).context("reading the exiftool result"),
-        Ok(o) => Err(anyhow::anyhow!(
-            "exiftool failed: {}",
-            String::from_utf8_lossy(&o.stderr).trim()
-        )),
+        Ok(o) => Err(anyhow::anyhow!("exiftool failed: {}", String::from_utf8_lossy(&o.stderr).trim())),
         Err(e) => Err(e),
     };
     let _ = fs::remove_file(&tmp);
@@ -474,32 +413,18 @@ fn embed_exiftool(exiftool: &Path, jpeg: &[u8], meta: &Meta, tmp_dir: &Path) -> 
 /// GPS of a source picture, if it has a valid fix.
 pub fn read_gps(path: &Path) -> Option<(f64, f64)> {
     let f = fs::File::open(path).ok()?;
-    let ex = exif::Reader::new()
-        .read_from_container(&mut std::io::BufReader::new(f))
-        .ok()?;
+    let ex = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(f)).ok()?;
     let coord = |tag, reftag| -> Option<f64> {
         let f = ex.get_field(tag, exif::In::PRIMARY)?;
-        let exif::Value::Rational(ref v) = f.value else {
-            return None;
-        };
+        let exif::Value::Rational(ref v) = f.value else { return None };
         if v.len() < 3 {
             return None;
         }
         let deg = v[0].to_f64() + v[1].to_f64() / 60.0 + v[2].to_f64() / 3600.0;
-        let r = ex
-            .get_field(reftag, exif::In::PRIMARY)?
-            .display_value()
-            .to_string();
-        Some(if r.contains('S') || r.contains('W') {
-            -deg
-        } else {
-            deg
-        })
+        let r = ex.get_field(reftag, exif::In::PRIMARY)?.display_value().to_string();
+        Some(if r.contains('S') || r.contains('W') { -deg } else { deg })
     };
-    let (lat, lon) = (
-        coord(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef)?,
-        coord(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef)?,
-    );
+    let (lat, lon) = (coord(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef)?, coord(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef)?);
     (lat.abs() <= 90.0 && lon.abs() <= 180.0 && (lat != 0.0 || lon != 0.0)).then_some((lat, lon))
 }
 
@@ -539,15 +464,10 @@ fn metadata_parts(bytes: &[u8]) -> Vec<&[u8]> {
         let mut parts = Vec::new();
         let mut pos = 0usize;
         while pos + 8 <= bytes.len() {
-            let size =
-                u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
-                    as usize;
+            let size = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
             let (hdr, total) = match size {
                 0 => (8, bytes.len() - pos),
-                1 if pos + 16 <= bytes.len() => (
-                    16,
-                    u64::from_be_bytes(bytes[pos + 8..pos + 16].try_into().unwrap()) as usize,
-                ),
+                1 if pos + 16 <= bytes.len() => (16, u64::from_be_bytes(bytes[pos + 8..pos + 16].try_into().unwrap()) as usize),
                 _ => (8, size),
             };
             if total < hdr || pos + total > bytes.len() {
@@ -581,16 +501,9 @@ pub fn leak_check(bytes: &[u8], keep_gps: bool) -> Vec<String> {
         for f in ex.fields() {
             let t = f.tag;
             let gps = t.0 == exif::Context::Gps;
-            let allowed = [Tag::Artist, Tag::Copyright, Tag::ImageDescription].contains(&t)
-                || STRUCTURAL_TAGS.contains(&t)
-                || (gps && keep_gps)
-                || t == Tag::GPSInfoIFDPointer && keep_gps;
+            let allowed = [Tag::Artist, Tag::Copyright, Tag::ImageDescription].contains(&t) || STRUCTURAL_TAGS.contains(&t) || (gps && keep_gps) || t == Tag::GPSInfoIFDPointer && keep_gps;
             if !allowed {
-                bad.push(if gps {
-                    "GPS present".to_string()
-                } else {
-                    format!("unexpected EXIF tag {t}")
-                });
+                bad.push(if gps { "GPS present".to_string() } else { format!("unexpected EXIF tag {t}") });
             }
         }
     }
@@ -636,24 +549,13 @@ const VISION_SWIFT: &str = include_str!("share/vision.swift");
 pub fn parse_vision_output(out: &str) -> BTreeMap<PathBuf, Detection> {
     let mut m = BTreeMap::new();
     for line in out.lines() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         if v.get("error").is_some() {
             continue;
         }
-        let Some(file) = v.get("file").and_then(|f| f.as_str()) else {
-            continue;
-        };
+        let Some(file) = v.get("file").and_then(|f| f.as_str()) else { continue };
         let n = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0) as usize;
-        m.insert(
-            PathBuf::from(file),
-            Detection {
-                faces: n("faces"),
-                people: n("people"),
-                plates: n("plates"),
-            },
-        );
+        m.insert(PathBuf::from(file), Detection { faces: n("faces"), people: n("people"), plates: n("plates") });
     }
     m
 }
@@ -677,8 +579,7 @@ impl Detector for Vision {
         if !cfg!(target_os = "macos") {
             bail!("Apple Vision is only available on macOS");
         }
-        let mut cmd =
-            swift_command().context("Swift is not installed (run `xcode-select --install`)")?;
+        let mut cmd = swift_command().context("Swift is not installed (run `xcode-select --install`)")?;
         let dir = std::env::temp_dir().join(format!("dji-offload-vision-{}", std::process::id()));
         fs::create_dir_all(&dir)?;
         let script = dir.join("vision.swift");
@@ -720,10 +621,7 @@ impl Detector for Vision {
         let _ = fs::remove_dir_all(&dir);
         match status {
             None => bail!("the Vision helper timed out"),
-            Some(s) if !s.success() => bail!(
-                "the Vision helper failed: {}",
-                err.lines().last().unwrap_or("").trim()
-            ),
+            Some(s) if !s.success() => bail!("the Vision helper failed: {}", err.lines().last().unwrap_or("").trim()),
             Some(_) => Ok(parse_vision_output(&out)),
         }
     }
@@ -731,11 +629,7 @@ impl Detector for Vision {
 
 /// The detector for this machine: Vision on macOS, else none.
 pub fn default_detector() -> Box<dyn Detector> {
-    if cfg!(target_os = "macos") {
-        Box::new(Vision)
-    } else {
-        Box::new(NoDetector("Apple Vision is only available on macOS".into()))
-    }
+    if cfg!(target_os = "macos") { Box::new(Vision) } else { Box::new(NoDetector("Apple Vision is only available on macOS".into())) }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -747,10 +641,7 @@ pub struct Review {
 /// The review decision for one picture. `None` = not scanned.
 pub fn judge(d: Option<&Detection>, why_not_scanned: &str) -> Review {
     let Some(d) = d else {
-        return Review {
-            approved: false,
-            reasons: vec![format!("not scanned: {why_not_scanned}")],
-        };
+        return Review { approved: false, reasons: vec![format!("not scanned: {why_not_scanned}")] };
     };
     let mut reasons = Vec::new();
     if d.faces > 0 {
@@ -762,10 +653,7 @@ pub fn judge(d: Option<&Detection>, why_not_scanned: &str) -> Review {
     if d.plates > 0 {
         reasons.push(format!("possible number plate or text ({})", d.plates));
     }
-    Review {
-        approved: reasons.is_empty(),
-        reasons,
-    }
+    Review { approved: reasons.is_empty(), reasons }
 }
 
 // ---------------------------------------------------------------------------
@@ -781,9 +669,7 @@ pub struct Inputs {
 }
 
 fn ext_lower(p: &Path) -> String {
-    p.extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default()
+    p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
 fn is_still(p: &Path) -> bool {
@@ -795,36 +681,13 @@ fn is_video(p: &Path) -> bool {
 }
 
 fn flight_of(p: &Path) -> PathBuf {
-    let dir = if p.is_dir() {
-        p.to_path_buf()
-    } else {
-        p.parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."))
-    };
-    if dir.file_name().is_some_and(|n| n == "Stills") {
-        dir.parent().map(Path::to_path_buf).unwrap_or(dir)
-    } else {
-        dir
-    }
+    let dir = if p.is_dir() { p.to_path_buf() } else { p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")) };
+    if dir.file_name().is_some_and(|n| n == "Stills") { dir.parent().map(Path::to_path_buf).unwrap_or(dir) } else { dir }
 }
 
 fn jpgs_in(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file()
-                        && is_still(p)
-                        && !p
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .starts_with('.')
-                })
-                .collect()
-        })
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && is_still(p) && !p.file_name().unwrap_or_default().to_string_lossy().starts_with('.')).collect())
         .unwrap_or_default();
     v.sort();
     v
@@ -846,10 +709,7 @@ pub fn resolve_inputs(targets: &[PathBuf]) -> Result<Inputs> {
         } else if t.is_file() && is_video(t) {
             inp.videos.push(t.clone());
         } else {
-            bail!(
-                "{} is not a flight folder, a JPEG or a video clip",
-                t.display()
-            );
+            bail!("{} is not a flight folder, a JPEG or a video clip", t.display());
         }
     }
     inp.stills.dedup();
@@ -872,15 +732,8 @@ impl Captions {
     pub fn load(caption_file: Option<&Path>, flight: &Path) -> Result<Captions> {
         let mut file = BTreeMap::new();
         if let Some(p) = caption_file {
-            let v: BTreeMap<String, String> = serde_json::from_slice(
-                &fs::read(p).with_context(|| format!("reading {}", p.display()))?,
-            )
-            .with_context(|| {
-                format!(
-                    "{} must be a JSON object of file name -> caption",
-                    p.display()
-                )
-            })?;
+            let v: BTreeMap<String, String> = serde_json::from_slice(&fs::read(p).with_context(|| format!("reading {}", p.display()))?)
+                .with_context(|| format!("{} must be a JSON object of file name -> caption", p.display()))?;
             file = v.into_iter().map(|(k, v)| (k.to_lowercase(), v)).collect();
         }
         let mut picks = Vec::new();
@@ -895,11 +748,7 @@ impl Captions {
                     picks.push((c.to_lowercase(), r.trim().to_string()));
                 }
             }
-            alt = v["captions"]["alt_text"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(String::from);
+            alt = v["captions"]["alt_text"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
         }
         Ok(Captions { file, picks, alt })
     }
@@ -910,38 +759,20 @@ impl Captions {
         if let Some(c) = self.file.get(&name).or_else(|| self.file.get(&stem)) {
             return Some(c.clone());
         }
-        if let Some((_, r)) = self
-            .picks
-            .iter()
-            .find(|(clip, _)| stem.starts_with(clip.as_str()))
-        {
+        if let Some((_, r)) = self.picks.iter().find(|(clip, _)| stem.starts_with(clip.as_str())) {
             return Some(r.clone());
         }
-        if only_one_still {
-            self.alt.clone()
-        } else {
-            None
-        }
+        if only_one_still { self.alt.clone() } else { None }
     }
 
     fn picks_json(flight: &Path) -> Vec<(String, f64, f64)> {
-        let Ok(b) = fs::read(flight.join(".dji-offload").join("picks.json")) else {
-            return Vec::new();
-        };
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else {
-            return Vec::new();
-        };
+        let Ok(b) = fs::read(flight.join(".dji-offload").join("picks.json")) else { return Vec::new() };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { return Vec::new() };
         v["picks"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|p| {
-                Some((
-                    p["clip"].as_str()?.to_string(),
-                    p["in"].as_f64()?,
-                    p["out"].as_f64()?,
-                ))
-            })
+            .filter_map(|p| Some((p["clip"].as_str()?.to_string(), p["in"].as_f64()?, p["out"].as_f64()?)))
             .collect()
     }
 }
@@ -953,51 +784,16 @@ impl Captions {
 pub fn clip_args(src: &Path, start: f64, secs: f64, out: &Path) -> Vec<String> {
     let s = |x: &str| x.to_string();
     vec![
-        s("-y"),
-        s("-hide_banner"),
-        s("-loglevel"),
-        s("error"),
-        s("-ss"),
-        format!("{start:.3}"),
-        s("-i"),
-        src.display().to_string(),
-        s("-t"),
-        format!("{:.3}", secs.min(MAX_CLIP_SECS)),
-        s("-map"),
-        s("0:v:0"),
-        s("-an"),
-        s("-sn"),
-        s("-dn"),
-        s("-vf"),
-        s("scale=-2:min(1080\\,ih)"),
-        s("-c:v"),
-        s("libx264"),
-        s("-profile:v"),
-        s("high"),
-        s("-preset"),
-        s("medium"),
-        s("-crf"),
-        s("23"),
-        s("-maxrate"),
-        s("6M"),
-        s("-bufsize"),
-        s("12M"),
-        s("-pix_fmt"),
-        s("yuv420p"),
-        s("-movflags"),
-        s("+faststart"),
-        s("-map_metadata"),
-        s("-1"),
-        s("-map_metadata:s:v"),
-        s("-1"),
-        s("-map_chapters"),
-        s("-1"),
-        s("-fflags"),
-        s("+bitexact"),
-        s("-flags:v"),
-        s("+bitexact"),
-        s("-metadata:s:v:0"),
-        s("handler_name=Video"),
+        s("-y"), s("-hide_banner"), s("-loglevel"), s("error"),
+        s("-ss"), format!("{start:.3}"), s("-i"), src.display().to_string(), s("-t"), format!("{:.3}", secs.min(MAX_CLIP_SECS)),
+        s("-map"), s("0:v:0"), s("-an"), s("-sn"), s("-dn"),
+        s("-vf"), s("scale=-2:min(1080\\,ih)"),
+        s("-c:v"), s("libx264"), s("-profile:v"), s("high"), s("-preset"), s("medium"), s("-crf"), s("23"),
+        s("-maxrate"), s("6M"), s("-bufsize"), s("12M"), s("-pix_fmt"), s("yuv420p"),
+        s("-movflags"), s("+faststart"),
+        s("-map_metadata"), s("-1"), s("-map_metadata:s:v"), s("-1"), s("-map_chapters"), s("-1"),
+        s("-fflags"), s("+bitexact"), s("-flags:v"), s("+bitexact"),
+        s("-metadata:s:v:0"), s("handler_name=Video"),
         out.display().to_string(),
     ]
 }
@@ -1009,37 +805,18 @@ struct ClipJob {
 }
 
 fn clip_jobs(o: &Opts, inp: &Inputs, note: &dyn Fn(&str)) -> Vec<ClipJob> {
-    let mut jobs: Vec<ClipJob> = inp
-        .videos
-        .iter()
-        .map(|v| ClipJob {
-            src: v.clone(),
-            start: o.clip_start.unwrap_or(0.0),
-            secs: o.clip_secs.clamp(1.0, MAX_CLIP_SECS),
-        })
-        .collect();
+    let mut jobs: Vec<ClipJob> = inp.videos.iter().map(|v| ClipJob { src: v.clone(), start: o.clip_start.unwrap_or(0.0), secs: o.clip_secs.clamp(1.0, MAX_CLIP_SECS) }).collect();
     if inp.scanned_dirs && jobs.is_empty() {
         let clips = crate::editcopy::clips_in(&inp.flight);
         let picks = Captions::picks_json(&inp.flight);
         for (stem, tin, tout) in picks.into_iter().take(MAX_PICK_CLIPS) {
-            let Some(clip) = clips
-                .iter()
-                .find(|c| c.file_stem().is_some_and(|s| s.to_string_lossy() == stem))
-            else {
-                continue;
-            };
+            let Some(clip) = clips.iter().find(|c| c.file_stem().is_some_and(|s| s.to_string_lossy() == stem)) else { continue };
             let fixed = crate::editcopy::out_path(&inp.flight, clip);
             let src = if fixed.is_file() { fixed } else { clip.clone() };
-            jobs.push(ClipJob {
-                src,
-                start: tin.max(0.0),
-                secs: (tout - tin).clamp(1.0, MAX_CLIP_SECS),
-            });
+            jobs.push(ClipJob { src, start: tin.max(0.0), secs: (tout - tin).clamp(1.0, MAX_CLIP_SECS) });
         }
         if jobs.is_empty() {
-            note(
-                "no clips: the flight has no picks.json; pass a clip file to cut from it (--clip-start, --clip-secs)",
-            );
+            note("no clips: the flight has no picks.json; pass a clip file to cut from it (--clip-start, --clip-secs)");
         }
     }
     jobs
@@ -1067,18 +844,7 @@ pub struct Opts {
 
 impl Opts {
     pub fn new(targets: Vec<PathBuf>) -> Opts {
-        Opts {
-            targets,
-            out: None,
-            clips: false,
-            clip_start: None,
-            clip_secs: 12.0,
-            caption_file: None,
-            keep_gps: false,
-            set: SetKind::Open,
-            to: None,
-            client_ok: false,
-        }
+        Opts { targets, out: None, clips: false, clip_start: None, clip_secs: 12.0, caption_file: None, keep_gps: false, set: SetKind::Open, to: None, client_ok: false }
     }
 }
 
@@ -1096,13 +862,8 @@ pub struct Env<'a> {
 pub fn flight_job(flight: &Path) -> Option<Job> {
     let ledger = crate::ledger::Ledger::open(&state_dir().ok()?.join("ledger.db")).ok()?;
     let want = flight.file_name()?.to_string_lossy().to_string();
-    let date_hint = flight
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_string_lossy().parse::<chrono::NaiveDate>().ok());
-    let (f, _) = ledger.all_flights().ok()?.into_iter().find(|(f, _)| {
-        f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date)
-    })?;
+    let date_hint = flight.parent().and_then(|p| p.file_name()).and_then(|n| n.to_string_lossy().parse::<chrono::NaiveDate>().ok());
+    let (f, _) = ledger.all_flights().ok()?.into_iter().find(|(f, _)| f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date))?;
     ledger.job(f.date, f.num).ok().flatten()
 }
 
@@ -1150,31 +911,17 @@ pub struct Report {
 }
 
 pub fn sha256_hex(b: &[u8]) -> String {
-    Sha256::digest(b)
-        .iter()
-        .map(|x| format!("{x:02x}"))
-        .collect()
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn finish_still(
-    jpeg: Vec<u8>,
-    meta: &Meta,
-    env: &Env,
-    out_dir: &Path,
-    opts_keep_gps: bool,
-) -> Result<Vec<u8>> {
+fn finish_still(jpeg: Vec<u8>, meta: &Meta, env: &Env, out_dir: &Path, opts_keep_gps: bool) -> Result<Vec<u8>> {
     let bytes = match &env.exiftool {
-        Some(et) => {
-            embed_exiftool(et, &jpeg, meta, out_dir).or_else(|_| embed_native(&jpeg, meta))?
-        }
+        Some(et) => embed_exiftool(et, &jpeg, meta, out_dir).or_else(|_| embed_native(&jpeg, meta))?,
         None => embed_native(&jpeg, meta)?,
     };
     let bad = leak_check(&bytes, opts_keep_gps);
     if !bad.is_empty() {
-        bail!(
-            "refusing to write a picture that is not clean: {}",
-            bad.join("; ")
-        );
+        bail!("refusing to write a picture that is not clean: {}", bad.join("; "));
     }
     Ok(bytes)
 }
@@ -1184,10 +931,7 @@ fn dims_of(img: &image::RgbImage) -> (u32, u32) {
 }
 
 fn rel(out_dir: &Path, p: &Path) -> String {
-    p.strip_prefix(out_dir)
-        .unwrap_or(p)
-        .to_string_lossy()
-        .replace('\\', "/")
+    p.strip_prefix(out_dir).unwrap_or(p).to_string_lossy().replace('\\', "/")
 }
 
 fn credit_text(date: &str, l: &Licence) -> String {
@@ -1235,15 +979,10 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
     if !o.client_ok {
         let job = env.job.clone().or_else(|| flight_job(&inp.flight));
         if job.is_some_and(|j| j.client.is_some()) {
-            bail!(
-                "this flight is a client job, and client deliverables belong to the client, so it is not turned into a free set. If the client agreed, run it again with --client-ok"
-            );
+            bail!("this flight is a client job, and client deliverables belong to the client, so it is not turned into a free set. If the client agreed, run it again with --client-ok");
         }
     }
-    let out_dir = o
-        .out
-        .clone()
-        .unwrap_or_else(|| inp.flight.join("Share").join(&env.date));
+    let out_dir = o.out.clone().unwrap_or_else(|| inp.flight.join("Share").join(&env.date));
     let captions = Captions::load(o.caption_file.as_deref(), &inp.flight)?;
     if o.clips && env.ffmpeg.is_none() {
         bail!("{FFMPEG_HINT}");
@@ -1260,10 +999,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
     let mut scan_files: Vec<PathBuf> = Vec::new();
     let mut private: Vec<(String, String)> = Vec::new();
     let choices = Choices::load(&inp.flight).unwrap_or_default();
-    let aim = choices
-        .target
-        .as_ref()
-        .map(|t| Aim::new(t.lat, t.lon, true, None));
+    let aim = choices.target.as_ref().map(|t| Aim::new(t.lat, t.lon, true, None));
     let strip_text = match &licence.to {
         Some(t) if licence.kind == SetKind::Partner => format!("Photo: {CREDIT_NAME} - for {t}"),
         _ => format!("Photo: {CREDIT_NAME}"),
@@ -1274,25 +1010,14 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
         let caption = captions.for_file(src, only_one);
         let gps = if o.keep_gps { read_gps(src) } else { None };
         let meta = Meta::licensed(env.year, caption.as_deref(), gps, &licence);
-        let alt = Some(
-            caption
-                .clone()
-                .unwrap_or_else(|| format!("Aerial photograph by {CREDIT_NAME}")),
-        );
-        let full = imaging::load_rgb(src, *SIZES.last().unwrap())
-            .with_context(|| format!("reading {}", src.display()))?;
+        let alt = Some(caption.clone().unwrap_or_else(|| format!("Aerial photograph by {CREDIT_NAME}")));
+        let full = imaging::load_rgb(src, *SIZES.last().unwrap()).with_context(|| format!("reading {}", src.display()))?;
         let long = full.width().max(full.height());
         let mut sizes: Vec<u32> = SIZES.iter().copied().filter(|s| *s <= long).collect();
         if sizes.is_empty() {
             sizes.push(long);
         }
-        private.push((
-            slug.clone(),
-            src.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
-        ));
+        private.push((slug.clone(), src.file_name().unwrap_or_default().to_string_lossy().to_string()));
         let mut first_file: Option<PathBuf> = None;
         for (k, size) in sizes.iter().enumerate() {
             let img = imaging::fit_long_edge(full.clone(), *size);
@@ -1324,20 +1049,11 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
             item_scan.push(first_file.clone());
         }
         // Social sizes, cropped around the target (or the middle).
-        let focus = aim
-            .as_ref()
-            .and_then(|a| crate::coverage::read_shot(src).and_then(|sh| a.frame_position(&sh)))
-            .unwrap_or((0.5, 0.5));
+        let focus = aim.as_ref().and_then(|a| crate::coverage::read_shot(src).and_then(|sh| a.frame_position(&sh))).unwrap_or((0.5, 0.5));
         for (name, tw, th) in SOCIAL {
             let img = social_image(&full, tw, th, focus, &strip_text);
             let (w, h) = dims_of(&img);
-            let bytes = finish_still(
-                imaging::encode_jpeg(&img, QUALITY)?,
-                &meta,
-                env,
-                &out_dir,
-                o.keep_gps,
-            )?;
+            let bytes = finish_still(imaging::encode_jpeg(&img, QUALITY)?, &meta, env, &out_dir, o.keep_gps)?;
             let dst = out_dir.join("social").join(format!("{slug}-{name}.jpg"));
             imaging::write_atomic(&dst, &bytes)?;
             items.push(Item {
@@ -1370,20 +1086,10 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
             let slug = format!("clip-{:02}", n + 1);
             let dst = clips_dir.join(format!("{slug}.mp4"));
             let tmp = clips_dir.join(format!(".{slug}.partial.mp4"));
-            let res = Command::new(&ffmpeg)
-                .args(clip_args(&job.src, job.start, job.secs, &tmp))
-                .output()
-                .context("running ffmpeg")?;
+            let res = Command::new(&ffmpeg).args(clip_args(&job.src, job.start, job.secs, &tmp)).output().context("running ffmpeg")?;
             if !res.status.success() {
                 let _ = fs::remove_file(&tmp);
-                bail!(
-                    "ffmpeg could not cut {slug}: {}",
-                    String::from_utf8_lossy(&res.stderr)
-                        .lines()
-                        .last()
-                        .unwrap_or("")
-                        .trim()
-                );
+                bail!("ffmpeg could not cut {slug}: {}", String::from_utf8_lossy(&res.stderr).lines().last().unwrap_or("").trim());
             }
             let bytes = fs::read(&tmp)?;
             let bad = leak_check(&bytes, false);
@@ -1396,22 +1102,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
             let raw = clips_dir.join(format!(".{slug}.poster.jpg"));
             let mid = (job.secs.min(MAX_CLIP_SECS) / 2.0).max(0.0);
             let pr = Command::new(&ffmpeg)
-                .args([
-                    "-y",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-ss",
-                    &format!("{mid:.3}"),
-                    "-i",
-                    &dst.display().to_string(),
-                    "-frames:v",
-                    "1",
-                    "-q:v",
-                    "2",
-                    "-map_metadata",
-                    "-1",
-                ])
+                .args(["-y", "-hide_banner", "-loglevel", "error", "-ss", &format!("{mid:.3}"), "-i", &dst.display().to_string(), "-frames:v", "1", "-q:v", "2", "-map_metadata", "-1"])
                 .arg(&raw)
                 .output()
                 .context("running ffmpeg")?;
@@ -1434,26 +1125,13 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
                 reasons: vec!["video: only the poster frame is scanned; watch the whole clip before publishing".into()],
             });
             item_scan.push(None);
-            private.push((
-                slug.clone(),
-                job.src
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string(),
-            ));
+            private.push((slug.clone(), job.src.file_name().unwrap_or_default().to_string_lossy().to_string()));
             if pr.status.success() && raw.is_file() {
                 let img = imaging::load_rgb(&raw, 1600)?;
                 let img = imaging::fit_long_edge(img, SIZES[0]);
                 let (w, h) = dims_of(&img);
                 let meta = Meta::licensed(env.year, None, None, &licence);
-                let jb = finish_still(
-                    imaging::encode_jpeg(&img, QUALITY)?,
-                    &meta,
-                    env,
-                    &out_dir,
-                    false,
-                )?;
+                let jb = finish_still(imaging::encode_jpeg(&img, QUALITY)?, &meta, env, &out_dir, false)?;
                 let pdst = clips_dir.join(format!("{slug}-poster.jpg"));
                 imaging::write_atomic(&pdst, &jb)?;
                 scan_files.push(pdst.clone());
@@ -1494,11 +1172,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
     for (idx, it) in items.iter_mut().enumerate() {
         if let Some(f) = &item_scan[idx] {
             let r = verdict(f);
-            it.review = if r.approved {
-                "approved"
-            } else {
-                "needs_review"
-            };
+            it.review = if r.approved { "approved" } else { "needs_review" };
             it.reasons = r.reasons;
         }
     }
@@ -1508,16 +1182,8 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
         items[*clip_idx].reasons.extend(r.reasons);
     }
 
-    let auto_approved: Vec<String> = items
-        .iter()
-        .filter(|i| i.review == "approved")
-        .map(|i| i.file.clone())
-        .collect();
-    let needs_review: Vec<String> = items
-        .iter()
-        .filter(|i| i.review != "approved")
-        .map(|i| i.file.clone())
-        .collect();
+    let auto_approved: Vec<String> = items.iter().filter(|i| i.review == "approved").map(|i| i.file.clone()).collect();
+    let needs_review: Vec<String> = items.iter().filter(|i| i.review != "approved").map(|i| i.file.clone()).collect();
     let manifest = Manifest {
         schema: "free-set/1",
         version: 1,
@@ -1536,30 +1202,15 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
         items,
     };
     fs::create_dir_all(&out_dir)?;
-    imaging::write_atomic(
-        &out_dir.join("manifest.json"),
-        &serde_json::to_vec_pretty(&manifest)?,
-    )?;
-    imaging::write_atomic(
-        &out_dir.join("CREDIT.txt"),
-        credit_text(&env.date, &licence).as_bytes(),
-    )?;
-    imaging::write_atomic(
-        &out_dir.join("LICENSE.txt"),
-        licence_text(&licence, &env.date).as_bytes(),
-    )?;
-    imaging::write_atomic(
-        &out_dir.join("public.json"),
-        &serde_json::to_vec_pretty(&public_index(&manifest))?,
-    )?;
+    imaging::write_atomic(&out_dir.join("manifest.json"), &serde_json::to_vec_pretty(&manifest)?)?;
+    imaging::write_atomic(&out_dir.join("CREDIT.txt"), credit_text(&env.date, &licence).as_bytes())?;
+    imaging::write_atomic(&out_dir.join("LICENSE.txt"), licence_text(&licence, &env.date).as_bytes())?;
+    imaging::write_atomic(&out_dir.join("public.json"), &serde_json::to_vec_pretty(&public_index(&manifest))?)?;
     // Which camera file each shared picture came from stays out of the public folder.
     let priv_dir = inp.flight.join(".dji-offload");
     if fs::create_dir_all(&priv_dir).is_ok() {
         let map: BTreeMap<String, String> = private.into_iter().collect();
-        let _ = fs::write(
-            priv_dir.join(format!("share-{}.json", env.date)),
-            serde_json::to_vec_pretty(&map)?,
-        );
+        let _ = fs::write(priv_dir.join(format!("share-{}.json", env.date)), serde_json::to_vec_pretty(&map)?);
     }
     Ok(Report { out_dir, manifest })
 }
@@ -1573,41 +1224,20 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
 /// top-left) but kept inside the source.
 pub fn crop_window(sw: u32, sh: u32, tw: u32, th: u32, focus: (f64, f64)) -> (u32, u32, u32, u32) {
     let (w, h) = if (sw as u64) * (th as u64) >= (sh as u64) * (tw as u64) {
-        (
-            (((sh as f64) * tw as f64 / th as f64).round() as u32).clamp(1, sw),
-            sh,
-        )
+        ((((sh as f64) * tw as f64 / th as f64).round() as u32).clamp(1, sw), sh)
     } else {
-        (
-            sw,
-            (((sw as f64) * th as f64 / tw as f64).round() as u32).clamp(1, sh),
-        )
+        (sw, (((sw as f64) * th as f64 / tw as f64).round() as u32).clamp(1, sh))
     };
-    let place = |f: f64, total: u32, win: u32| {
-        ((f.clamp(0.0, 1.0) * total as f64 - win as f64 / 2.0)
-            .round()
-            .max(0.0) as u32)
-            .min(total - win)
-    };
+    let place = |f: f64, total: u32, win: u32| ((f.clamp(0.0, 1.0) * total as f64 - win as f64 / 2.0).round().max(0.0) as u32).min(total - win);
     (place(focus.0, sw, w), place(focus.1, sh, h), w, h)
 }
 
 /// A `tw` x `th` social picture (smaller when the source is, never upscaled)
 /// with a thin brand-gold credit strip along the bottom.
-pub fn social_image(
-    src: &image::RgbImage,
-    tw: u32,
-    th: u32,
-    focus: (f64, f64),
-    credit: &str,
-) -> image::RgbImage {
+pub fn social_image(src: &image::RgbImage, tw: u32, th: u32, focus: (f64, f64), credit: &str) -> image::RgbImage {
     let (x, y, w, h) = crop_window(src.width(), src.height(), tw, th, focus);
     let crop = image::imageops::crop_imm(src, x, y, w, h).to_image();
-    let mut img = if w > tw {
-        image::imageops::resize(&crop, tw, th, image::imageops::FilterType::Lanczos3)
-    } else {
-        crop
-    };
+    let mut img = if w > tw { image::imageops::resize(&crop, tw, th, image::imageops::FilterType::Lanczos3) } else { crop };
     let (iw, ih) = img.dimensions();
     let strip = (ih / 22).max(16).min(ih);
     for yy in ih - strip..ih {
@@ -1616,14 +1246,7 @@ pub fn social_image(
         }
     }
     let px = strip as f32 * 0.6;
-    imaging::draw_text(
-        &mut img,
-        (strip / 2) as i32,
-        (ih - strip) as i32 + ((strip as f32 - px) / 2.0) as i32,
-        credit,
-        px,
-        INK,
-    );
+    imaging::draw_text(&mut img, (strip / 2) as i32, (ih - strip) as i32 + ((strip as f32 - px) / 2.0) as i32, credit, px, INK);
     img
 }
 
@@ -1665,28 +1288,14 @@ pub struct PublicIndex {
 /// website to read.
 pub fn public_index(m: &Manifest) -> PublicIndex {
     let mut images: Vec<PublicImage> = Vec::new();
-    for it in m
-        .items
-        .iter()
-        .filter(|i| i.review == "approved" && matches!(i.kind, "still" | "social"))
-    {
-        let f = PublicFile {
-            file: it.file.clone(),
-            variant: it.variant.clone(),
-            width: it.width,
-            height: it.height,
-            bytes: it.bytes,
-            sha256: it.sha256.clone(),
-        };
+    for it in m.items.iter().filter(|i| i.review == "approved" && matches!(i.kind, "still" | "social")) {
+        let f = PublicFile { file: it.file.clone(), variant: it.variant.clone(), width: it.width, height: it.height, bytes: it.bytes, sha256: it.sha256.clone() };
         match images.iter_mut().find(|p| p.slug == it.slug) {
             Some(p) => p.files.push(f),
             None => images.push(PublicImage {
                 slug: it.slug.clone(),
                 caption: it.caption.clone(),
-                alt: it
-                    .alt
-                    .clone()
-                    .unwrap_or_else(|| format!("Aerial photograph by {CREDIT_NAME}")),
+                alt: it.alt.clone().unwrap_or_else(|| format!("Aerial photograph by {CREDIT_NAME}")),
                 credit: it.credit.clone(),
                 licence: it.licence.clone(),
                 files: vec![f],
@@ -1712,9 +1321,7 @@ fn jpgs_under(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     v.sort();
     for p in v {
-        if p.file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-        {
+        if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
             continue;
         }
         if p.is_dir() {
@@ -1752,11 +1359,7 @@ pub fn check_credits(dir: &Path) -> Result<Vec<String>> {
         }
         match exif::Reader::new().read_from_container(&mut Cursor::new(&b[..])) {
             Ok(ex) => {
-                let get = |t| {
-                    ex.get_field(t, exif::In::PRIMARY)
-                        .map(|f| f.display_value().to_string())
-                        .unwrap_or_default()
-                };
+                let get = |t| ex.get_field(t, exif::In::PRIMARY).map(|f| f.display_value().to_string()).unwrap_or_default();
                 if !get(exif::Tag::Artist).contains(CREDIT_NAME) {
                     say("the credit (Artist) is missing");
                 }
@@ -1781,14 +1384,7 @@ pub fn check_credits(dir: &Path) -> Result<Vec<String>> {
 
 pub fn env_for_machine(detector: &dyn Detector) -> Env<'_> {
     let now = chrono::Local::now();
-    Env {
-        year: chrono::Datelike::year(&now),
-        date: now.format("%Y-%m-%d").to_string(),
-        exiftool: find_tool("exiftool"),
-        ffmpeg: find_tool("ffmpeg"),
-        detector,
-        job: None,
-    }
+    Env { year: chrono::Datelike::year(&now), date: now.format("%Y-%m-%d").to_string(), exiftool: find_tool("exiftool"), ffmpeg: find_tool("ffmpeg"), detector, job: None }
 }
 
 #[cfg(test)]
@@ -1806,26 +1402,17 @@ mod tests {
                 bail!("no detector");
             }
             // detections are keyed by output file name
-            Ok(files
-                .iter()
-                .filter_map(|f| Some((f.clone(), self.0.get(f.file_name()?.to_str()?)?.clone())))
-                .collect())
+            Ok(files.iter().filter_map(|f| Some((f.clone(), self.0.get(f.file_name()?.to_str()?)?.clone()))).collect())
         }
     }
 
     /// A source JPEG that looks like it came off the aircraft: Make, Model,
     /// Software, GPS, and XMP naming the maker.
     fn leaky_source(path: &Path, w: u32, h: u32) {
-        let img = RgbImage::from_fn(w, h, |x, y| {
-            image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 128])
-        });
+        let img = RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 128]));
         let jpeg = imaging::encode_jpeg(&img, 90).unwrap();
         let tiff = tiff_block(
-            vec![
-                (0x010f, Val::Ascii("DJI".into())),
-                (0x0110, Val::Ascii("FC9999".into())),
-                (0x0131, Val::Ascii("v01.00".into())),
-            ],
+            vec![(0x010f, Val::Ascii("DJI".into())), (0x0110, Val::Ascii("FC9999".into())), (0x0131, Val::Ascii("v01.00".into()))],
             Some((31.91, -110.01)),
         );
         let mut exif = b"Exif\0\0".to_vec();
@@ -1847,23 +1434,12 @@ mod tests {
     }
 
     fn fields(bytes: &[u8]) -> Vec<(exif::Tag, String)> {
-        let ex = exif::Reader::new()
-            .read_from_container(&mut Cursor::new(bytes))
-            .unwrap();
-        ex.fields()
-            .map(|f| (f.tag, f.display_value().to_string()))
-            .collect()
+        let ex = exif::Reader::new().read_from_container(&mut Cursor::new(bytes)).unwrap();
+        ex.fields().map(|f| (f.tag, f.display_value().to_string())).collect()
     }
 
     fn env<'a>(d: &'a dyn Detector, exiftool: Option<PathBuf>, ffmpeg: Option<PathBuf>) -> Env<'a> {
-        Env {
-            year: 2026,
-            date: "2026-11-28".into(),
-            exiftool,
-            ffmpeg,
-            detector: d,
-            job: Some(Job::default()),
-        }
+        Env { year: 2026, date: "2026-11-28".into(), exiftool, ffmpeg, detector: d, job: Some(Job::default()) }
     }
 
     fn opts(targets: Vec<PathBuf>) -> Opts {
@@ -1877,15 +1453,9 @@ mod tests {
         leaky_source(&p, 64, 48);
         let b = fs::read(&p).unwrap();
         assert!(!leak_check(&b, false).is_empty());
-        assert_eq!(
-            read_gps(&p).map(|(a, b)| ((a * 100.0).round(), (b * 100.0).round())),
-            Some((3191.0, -11001.0))
-        );
+        assert_eq!(read_gps(&p).map(|(a, b)| ((a * 100.0).round(), (b * 100.0).round())), Some((3191.0, -11001.0)));
         let f = fields(&b);
-        assert!(
-            f.iter()
-                .any(|(t, v)| *t == exif::Tag::Make && v.contains("DJI"))
-        );
+        assert!(f.iter().any(|(t, v)| *t == exif::Tag::Make && v.contains("DJI")));
     }
 
     #[test]
@@ -1896,29 +1466,16 @@ mod tests {
         let img = imaging::load_rgb(&p, 64).unwrap();
         let jpeg = imaging::encode_jpeg(&img, 85).unwrap();
         let out = embed_native(&jpeg, &Meta::new(2026, Some("Barn at dusk & dust"), None)).unwrap();
-        assert!(
-            leak_check(&out, false).is_empty(),
-            "{:?}",
-            leak_check(&out, false)
-        );
+        assert!(leak_check(&out, false).is_empty(), "{:?}", leak_check(&out, false));
         let f = fields(&out);
         let tags: Vec<_> = f.iter().map(|(t, _)| *t).collect();
-        assert!(
-            tags.contains(&exif::Tag::Artist)
-                && tags.contains(&exif::Tag::Copyright)
-                && tags.contains(&exif::Tag::ImageDescription)
-        );
+        assert!(tags.contains(&exif::Tag::Artist) && tags.contains(&exif::Tag::Copyright) && tags.contains(&exif::Tag::ImageDescription));
         assert_eq!(tags.len(), 3);
         let get = |t| f.iter().find(|(x, _)| *x == t).unwrap().1.clone();
         assert!(get(exif::Tag::Artist).contains(CREDIT_NAME));
-        assert!(
-            get(exif::Tag::Copyright).contains("2026")
-                && get(exif::Tag::Copyright).contains("CC BY 4.0")
-        );
+        assert!(get(exif::Tag::Copyright).contains("2026") && get(exif::Tag::Copyright).contains("CC BY 4.0"));
         let s = String::from_utf8_lossy(&out);
-        assert!(
-            s.contains("xmpRights:UsageTerms") && s.contains(PAGE_URL) && s.contains("<dc:title>")
-        );
+        assert!(s.contains("xmpRights:UsageTerms") && s.contains(PAGE_URL) && s.contains("<dc:title>"));
         assert!(s.contains("Barn at dusk &amp; dust"));
         // still a valid JPEG
         assert!(image::load_from_memory(&out).is_ok());
@@ -1943,10 +1500,7 @@ mod tests {
         let with = embed_native(&jpeg, &Meta::new(2026, None, Some((31.91, -110.01)))).unwrap();
         let f = fields(&with);
         assert!(f.iter().any(|(t, _)| *t == exif::Tag::GPSLatitude));
-        assert!(
-            f.iter()
-                .any(|(t, v)| *t == exif::Tag::GPSLongitudeRef && v.contains('W'))
-        );
+        assert!(f.iter().any(|(t, v)| *t == exif::Tag::GPSLongitudeRef && v.contains('W')));
         assert!(!leak_check(&with, false).is_empty());
         assert!(leak_check(&with, true).is_empty());
     }
@@ -1961,22 +1515,9 @@ mod tests {
         let det = Fake(BTreeMap::new(), false);
         let r = run(&opts(vec![flight.clone()]), &env(&det, None, None), &|_| {}).unwrap();
         assert_eq!(r.out_dir, flight.join("Share").join("2026-11-28"));
-        let names: Vec<_> = r
-            .manifest
-            .items
-            .iter()
-            .filter(|i| i.kind == "still")
-            .map(|i| i.file.clone())
-            .collect();
+        let names: Vec<_> = r.manifest.items.iter().filter(|i| i.kind == "still").map(|i| i.file.clone()).collect();
         // big image: 1600 + 2400; small image: native size only
-        assert_eq!(
-            names,
-            [
-                "stills/aerial-01-1600.jpg",
-                "stills/aerial-01-2400.jpg",
-                "stills/aerial-02-1000.jpg"
-            ]
-        );
+        assert_eq!(names, ["stills/aerial-01-1600.jpg", "stills/aerial-01-2400.jpg", "stills/aerial-02-1000.jpg"]);
         for it in &r.manifest.items {
             let b = fs::read(r.out_dir.join(&it.file)).unwrap();
             assert!(leak_check(&b, false).is_empty());
@@ -1985,31 +1526,21 @@ mod tests {
             assert_eq!(it.bytes, b.len() as u64);
             assert!(!it.file.to_lowercase().contains("dji"));
             let f = fields(&b);
-            assert!(!f.iter().any(|(t, _)| matches!(
-                *t,
-                exif::Tag::Make | exif::Tag::Model | exif::Tag::Software
-            )));
+            assert!(!f.iter().any(|(t, _)| matches!(*t, exif::Tag::Make | exif::Tag::Model | exif::Tag::Software)));
             assert!(!f.iter().any(|(t, _)| t.0 == exif::Context::Gps));
         }
-        let it: Vec<&Item> = r
-            .manifest
-            .items
-            .iter()
-            .filter(|i| i.kind == "still")
-            .collect();
+        let it: Vec<&Item> = r.manifest.items.iter().filter(|i| i.kind == "still").collect();
         assert_eq!((it[0].width.unwrap().max(it[0].height.unwrap())), 1600);
         assert_eq!((it[1].width.unwrap().max(it[1].height.unwrap())), 2400);
         assert_eq!(it[0].height.unwrap(), 1108); // 26:18 kept
         // manifest and credit files
-        let m: serde_json::Value =
-            serde_json::from_slice(&fs::read(r.out_dir.join("manifest.json")).unwrap()).unwrap();
+        let m: serde_json::Value = serde_json::from_slice(&fs::read(r.out_dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(m["licence"], "CC BY 4.0");
         assert!(!m.to_string().to_lowercase().contains("dji"));
         let c = fs::read_to_string(r.out_dir.join("CREDIT.txt")).unwrap();
         assert!(c.contains(CREDIT_NAME) && c.contains(LICENCE_URL));
         // the source mapping is private
-        let map =
-            fs::read_to_string(flight.join(".dji-offload").join("share-2026-11-28.json")).unwrap();
+        let map = fs::read_to_string(flight.join(".dji-offload").join("share-2026-11-28.json")).unwrap();
         assert!(map.contains("DJI_0001.jpg"));
     }
 
@@ -2035,14 +1566,7 @@ mod tests {
     #[test]
     fn review_logic() {
         assert!(judge(Some(&Detection::default()), "").approved);
-        let r = judge(
-            Some(&Detection {
-                faces: 1,
-                people: 2,
-                plates: 1,
-            }),
-            "",
-        );
+        let r = judge(Some(&Detection { faces: 1, people: 2, plates: 1 }), "");
         assert!(!r.approved);
         assert_eq!(r.reasons.len(), 3);
         let r = judge(None, "Apple Vision is only available on macOS");
@@ -2059,46 +1583,18 @@ mod tests {
         }
         let mut m = BTreeMap::new();
         m.insert("aerial-01-1600.jpg".to_string(), Detection::default());
-        m.insert(
-            "aerial-02-1600.jpg".to_string(),
-            Detection {
-                faces: 1,
-                ..Default::default()
-            },
-        );
+        m.insert("aerial-02-1600.jpg".to_string(), Detection { faces: 1, ..Default::default() });
         // aerial-03 is missing from the scan: not scanned
         let det = Fake(m, false);
         let r = run(&opts(vec![flight.clone()]), &env(&det, None, None), &|_| {}).unwrap();
-        let only_stills = |v: &Vec<String>| {
-            v.iter()
-                .filter(|f| f.starts_with("stills/"))
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            only_stills(&r.manifest.auto_approved),
-            ["stills/aerial-01-1600.jpg"]
-        );
-        assert_eq!(
-            only_stills(&r.manifest.needs_review),
-            ["stills/aerial-02-1600.jpg", "stills/aerial-03-1600.jpg"]
-        );
+        let only_stills = |v: &Vec<String>| v.iter().filter(|f| f.starts_with("stills/")).cloned().collect::<Vec<_>>();
+        assert_eq!(only_stills(&r.manifest.auto_approved), ["stills/aerial-01-1600.jpg"]);
+        assert_eq!(only_stills(&r.manifest.needs_review), ["stills/aerial-02-1600.jpg", "stills/aerial-03-1600.jpg"]);
         // social crops follow the picture they came from
-        assert!(
-            r.manifest
-                .auto_approved
-                .contains(&"social/aerial-01-card.jpg".to_string())
-        );
-        assert!(
-            r.manifest
-                .needs_review
-                .contains(&"social/aerial-02-card.jpg".to_string())
-        );
+        assert!(r.manifest.auto_approved.contains(&"social/aerial-01-card.jpg".to_string()));
+        assert!(r.manifest.needs_review.contains(&"social/aerial-02-card.jpg".to_string()));
         let by = |f: &str| r.manifest.items.iter().find(|i| i.file == f).unwrap();
-        assert_eq!(
-            by("stills/aerial-02-1600.jpg").reasons,
-            ["face detected (1)"]
-        );
+        assert_eq!(by("stills/aerial-02-1600.jpg").reasons, ["face detected (1)"]);
         assert!(by("stills/aerial-03-1600.jpg").reasons[0].starts_with("not scanned"));
     }
 
@@ -2131,15 +1627,7 @@ mod tests {
         o.caption_file = Some(cf);
         let det = Fake(BTreeMap::new(), false);
         let r = run(&o, &env(&det, None, None), &|_| {}).unwrap();
-        let cap = |n: &str| {
-            r.manifest
-                .items
-                .iter()
-                .find(|i| i.file.contains(n))
-                .unwrap()
-                .caption
-                .clone()
-        };
+        let cap = |n: &str| r.manifest.items.iter().find(|i| i.file.contains(n)).unwrap().caption.clone();
         assert_eq!(cap("aerial-01-").as_deref(), Some("Barn at dusk"));
         assert_eq!(cap("aerial-02-").as_deref(), Some("Wide view of the ridge"));
         assert_eq!(cap("aerial-03-"), None);
@@ -2154,46 +1642,24 @@ mod tests {
 
     #[test]
     fn vision_output_parses() {
-        let m = parse_vision_output(
-            "{\"file\":\"/a.jpg\",\"faces\":1,\"people\":0,\"plates\":2}\n{\"file\":\"/b.jpg\",\"error\":\"unreadable\",\"faces\":0}\nnoise\n",
-        );
+        let m = parse_vision_output("{\"file\":\"/a.jpg\",\"faces\":1,\"people\":0,\"plates\":2}\n{\"file\":\"/b.jpg\",\"error\":\"unreadable\",\"faces\":0}\nnoise\n");
         assert_eq!(m.len(), 1);
-        assert_eq!(
-            m[&PathBuf::from("/a.jpg")],
-            Detection {
-                faces: 1,
-                people: 0,
-                plates: 2
-            }
-        );
+        assert_eq!(m[&PathBuf::from("/a.jpg")], Detection { faces: 1, people: 0, plates: 2 });
     }
 
     #[test]
     fn clip_command_line_is_safe() {
         let a = clip_args(Path::new("/x/in.mp4"), 3.0, 40.0, Path::new("/o/out.mp4")).join(" ");
-        assert!(
-            a.contains("-an")
-                && a.contains("-map_metadata -1")
-                && a.contains("-maxrate 6M")
-                && a.contains("-t 16.000")
-        );
+        assert!(a.contains("-an") && a.contains("-map_metadata -1") && a.contains("-maxrate 6M") && a.contains("-t 16.000"));
         assert!(a.contains("-map 0:v:0") && a.contains("handler_name=Video"));
     }
 
     #[test]
     fn exiftool_command_names_only_allowed_fields() {
         let a = exiftool_args(&Meta::new(2026, Some("Cap"), None), Path::new("/o/x.jpg")).join(" ");
-        assert!(
-            a.contains("-all=")
-                && a.contains("-XMP-xmpRights:WebStatement=")
-                && a.contains("-IPTC:By-line=")
-        );
+        assert!(a.contains("-all=") && a.contains("-XMP-xmpRights:WebStatement=") && a.contains("-IPTC:By-line="));
         assert!(!a.contains("GPS") && !a.to_lowercase().contains("make"));
-        assert!(
-            exiftool_args(&Meta::new(2026, None, Some((1.0, -2.0))), Path::new("x"))
-                .join(" ")
-                .contains("-GPSLongitudeRef=W")
-        );
+        assert!(exiftool_args(&Meta::new(2026, None, Some((1.0, -2.0))), Path::new("x")).join(" ").contains("-GPSLongitudeRef=W"));
     }
 
     #[test]
@@ -2218,36 +1684,17 @@ mod tests {
     #[test]
     fn checker_allows_only_structural_extras() {
         let jpeg = imaging::encode_jpeg(&RgbImage::new(16, 16), 85).unwrap();
-        let ok = tiff_block(
-            vec![
-                (0x013b, Val::Ascii("A".into())),
-                (0x011a, Val::Rationals(vec![(72, 1)])),
-                (0x0213, Val::Long(1)),
-            ],
-            None,
-        );
+        let ok = tiff_block(vec![(0x013b, Val::Ascii("A".into())), (0x011a, Val::Rationals(vec![(72, 1)])), (0x0213, Val::Long(1))], None);
         let mut p = b"Exif\0\0".to_vec();
         p.extend(ok);
         let good = rewrite_metadata(&jpeg, &[app_segment(0xe1, &p)]).unwrap();
-        assert!(
-            leak_check(&good, false).is_empty(),
-            "{:?}",
-            leak_check(&good, false)
-        );
-        for (tag, v) in [
-            (0x0110u16, "FC9999"),
-            (0x0131, "v1.0"),
-            (0x9003, "2026:11:28 10:00:00"),
-            (0xa431, "SN123"),
-        ] {
+        assert!(leak_check(&good, false).is_empty(), "{:?}", leak_check(&good, false));
+        for (tag, v) in [(0x0110u16, "FC9999"), (0x0131, "v1.0"), (0x9003, "2026:11:28 10:00:00"), (0xa431, "SN123")] {
             let t = tiff_block(vec![(tag, Val::Ascii(v.into()))], None);
             let mut p = b"Exif\0\0".to_vec();
             p.extend(t);
             let bad = rewrite_metadata(&jpeg, &[app_segment(0xe1, &p)]).unwrap();
-            assert!(
-                !leak_check(&bad, false).is_empty(),
-                "tag {tag:x} must be refused"
-            );
+            assert!(!leak_check(&bad, false).is_empty(), "tag {tag:x} must be refused");
         }
     }
 
@@ -2260,28 +1707,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let src = d.path().join("DJI_0042.MP4");
         let st = Command::new(&ff)
-            .args([
-                "-y",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=size=1280x720:rate=24:duration=20",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=duration=20",
-                "-c:v",
-                "libx264",
-                "-c:a",
-                "aac",
-                "-shortest",
-                "-metadata",
-                "make=DJI",
-                "-metadata:s:v:0",
-                "handler_name=DJI.Video",
-            ])
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=24:duration=20", "-f", "lavfi", "-i", "sine=duration=20", "-c:v", "libx264", "-c:a", "aac", "-shortest", "-metadata", "make=DJI", "-metadata:s:v:0", "handler_name=DJI.Video"])
             .arg(&src)
             .status()
             .unwrap();
@@ -2300,11 +1726,7 @@ mod tests {
         assert!(leak_check(&b, false).is_empty());
         let secs = crate::video::probe(&path).secs.unwrap();
         assert!(secs <= 16.5 && secs > 10.0, "{secs}");
-        let info = Command::new(&ff)
-            .args(["-hide_banner", "-i"])
-            .arg(&path)
-            .output()
-            .unwrap();
+        let info = Command::new(&ff).args(["-hide_banner", "-i"]).arg(&path).output().unwrap();
         let text = String::from_utf8_lossy(&info.stderr);
         assert!(!text.contains("Audio:"), "{text}");
         assert!(text.contains("Video:"));
@@ -2315,11 +1737,7 @@ mod tests {
     fn vision_helper_runs_when_available() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("blank.jpg");
-        fs::write(
-            &p,
-            imaging::encode_jpeg(&RgbImage::new(64, 64), 85).unwrap(),
-        )
-        .unwrap();
+        fs::write(&p, imaging::encode_jpeg(&RgbImage::new(64, 64), 85).unwrap()).unwrap();
         match Vision.scan(std::slice::from_ref(&p)) {
             Ok(m) => {
                 if let Some(det) = m.get(&p) {
@@ -2350,19 +1768,12 @@ mod tests {
         assert!(Licence::new(SetKind::Partner, None).is_err());
         assert!(Licence::new(SetKind::Partner, Some("  ")).is_err());
         let p = Licence::new(SetKind::Partner, Some("Example Ranch Co")).unwrap();
-        assert!(
-            p.url.is_empty()
-                && p.terms.contains("Example Ranch Co")
-                && p.terms.contains("No redistribution")
-        );
+        assert!(p.url.is_empty() && p.terms.contains("Example Ranch Co") && p.terms.contains("No redistribution"));
         let a = Licence::new(SetKind::Area, None).unwrap();
         assert!(a.name.contains(DEFAULT_AREA));
         for l in [Licence::open(), p, a] {
             let t = licence_text(&l, "2026-11-28");
-            assert!(
-                t.contains(CREDIT_NAME) && t.contains("not legal advice"),
-                "{t}"
-            );
+            assert!(t.contains(CREDIT_NAME) && t.contains("not legal advice"), "{t}");
         }
     }
 
@@ -2376,26 +1787,15 @@ mod tests {
         o.to = Some("Example Ranch Co".into());
         let r = run(&o, &env(&det, None, None), &|_| {}).unwrap();
         let lic = fs::read_to_string(r.out_dir.join("LICENSE.txt")).unwrap();
-        assert!(
-            lic.contains("Partner licence for: Example Ranch Co")
-                && lic.contains("no redistribution")
-        );
+        assert!(lic.contains("Partner licence for: Example Ranch Co") && lic.contains("no redistribution"));
         assert!(!lic.contains("CC BY"));
         let credit = fs::read_to_string(r.out_dir.join("CREDIT.txt")).unwrap();
         assert!(credit.contains("Example Ranch Co") && !credit.contains(LICENCE_URL));
         let b = fs::read(r.out_dir.join("stills/aerial-01-1600.jpg")).unwrap();
         let s = String::from_utf8_lossy(&b);
-        assert!(
-            s.contains("Example Ranch Co")
-                && s.contains("xmpRights:UsageTerms")
-                && s.contains("xmpRights:WebStatement")
-        );
+        assert!(s.contains("Example Ranch Co") && s.contains("xmpRights:UsageTerms") && s.contains("xmpRights:WebStatement"));
         assert!(!s.contains("cc:license=") && !s.contains("licenses/by"));
-        assert!(
-            fields(&b)
-                .iter()
-                .any(|(t, v)| *t == exif::Tag::Copyright && v.contains("Example Ranch Co"))
-        );
+        assert!(fields(&b).iter().any(|(t, v)| *t == exif::Tag::Copyright && v.contains("Example Ranch Co")));
         assert_eq!(r.manifest.set, SetKind::Partner);
         assert!(r.manifest.licence_url.is_empty());
     }
@@ -2418,12 +1818,7 @@ mod tests {
     fn open_set_still_names_cc_by() {
         let d = tempfile::tempdir().unwrap();
         let det = Fake(BTreeMap::new(), false);
-        let r = run(
-            &opts(vec![big_flight(d.path())]),
-            &env(&det, None, None),
-            &|_| {},
-        )
-        .unwrap();
+        let r = run(&opts(vec![big_flight(d.path())]), &env(&det, None, None), &|_| {}).unwrap();
         let lic = fs::read_to_string(r.out_dir.join("LICENSE.txt")).unwrap();
         assert!(lic.contains(LICENCE_URL));
         let b = fs::read(r.out_dir.join("stills/aerial-01-1600.jpg")).unwrap();
@@ -2433,18 +1828,9 @@ mod tests {
     #[test]
     fn crop_window_keeps_focus_and_stays_inside() {
         // wide source, square window
-        assert_eq!(
-            crop_window(2600, 1800, 1080, 1080, (0.5, 0.5)),
-            (400, 0, 1800, 1800)
-        );
-        assert_eq!(
-            crop_window(2600, 1800, 1080, 1080, (0.0, 0.5)),
-            (0, 0, 1800, 1800)
-        );
-        assert_eq!(
-            crop_window(2600, 1800, 1080, 1080, (1.0, 0.5)),
-            (800, 0, 1800, 1800)
-        );
+        assert_eq!(crop_window(2600, 1800, 1080, 1080, (0.5, 0.5)), (400, 0, 1800, 1800));
+        assert_eq!(crop_window(2600, 1800, 1080, 1080, (0.0, 0.5)), (0, 0, 1800, 1800));
+        assert_eq!(crop_window(2600, 1800, 1080, 1080, (1.0, 0.5)), (800, 0, 1800, 1800));
         let (x, ..) = crop_window(2600, 1800, 1080, 1080, (0.8, 0.5));
         assert_eq!(x, 800.min((0.8f64 * 2600.0 - 900.0) as u32));
         // tall window out of a wide source
@@ -2463,48 +1849,28 @@ mod tests {
         let sq = social_image(&img, 1080, 1080, (0.5, 0.5), "Photo: X");
         assert_eq!(sq.dimensions(), (400, 400));
         let big = RgbImage::from_pixel(3000, 2000, image::Rgb([10, 120, 200]));
-        assert_eq!(
-            social_image(&big, 1200, 630, (0.5, 0.5), "Photo: X").dimensions(),
-            (1200, 630)
-        );
+        assert_eq!(social_image(&big, 1200, 630, (0.5, 0.5), "Photo: X").dimensions(), (1200, 630));
         // gold strip along the bottom
         let (w, h) = sq.dimensions();
         assert_eq!(sq.get_pixel(w - 1, h - 1).0, GOLD);
         assert_eq!(sq.get_pixel(w / 2, 5).0, [10, 120, 200]);
-        assert!(
-            (0..w).any(|x| (h - 16..h).any(|y| sq.get_pixel(x, y).0 == INK)),
-            "credit text drawn"
-        );
+        assert!((0..w).any(|x| (h - 16..h).any(|y| sq.get_pixel(x, y).0 == INK)), "credit text drawn");
     }
 
     #[test]
     fn social_files_are_written_and_clean() {
         let d = tempfile::tempdir().unwrap();
         let det = Fake(BTreeMap::new(), false);
-        let r = run(
-            &opts(vec![big_flight(d.path())]),
-            &env(&det, None, None),
-            &|_| {},
-        )
-        .unwrap();
+        let r = run(&opts(vec![big_flight(d.path())]), &env(&det, None, None), &|_| {}).unwrap();
         for (name, tw, th) in SOCIAL {
             let p = r.out_dir.join(format!("social/aerial-01-{name}.jpg"));
             // the story window of a 2600x1800 source is only 1013x1800: never upscaled
-            let want = if name == "story" {
-                (1013, 1800)
-            } else {
-                (tw, th)
-            };
+            let want = if name == "story" { (1013, 1800) } else { (tw, th) };
             assert_eq!(dims(&p), want, "{name}");
             let b = fs::read(&p).unwrap();
             assert!(leak_check(&b, false).is_empty());
         }
-        let card = r
-            .manifest
-            .items
-            .iter()
-            .find(|i| i.variant == "card")
-            .unwrap();
+        let card = r.manifest.items.iter().find(|i| i.variant == "card").unwrap();
         assert_eq!((card.width, card.height), (Some(1200), Some(630)));
         assert_eq!(card.kind, "social");
     }
@@ -2519,25 +1885,14 @@ mod tests {
         let mut det = BTreeMap::new();
         det.insert("aerial-01-1600.jpg".to_string(), Detection::default());
         // the second picture's first-size copy has a face
-        det.insert(
-            "aerial-02-1600.jpg".to_string(),
-            Detection {
-                faces: 1,
-                ..Default::default()
-            },
-        );
+        det.insert("aerial-02-1600.jpg".to_string(), Detection { faces: 1, ..Default::default() });
         let det = Fake(det, false);
         fs::create_dir_all(flight.join(".dji-offload")).unwrap();
-        fs::write(
-            flight.join("cap.json"),
-            r#"{"DJI_0001.jpg": "Barn at dusk"}"#,
-        )
-        .unwrap();
+        fs::write(flight.join("cap.json"), r#"{"DJI_0001.jpg": "Barn at dusk"}"#).unwrap();
         let mut o = opts(vec![flight.clone()]);
         o.caption_file = Some(flight.join("cap.json"));
         let r = run(&o, &env(&det, None, None), &|_| {}).unwrap();
-        let v: serde_json::Value =
-            serde_json::from_slice(&fs::read(r.out_dir.join("public.json")).unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(r.out_dir.join("public.json")).unwrap()).unwrap();
         assert_eq!(v["schema"], "free-set-public/1");
         let imgs = v["images"].as_array().unwrap();
         assert_eq!(imgs.len(), 1);
@@ -2564,27 +1919,15 @@ mod tests {
         let flight = big_flight(d.path());
         let det = Fake(BTreeMap::new(), false);
         let mut e = env(&det, None, None);
-        e.job = Some(Job {
-            client: Some("Example Client".into()),
-            ..Job::default()
-        });
-        let err = run(&opts(vec![flight.clone()]), &e, &|_| {})
-            .unwrap_err()
-            .to_string();
-        assert!(
-            err.contains("client") && err.contains("--client-ok"),
-            "{err}"
-        );
+        e.job = Some(Job { client: Some("Example Client".into()), ..Job::default() });
+        let err = run(&opts(vec![flight.clone()]), &e, &|_| {}).unwrap_err().to_string();
+        assert!(err.contains("client") && err.contains("--client-ok"), "{err}");
         assert!(!flight.join("Share").exists());
         let mut o = opts(vec![flight.clone()]);
         o.client_ok = true;
         assert!(run(&o, &e, &|_| {}).is_ok());
         // library and promo flights are fine
-        e.job = Some(Job {
-            promo: true,
-            library: true,
-            ..Job::default()
-        });
+        e.job = Some(Job { promo: true, library: true, ..Job::default() });
         assert!(run(&opts(vec![flight]), &e, &|_| {}).is_ok());
     }
 
@@ -2592,12 +1935,7 @@ mod tests {
     fn check_credits_passes_a_good_set_and_names_problems() {
         let d = tempfile::tempdir().unwrap();
         let det = Fake(BTreeMap::new(), false);
-        let r = run(
-            &opts(vec![big_flight(d.path())]),
-            &env(&det, None, None),
-            &|_| {},
-        )
-        .unwrap();
+        let r = run(&opts(vec![big_flight(d.path())]), &env(&det, None, None), &|_| {}).unwrap();
         assert_eq!(check_credits(&r.out_dir).unwrap(), Vec::<String>::new());
         // a picture whose credit was stripped (plain re-encode), one with GPS, one naming the maker
         let plain = imaging::encode_jpeg(&RgbImage::new(32, 32), 80).unwrap();
@@ -2612,27 +1950,13 @@ mod tests {
         let bad = check_credits(&r.out_dir).unwrap();
         let all = bad.join("\n");
         assert!(all.contains("LICENSE.txt is missing"), "{all}");
-        assert!(
-            all.contains("stills/aerial-09-bare.jpg: the credit"),
-            "{all}"
-        );
-        assert!(
-            all.contains("social/aerial-09-gps.jpg: GPS present"),
-            "{all}"
-        );
-        assert!(
-            all.contains("stills/aerial-09-maker.jpg: the file still mentions the aircraft maker"),
-            "{all}"
-        );
+        assert!(all.contains("stills/aerial-09-bare.jpg: the credit"), "{all}");
+        assert!(all.contains("social/aerial-09-gps.jpg: GPS present"), "{all}");
+        assert!(all.contains("stills/aerial-09-maker.jpg: the file still mentions the aircraft maker"), "{all}");
         assert!(!all.contains("aerial-01"), "{all}");
         assert!(check_credits(&d.path().join("nope")).is_err());
         let empty = d.path().join("empty");
         fs::create_dir_all(&empty).unwrap();
-        assert!(
-            check_credits(&empty)
-                .unwrap()
-                .iter()
-                .any(|b| b.contains("no pictures"))
-        );
+        assert!(check_credits(&empty).unwrap().iter().any(|b| b.contains("no pictures")));
     }
 }

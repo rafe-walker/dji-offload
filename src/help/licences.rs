@@ -6,10 +6,7 @@
 pub const THIRD_PARTY: &[(&str, &str)] = &[
     ("ab_glyph", "Apache-2.0"),
     ("anyhow", "MIT OR Apache-2.0"),
-    (
-        "blake3",
-        "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception",
-    ),
+    ("blake3", "CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"),
     ("chrono", "MIT OR Apache-2.0"),
     ("clap", "MIT OR Apache-2.0"),
     ("dirs", "MIT OR Apache-2.0"),

@@ -40,21 +40,14 @@ pub enum Encoder {
 
 /// Whether `ffmpeg -encoders` output lists `name`.
 pub fn lists_encoder(listing: &str, name: &str) -> bool {
-    listing
-        .lines()
-        .any(|l| l.split_whitespace().nth(1) == Some(name))
+    listing.lines().any(|l| l.split_whitespace().nth(1) == Some(name))
 }
 
 /// The encoder to make proxies with: VideoToolbox when this ffmpeg has it.
 pub fn detect_encoder(ffmpeg: &Path) -> Encoder {
-    let out = Command::new(ffmpeg)
-        .args(["-hide_banner", "-encoders"])
-        .stdin(Stdio::null())
-        .output();
+    let out = Command::new(ffmpeg).args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output();
     match out {
-        Ok(o) if lists_encoder(&String::from_utf8_lossy(&o.stdout), "h264_videotoolbox") => {
-            Encoder::VideoToolbox
-        }
+        Ok(o) if lists_encoder(&String::from_utf8_lossy(&o.stdout), "h264_videotoolbox") => Encoder::VideoToolbox,
         _ => Encoder::X264,
     }
 }
@@ -69,10 +62,7 @@ fn path(p: &Path) -> String {
 
 /// `lut3d` file argument, quoted for ffmpeg's filter syntax.
 pub fn lut_filter(lut: &Path) -> String {
-    format!(
-        "lut3d=file='{}'",
-        lut.to_string_lossy().replace('\'', "'\\''")
-    )
+    format!("lut3d=file='{}'", lut.to_string_lossy().replace('\'', "'\\''"))
 }
 
 /// Seconds with enough digits for any frame rate.
@@ -99,48 +89,15 @@ pub fn proxy_args(src: &Path, out: &Path, lut: Option<&Path>, enc: Encoder) -> V
         a.extend(s(&["-hwaccel", "videotoolbox"]));
     }
     a.extend(["-i".into(), path(src)]);
-    a.extend(s(&[
-        "-map",
-        "0:v:0",
-        "-an",
-        "-sn",
-        "-dn",
-        "-map_metadata",
-        "-1",
-        "-fps_mode",
-        "passthrough",
-    ]));
+    a.extend(s(&["-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-fps_mode", "passthrough"]));
     a.push("-vf".into());
     a.push(format!("{},format=yuv420p", scale_chain(PROXY_WIDTH, lut)));
     match enc {
-        Encoder::VideoToolbox => a.extend(s(&[
-            "-c:v",
-            "h264_videotoolbox",
-            "-b:v",
-            "6M",
-            "-profile:v",
-            "high",
-            "-bf",
-            "0",
-        ])),
-        Encoder::X264 => a.extend(s(&[
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-bf", "0",
-        ])),
+        Encoder::VideoToolbox => a.extend(s(&["-c:v", "h264_videotoolbox", "-b:v", "6M", "-profile:v", "high", "-bf", "0"])),
+        Encoder::X264 => a.extend(s(&["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-bf", "0"])),
     }
     // A keyframe every 15 frames: seeking never decodes far.
-    a.extend(s(&[
-        "-g",
-        "15",
-        "-tag:v",
-        "avc1",
-        "-movflags",
-        "+faststart",
-        "-progress",
-        "pipe:1",
-        "-nostats",
-        "-f",
-        "mp4",
-    ]));
+    a.extend(s(&["-g", "15", "-tag:v", "avc1", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-f", "mp4"]));
     a.push(path(out));
     a
 }
@@ -159,27 +116,12 @@ pub struct StripPlan {
 
 /// Up to 4 frames a second, at most 240 frames.
 pub fn strip_plan(clip_secs: f64, width: u32, height: u32) -> StripPlan {
-    let secs = if clip_secs.is_finite() && clip_secs > 0.0 {
-        clip_secs
-    } else {
-        1.0
-    };
+    let secs = if clip_secs.is_finite() && clip_secs > 0.0 { clip_secs } else { 1.0 };
     let rate = (STRIP_MAX / secs).clamp(0.05, 4.0);
     let count = ((secs * rate).ceil() as u32).max(1);
     let rows = count.div_ceil(STRIP_COLS);
-    let cell_h = if width > 0 && height > 0 {
-        even((CELL_WIDTH as f64 * height as f64 / width as f64).round() as u32)
-    } else {
-        90
-    };
-    StripPlan {
-        rate,
-        count,
-        cols: STRIP_COLS,
-        rows,
-        cell_w: CELL_WIDTH,
-        cell_h,
-    }
+    let cell_h = if width > 0 && height > 0 { even((CELL_WIDTH as f64 * height as f64 / width as f64).round() as u32) } else { 90 };
+    StripPlan { rate, count, cols: STRIP_COLS, rows, cell_w: CELL_WIDTH, cell_h }
 }
 
 fn even(v: u32) -> u32 {
@@ -199,33 +141,15 @@ pub fn strip_args(proxy: &Path, out: &Path, plan: &StripPlan) -> Vec<String> {
     let mut a = s(&["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"]);
     a.push(path(proxy));
     a.push("-vf".into());
-    a.push(format!(
-        "fps={:.6},scale={}:{},tile={}x{}",
-        plan.rate, plan.cell_w, plan.cell_h, plan.cols, plan.rows
-    ));
-    a.extend(s(&[
-        "-frames:v",
-        "1",
-        "-q:v",
-        "5",
-        "-f",
-        "image2",
-        "-c:v",
-        "mjpeg",
-    ]));
+    a.push(format!("fps={:.6},scale={}:{},tile={}x{}", plan.rate, plan.cell_w, plan.cell_h, plan.cols, plan.rows));
+    a.extend(s(&["-frames:v", "1", "-q:v", "5", "-f", "image2", "-c:v", "mjpeg"]));
     a.push(path(out));
     a
 }
 
 /// Raw 8-bit luma frames of `input`, `w` x `h`, on stdout: every frame, or
 /// `frames` frames from `start` seconds.
-pub fn gray_args(
-    input: &Path,
-    start: Option<f64>,
-    frames: Option<u64>,
-    w: u32,
-    h: u32,
-) -> Vec<String> {
+pub fn gray_args(input: &Path, start: Option<f64>, frames: Option<u64>, w: u32, h: u32) -> Vec<String> {
     let mut a = s(&["-hide_banner", "-loglevel", "error", "-nostdin"]);
     if let Some(t) = start {
         a.extend(["-ss".into(), secs(t)]);
@@ -247,40 +171,17 @@ pub fn preview_args(src: &Path, t: f64, width: u32, lut: Option<&Path>) -> Vec<S
     a.extend(["-i".into(), path(src)]);
     a.extend(s(&["-map", "0:v:0", "-frames:v", "1", "-an"]));
     a.extend(["-vf".into(), scale_chain(width, lut)]);
-    a.extend(s(&[
-        "-q:v",
-        "3",
-        "-f",
-        "image2pipe",
-        "-c:v",
-        "mjpeg",
-        "pipe:1",
-    ]));
+    a.extend(s(&["-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"]));
     a
 }
 
 /// One full-resolution frame of the original at `t`, written to `out` (a
 /// `.jpg`). No metadata is copied from the clip.
 pub fn grab_args(src: &Path, t: f64, out: &Path, lut: Option<&Path>) -> Vec<String> {
-    let mut a = s(&[
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-y",
-        "-ss",
-    ]);
+    let mut a = s(&["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss"]);
     a.push(secs(t));
     a.extend(["-i".into(), path(src)]);
-    a.extend(s(&[
-        "-map",
-        "0:v:0",
-        "-frames:v",
-        "1",
-        "-an",
-        "-map_metadata",
-        "-1",
-    ]));
+    a.extend(s(&["-map", "0:v:0", "-frames:v", "1", "-an", "-map_metadata", "-1"]));
     if let Some(l) = lut {
         a.extend(["-vf".into(), lut_filter(l)]);
     }
@@ -294,19 +195,10 @@ pub fn progress_secs(line: &str) -> Option<f64> {
     let (k, v) = line.trim().split_once('=')?;
     match k {
         // Both are microseconds (out_time_ms is misnamed in ffmpeg).
-        "out_time_us" | "out_time_ms" => v
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .filter(|v| *v >= 0)
-            .map(|v| v as f64 / 1e6),
+        "out_time_us" | "out_time_ms" => v.trim().parse::<i64>().ok().filter(|v| *v >= 0).map(|v| v as f64 / 1e6),
         "out_time" => {
             let mut parts = v.trim().split(':');
-            let (h, m, sec) = (
-                parts.next()?.parse::<f64>().ok()?,
-                parts.next()?.parse::<f64>().ok()?,
-                parts.next()?.parse::<f64>().ok()?,
-            );
+            let (h, m, sec) = (parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?, parts.next()?.parse::<f64>().ok()?);
             Some(h * 3600.0 + m * 60.0 + sec)
         }
         _ => None,
@@ -320,20 +212,8 @@ fn tail(stderr: &str) -> String {
 
 /// Run ffmpeg with `-progress pipe:1` in `args`, calling `on` with the
 /// fraction done. Stops (and fails) when `cancel` is set.
-pub fn run_progress(
-    ffmpeg: &Path,
-    args: &[String],
-    total_secs: f64,
-    cancel: &AtomicBool,
-    mut on: impl FnMut(f64),
-) -> Result<()> {
-    let mut child = Command::new(ffmpeg)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("running ffmpeg")?;
+pub fn run_progress(ffmpeg: &Path, args: &[String], total_secs: f64, cancel: &AtomicBool, mut on: impl FnMut(f64)) -> Result<()> {
+    let mut child = Command::new(ffmpeg).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("running ffmpeg")?;
     let stderr = child.stderr.take();
     let err = std::thread::spawn(move || {
         let mut s = String::new();
@@ -369,11 +249,7 @@ pub fn run_progress(
 
 /// Run ffmpeg and return its stdout.
 pub fn run_output(ffmpeg: &Path, args: &[String]) -> Result<Vec<u8>> {
-    let o = Command::new(ffmpeg)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .context("running ffmpeg")?;
+    let o = Command::new(ffmpeg).args(args).stdin(Stdio::null()).output().context("running ffmpeg")?;
     if !o.status.success() {
         bail!("ffmpeg: {}", tail(&String::from_utf8_lossy(&o.stderr)));
     }
@@ -382,22 +258,9 @@ pub fn run_output(ffmpeg: &Path, args: &[String]) -> Result<Vec<u8>> {
 
 /// Run ffmpeg producing raw `w` x `h` grey frames on stdout; `on` gets each
 /// frame. Returns how many were read.
-pub fn read_gray(
-    ffmpeg: &Path,
-    args: &[String],
-    w: u32,
-    h: u32,
-    cancel: &AtomicBool,
-    mut on: impl FnMut(&[u8]),
-) -> Result<usize> {
+pub fn read_gray(ffmpeg: &Path, args: &[String], w: u32, h: u32, cancel: &AtomicBool, mut on: impl FnMut(&[u8])) -> Result<usize> {
     let size = (w * h) as usize;
-    let mut child = Command::new(ffmpeg)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("running ffmpeg")?;
+    let mut child = Command::new(ffmpeg).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("running ffmpeg")?;
     let stderr = child.stderr.take();
     let err = std::thread::spawn(move || {
         let mut s = String::new();
@@ -437,14 +300,8 @@ pub fn read_gray(
 /// `name.ext` -> `.name.part.ext` beside it: written there, then renamed, so
 /// a half-written file is never taken for a finished one.
 pub fn part_path(p: &Path) -> PathBuf {
-    let name = p
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = p
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
+    let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     p.with_file_name(format!(".{name}.part{ext}"))
 }
 
@@ -453,10 +310,7 @@ mod tests {
     use super::*;
 
     fn at<'a>(a: &'a [String], k: &str) -> &'a str {
-        &a[a.iter()
-            .position(|x| x == k)
-            .unwrap_or_else(|| panic!("no {k} in {a:?}"))
-            + 1]
+        &a[a.iter().position(|x| x == k).unwrap_or_else(|| panic!("no {k} in {a:?}")) + 1]
     }
 
     #[test]
@@ -465,29 +319,18 @@ mod tests {
         assert!(lists_encoder(l, "h264_videotoolbox"));
         assert!(lists_encoder(l, "libx264"));
         assert!(!lists_encoder(l, "hevc_videotoolbox"));
-        assert!(!lists_encoder(
-            "h264_videotoolbox is great",
-            "h264_videotoolbox"
-        ));
+        assert!(!lists_encoder("h264_videotoolbox is great", "h264_videotoolbox"));
     }
 
     #[test]
     fn proxy_command_lines() {
         let lut = Path::new("/luts/D-Log M's.cube");
-        let a = proxy_args(
-            Path::new("/f/DJI_0143.MP4"),
-            Path::new("/f/.dji-offload/proxy/x.mp4"),
-            Some(lut),
-            Encoder::VideoToolbox,
-        );
+        let a = proxy_args(Path::new("/f/DJI_0143.MP4"), Path::new("/f/.dji-offload/proxy/x.mp4"), Some(lut), Encoder::VideoToolbox);
         assert_eq!(at(&a, "-hwaccel"), "videotoolbox");
         assert!(a.iter().position(|x| x == "-hwaccel") < a.iter().position(|x| x == "-i"));
         assert_eq!(at(&a, "-i"), "/f/DJI_0143.MP4");
         assert_eq!(at(&a, "-c:v"), "h264_videotoolbox");
-        assert_eq!(
-            at(&a, "-vf"),
-            "scale=1280:-2:flags=bicubic,lut3d=file='/luts/D-Log M'\\''s.cube',format=yuv420p"
-        );
+        assert_eq!(at(&a, "-vf"), "scale=1280:-2:flags=bicubic,lut3d=file='/luts/D-Log M'\\''s.cube',format=yuv420p");
         assert_eq!(at(&a, "-fps_mode"), "passthrough");
         assert_eq!(at(&a, "-g"), "15");
         assert_eq!(at(&a, "-progress"), "pipe:1");
@@ -515,11 +358,7 @@ mod tests {
         // 4:3 and unknown sizes
         assert_eq!(strip_plan(10.0, 4000, 3000).cell_h, 120);
         assert_eq!(strip_plan(0.0, 0, 0).count, 4);
-        let a = strip_args(
-            Path::new("p.mp4"),
-            Path::new("s.jpg"),
-            &strip_plan(10.0, 1920, 1080),
-        );
+        let a = strip_args(Path::new("p.mp4"), Path::new("s.jpg"), &strip_plan(10.0, 1920, 1080));
         assert_eq!(at(&a, "-vf"), "fps=4.000000,scale=160:90,tile=16x3");
         assert_eq!(at(&a, "-frames:v"), "1");
     }
@@ -540,12 +379,7 @@ mod tests {
         assert_eq!(at(&a, "-vf"), "scale=1280:-2:flags=bicubic");
         assert_eq!(at(&a, "-c:v"), "mjpeg");
 
-        let a = grab_args(
-            Path::new("/c/a.MP4"),
-            -1.0,
-            Path::new("/o/x.jpg"),
-            Some(Path::new("/l.cube")),
-        );
+        let a = grab_args(Path::new("/c/a.MP4"), -1.0, Path::new("/o/x.jpg"), Some(Path::new("/l.cube")));
         assert_eq!(at(&a, "-ss"), "0.000000");
         assert_eq!(at(&a, "-vf"), "lut3d=file='/l.cube'");
         assert_eq!(at(&a, "-map_metadata"), "-1");
@@ -568,13 +402,7 @@ mod tests {
 
     #[test]
     fn part_files_are_hidden_beside_the_target() {
-        assert_eq!(
-            part_path(Path::new("/a/b/x.jpg")),
-            Path::new("/a/b/.x.part.jpg")
-        );
-        assert_eq!(
-            part_path(Path::new("/a/p.mp4")),
-            Path::new("/a/.p.part.mp4")
-        );
+        assert_eq!(part_path(Path::new("/a/b/x.jpg")), Path::new("/a/b/.x.part.jpg"));
+        assert_eq!(part_path(Path::new("/a/p.mp4")), Path::new("/a/.p.part.mp4"));
     }
 }

@@ -43,12 +43,7 @@ impl RecordingUi {
     pub fn kinds(&self) -> Vec<String> {
         self.events()
             .iter()
-            .map(|e| {
-                serde_json::to_value(e).unwrap()["type"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            })
+            .map(|e| serde_json::to_value(e).unwrap()["type"].as_str().unwrap().to_string())
             .collect()
     }
 }
@@ -62,10 +57,7 @@ impl Ui for RecordingUi {
         *self.wipe_answer.lock().unwrap()
     }
     fn ask_jobs(&self, qs: &[JobQuestion]) -> Vec<Option<JobChoice>> {
-        self.job_questions
-            .lock()
-            .unwrap()
-            .extend(qs.iter().cloned());
+        self.job_questions.lock().unwrap().extend(qs.iter().cloned());
         let a = self.job_answer.lock().unwrap().clone();
         qs.iter().map(|_| a.clone()).collect()
     }
@@ -109,11 +101,7 @@ pub fn write_parcel_db(path: &Path) {
     let page = serde_json::json!({"features": [{"properties": {"apn": "99912345A", "situs_address": "100 EXAMPLE RD", "acres": 4.0},
         "geometry": {"type": "Polygon", "coordinates": [[[-110.02, 31.90], [-110.00, 31.90], [-110.00, 31.92], [-110.02, 31.92], [-110.02, 31.90]]]}}]});
     crate::geo::insert_parcels(&db, &page).unwrap();
-    db.execute(
-        "INSERT INTO meta VALUES ('updated', '2026-11-24T00:00:00-07:00')",
-        [],
-    )
-    .unwrap();
+    db.execute("INSERT INTO meta VALUES ('updated', '2026-11-24T00:00:00-07:00')", []).unwrap();
 }
 
 /// A video telemetry sidecar with one block per second along `points`. With a
@@ -121,12 +109,7 @@ pub fn write_parcel_db(path: &Path) {
 pub fn srt_flight(points: &[(f64, f64)], yaw: Option<f64>) -> Vec<u8> {
     let mut out = String::new();
     for (k, (lat, lon)) in points.iter().enumerate() {
-        out += &format!(
-            "{}\n00:00:{:02},000 --> 00:00:{:02},000\n[latitude: {lat}] [longitude: {lon}]",
-            k + 1,
-            k % 60,
-            (k + 1) % 60
-        );
+        out += &format!("{}\n00:00:{:02},000 --> 00:00:{:02},000\n[latitude: {lat}] [longitude: {lon}]", k + 1, k % 60, (k + 1) % 60);
         if let Some(y) = yaw {
             out += &format!(" [rel_alt: 40.0 abs_alt: 1440.0] [gb_yaw: {y} gb_pitch: -20.0]");
         }
@@ -168,18 +151,10 @@ pub fn mp4(secs: f64, width: u32, height: u32, fps: u32) -> Vec<u8> {
     stts.extend(1000u32.to_be_bytes());
     let stbl = mp4_box(b"stbl", &mp4_box(b"stts", &stts));
     let minf = mp4_box(b"minf", &stbl);
-    let mdia = mp4_box(
-        b"mdia",
-        &[mp4_box(b"mdhd", &mdhd), mp4_box(b"hdlr", &hdlr), minf].concat(),
-    );
+    let mdia = mp4_box(b"mdia", &[mp4_box(b"mdhd", &mdhd), mp4_box(b"hdlr", &hdlr), minf].concat());
     let trak = mp4_box(b"trak", &[mp4_box(b"tkhd", &tkhd), mdia].concat());
     let moov = mp4_box(b"moov", &[mp4_box(b"mvhd", &mvhd), trak].concat());
-    [
-        mp4_box(b"ftyp", b"isom\0\0\0\0isom"),
-        mp4_box(b"mdat", &[7u8; 64]),
-        moov,
-    ]
-    .concat()
+    [mp4_box(b"ftyp", b"isom\0\0\0\0isom"), mp4_box(b"mdat", &[7u8; 64]), moov].concat()
 }
 
 /// A small real JPEG (decodable, textured) carrying DJI-style XMP: position,
@@ -187,16 +162,8 @@ pub fn mp4(secs: f64, width: u32, height: u32, fps: u32) -> Vec<u8> {
 pub fn geo_photo(lat: f64, lon: f64, alt: f64, pitch: f64, yaw: f64, seed: u32) -> Vec<u8> {
     let img = image::RgbImage::from_fn(96, 64, |x, y| {
         let n = ((x * 7 + y * 13 + seed * 31) % 23) as u8;
-        let check = if (x / 6 + y / 6 + seed).is_multiple_of(2) {
-            40
-        } else {
-            0
-        };
-        image::Rgb([
-            (70 + (x * 120 / 96) as u8).saturating_add(n + check),
-            90 + (y * 100 / 64) as u8,
-            ((60 + seed * 9) % 255) as u8,
-        ])
+        let check = if (x / 6 + y / 6 + seed).is_multiple_of(2) { 40 } else { 0 };
+        image::Rgb([(70 + (x * 120 / 96) as u8).saturating_add(n + check), 90 + (y * 100 / 64) as u8, ((60 + seed * 9) % 255) as u8])
     });
     let jpeg = crate::imaging::encode_jpeg(&img, 90).unwrap();
     let xmp = format!(

@@ -109,11 +109,7 @@ fn median_filter(v: &[Option<f64>], half: usize) -> Vec<Option<f64>> {
     let n = v.len();
     (0..n)
         .map(|i| {
-            let mut w: Vec<f64> = v[i.saturating_sub(half)..(i + half + 1).min(n)]
-                .iter()
-                .flatten()
-                .copied()
-                .collect();
+            let mut w: Vec<f64> = v[i.saturating_sub(half)..(i + half + 1).min(n)].iter().flatten().copied().collect();
             if w.is_empty() {
                 return None;
             }
@@ -127,11 +123,7 @@ fn median_filter(v: &[Option<f64>], half: usize) -> Vec<Option<f64>> {
 /// length when known (else the SRT's end).
 pub fn build(frames: &[SrtFrame], secs: Option<f64>, logs: Option<&LogLookup>) -> Series {
     // A corrupt header or SRT must not ask for an hours-long series.
-    let secs = secs
-        .filter(|s| s.is_finite() && *s > 0.0)
-        .or_else(|| frames.last().map(|f| f.end_ms as f64 / 1000.0))
-        .unwrap_or(0.0)
-        .min(MAX_CLIP_SECS);
+    let secs = secs.filter(|s| s.is_finite() && *s > 0.0).or_else(|| frames.last().map(|f| f.end_ms as f64 / 1000.0)).unwrap_or(0.0).min(MAX_CLIP_SECS);
     let n = (secs * HZ).floor() as usize + 1;
     let mut s = Series {
         secs,
@@ -149,16 +141,8 @@ pub fn build(frames: &[SrtFrame], secs: Option<f64>, logs: Option<&LogLookup>) -
         let t = k as f64 / HZ;
         let f = frame_at(frames, t);
         let local = f
-            .and_then(|f| {
-                f.time.map(|c| {
-                    c + Duration::milliseconds((t * 1000.0).round() as i64 - f.start_ms as i64)
-                })
-            })
-            .or_else(|| {
-                first_clock.map(|(c, ms)| {
-                    c + Duration::milliseconds((t * 1000.0).round() as i64 - ms as i64)
-                })
-            });
+            .and_then(|f| f.time.map(|c| c + Duration::milliseconds((t * 1000.0).round() as i64 - f.start_ms as i64)))
+            .or_else(|| first_clock.map(|(c, ms)| c + Duration::milliseconds((t * 1000.0).round() as i64 - ms as i64)));
         let row = local.and_then(|l| logs?.row_local(l));
         let mut smp = Sample {
             t,
@@ -213,35 +197,24 @@ fn derive(v: &mut [Sample], log_speed: &[Option<f64>]) {
     let pitch_rate = rate(&pitch, HALF);
     // Jitter: the 0.2 s rate against its 2 s trend.
     let (yaw_fast, pitch_fast) = (rate(&yaw, 1), rate(&pitch, 1));
-    let (yaw_trend, pitch_trend) = (
-        median_filter(&yaw_fast, TREND),
-        median_filter(&pitch_fast, TREND),
-    );
+    let (yaw_trend, pitch_trend) = (median_filter(&yaw_fast, TREND), median_filter(&pitch_fast, TREND));
     for (i, p) in v.iter_mut().enumerate() {
         p.ve = ve[i].unwrap_or(0.0);
         p.vn = vn[i].unwrap_or(0.0);
         p.vspeed = vu[i].unwrap_or(0.0);
-        p.speed = log_speed
-            .get(i)
-            .copied()
-            .flatten()
-            .unwrap_or_else(|| p.ve.hypot(p.vn));
+        p.speed = log_speed.get(i).copied().flatten().unwrap_or_else(|| p.ve.hypot(p.vn));
         p.yaw_rate = yaw_rate[i];
         p.pitch_rate = pitch_rate[i];
         let jy = yaw_fast[i].zip(yaw_trend[i]).map(|(a, b)| (a - b).abs());
-        let jp = pitch_fast[i]
-            .zip(pitch_trend[i])
-            .map(|(a, b)| (a - b).abs());
+        let jp = pitch_fast[i].zip(pitch_trend[i]).map(|(a, b)| (a - b).abs());
         p.jitter = match (jy, jp) {
             (Some(a), Some(b)) => Some(a.hypot(b)),
             (a, b) => a.or(b),
         };
     }
     // Course (direction of travel), only while really moving.
-    let course: Vec<Option<f64>> = v
-        .iter()
-        .map(|p| (p.ve.hypot(p.vn) >= 0.7).then(|| p.ve.atan2(p.vn).to_degrees().rem_euclid(360.0)))
-        .collect();
+    let course: Vec<Option<f64>> =
+        v.iter().map(|p| (p.ve.hypot(p.vn) >= 0.7).then(|| p.ve.atan2(p.vn).to_degrees().rem_euclid(360.0))).collect();
     let course_rate = rate(&unwrap_angles_gapped(&course), HALF);
     for (p, c) in v.iter_mut().zip(course_rate) {
         p.course_rate = c;
@@ -282,33 +255,13 @@ mod tests {
 
     #[test]
     fn angles_unwrap_across_north_and_rates_follow() {
-        let v = vec![
-            Some(350.0),
-            Some(355.0),
-            Some(0.0),
-            Some(5.0),
-            None,
-            Some(15.0),
-        ];
+        let v = vec![Some(350.0), Some(355.0), Some(0.0), Some(5.0), None, Some(15.0)];
         let u = unwrap_angles(&v);
-        assert_eq!(
-            u,
-            vec![
-                Some(350.0),
-                Some(355.0),
-                Some(360.0),
-                Some(365.0),
-                None,
-                Some(375.0)
-            ]
-        );
+        assert_eq!(u, vec![Some(350.0), Some(355.0), Some(360.0), Some(365.0), None, Some(375.0)]);
         let r = rate(&u, 1);
         assert!((r[1].unwrap() - 50.0).abs() < 1e-9, "{r:?}"); // 10° in 0.2 s
         assert_eq!(r[3], None);
         let s = median_filter(&[Some(1.0), None, Some(3.0), Some(100.0), Some(4.0)], 1);
-        assert_eq!(
-            s,
-            vec![Some(1.0), Some(3.0), Some(100.0), Some(4.0), Some(100.0)]
-        );
+        assert_eq!(s, vec![Some(1.0), Some(3.0), Some(100.0), Some(4.0), Some(100.0)]);
     }
 }

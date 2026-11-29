@@ -165,10 +165,7 @@ fn staged_dir(from: Option<PathBuf>) -> Result<PathBuf> {
 fn load_parcel(cfg: &Config, spec: &str) -> Result<(Vec<Ring>, String)> {
     let path = Path::new(spec);
     if path.is_file() {
-        let label = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "parcel".into());
+        let label = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "parcel".into());
         return Ok((input::load(path)?, label));
     }
     let apn = crate::geo::format_apn(spec);
@@ -176,44 +173,22 @@ fn load_parcel(cfg: &Config, spec: &str) -> Result<(Vec<Ring>, String)> {
         .with_context(|| format!("`{spec}` is not a file, and there is no parcel database to look it up in; run `dji-offload parcels update` or give a KML/GeoJSON file"))?;
     match lk.geometry(&apn)? {
         Some(r) => Ok((r, apn)),
-        None => bail!(
-            "no parcel {apn} in the offline database (is the APN right? a KML or GeoJSON file also works)"
-        ),
+        None => bail!("no parcel {apn} in the offline database (is the APN right? a KML or GeoJSON file also works)"),
     }
 }
 
 fn slug(s: &str) -> String {
-    let t: String = s
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    t.split('-')
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
+    let t: String = s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    t.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
 }
 
 fn minutes(secs: f64) -> String {
     let s = secs.round() as u64;
-    if s >= 60 {
-        format!("{} min {} s", s / 60, s % 60)
-    } else {
-        format!("{s} s")
-    }
+    if s >= 60 { format!("{} min {} s", s / 60, s % 60) } else { format!("{s} s") }
 }
 
 fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
-    for (name, v) in [
-        ("--alt-ft", a.alt_ft),
-        ("--speed-mph", a.speed_mph),
-        ("--radius-ft", a.radius_ft),
-    ] {
+    for (name, v) in [("--alt-ft", a.alt_ft), ("--speed-mph", a.speed_mph), ("--radius-ft", a.radius_ft)] {
         if let Some(v) = v
             && (!v.is_finite() || v <= 0.0)
         {
@@ -224,26 +199,16 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
         bail!("overlaps are percentages from 0 to 99");
     }
     let (rings, label) = load_parcel(cfg, &a.parcel)?;
-    let area = geom::Area::new(&rings)
-        .context("that parcel has no usable outline (needs a polygon of 3 or more points)")?;
+    let area = geom::Area::new(&rings).context("that parcel has no usable outline (needs a polygon of 3 or more points)")?;
 
     // What to aim at.
     let (target, target_note) = if let Some(t) = &a.target {
         let (lat, lon) = crate::target::parse_at(t)?;
         (area.xy(lat, lon), "the --target you gave".to_string())
     } else if let Some(dir) = &a.flight {
-        match crate::target::Choices::load(dir)
-            .ok()
-            .and_then(|c| c.target)
-        {
-            Some(t) => (
-                area.xy(t.lat, t.lon),
-                "the target picked for that flight".to_string(),
-            ),
-            None => (
-                area.centroid,
-                "the parcel centre (no target is saved for that flight)".to_string(),
-            ),
+        match crate::target::Choices::load(dir).ok().and_then(|c| c.target) {
+            Some(t) => (area.xy(t.lat, t.lon), "the target picked for that flight".to_string()),
+            None => (area.centroid, "the parcel centre (no target is saved for that flight)".to_string()),
         }
     } else {
         (area.centroid, "the parcel centre".to_string())
@@ -275,60 +240,26 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
         None => (wpml::Header::default(), None),
     };
 
-    let lim = safety::Limits {
-        buffer_m: a.buffer_m,
-        allow_outside: a.allow_outside,
-        battery_min: a.battery_min,
-    };
+    let lim = safety::Limits { buffer_m: a.buffer_m, allow_outside: a.allow_outside, battery_min: a.battery_min };
     let report = safety::check(&mission, &area, &lim, a.finish == wpml::Finish::Hover);
     let est = safety::estimate(&mission, &area);
     let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
 
     let mut s = String::new();
-    let _ = writeln!(
-        s,
-        "{} mission over {label} ({:.1} acres)",
-        capital(a.kind.name()),
-        area.area_m2 / 4046.856
-    );
+    let _ = writeln!(s, "{} mission over {label} ({:.1} acres)", capital(a.kind.name()), area.area_m2 / 4046.856);
     let _ = writeln!(s, "  Points:     {}", mission.wps.len());
-    let _ = writeln!(
-        s,
-        "  Distance:   {:.0} ft ({:.0} m)",
-        est.distance_m / FT,
-        est.distance_m
-    );
-    let _ = writeln!(
-        s,
-        "  Time:       about {} on the route; about {} with the climb and the trip out and back (conservative)",
-        minutes(est.route_s),
-        minutes(est.total_s)
-    );
+    let _ = writeln!(s, "  Distance:   {:.0} ft ({:.0} m)", est.distance_m / FT, est.distance_m);
+    let _ = writeln!(s, "  Time:       about {} on the route; about {} with the climb and the trip out and back (conservative)", minutes(est.route_s), minutes(est.total_s));
     let _ = writeln!(s, "  Highest:    {:.0} ft above take-off", max_alt / FT);
     let _ = writeln!(s, "  Speed:      {speed_mph:.0} mph");
-    let _ = writeln!(
-        s,
-        "  Aimed at:   {:.5}, {:.5} ({target_note})",
-        mission.target.0, mission.target.1
-    );
-    let _ = writeln!(
-        s,
-        "  At the end: {}",
-        match a.finish {
-            wpml::Finish::Hover => "hover",
-            wpml::Finish::Rth => "fly home",
-            wpml::Finish::Land => "land",
-        }
-    );
+    let _ = writeln!(s, "  Aimed at:   {:.5}, {:.5} ({target_note})", mission.target.0, mission.target.1);
+    let _ = writeln!(s, "  At the end: {}", match a.finish { wpml::Finish::Hover => "hover", wpml::Finish::Rth => "fly home", wpml::Finish::Land => "land" });
     match &header_note {
         Some(f) => {
             let _ = writeln!(s, "  Header:     copied from {f}");
         }
         None => {
-            let _ = writeln!(
-                s,
-                "  Header:     DJI Fly defaults for the Mavic 4 Pro (aircraft 68/0)"
-            );
+            let _ = writeln!(s, "  Header:     DJI Fly defaults for the Mavic 4 Pro (aircraft 68/0)");
         }
     }
     print!("{s}");
@@ -351,85 +282,48 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
             for b in &report.blocks {
                 eprintln!("REFUSED: {b}");
             }
-            bail!(
-                "nothing was written. Change the plan, or add --i-understand if you have read the above and accept the risk"
-            );
+            bail!("nothing was written. Change the plan, or add --i-understand if you have read the above and accept the risk");
         }
     }
 
-    let out = a.out.clone().unwrap_or_else(|| {
-        PathBuf::from(format!("mission-{}-{}.kmz", a.kind.name(), slug(&label)))
-    });
+    let out = a.out.clone().unwrap_or_else(|| PathBuf::from(format!("mission-{}-{}.kmz", a.kind.name(), slug(&label))));
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    let now_ms = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let opts = wpml::Opts {
-        finish: a.finish,
-        poi_heading: a.poi_heading,
-        now_ms,
-    };
+    let now_ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let opts = wpml::Opts { finish: a.finish, poi_heading: a.poi_heading, now_ms };
     let bytes = wpml::kmz(&mission, &header, &opts)?;
     std::fs::write(&out, &bytes).with_context(|| format!("writing {}", out.display()))?;
     // Read it back, as DJI Fly will.
     let back = wpml::parse_kmz(&bytes)?;
     if back.wps.len() != mission.wps.len() {
-        bail!(
-            "internal error: the written file holds {} points, expected {}",
-            back.wps.len(),
-            mission.wps.len()
-        );
+        bail!("internal error: the written file holds {} points, expected {}", back.wps.len(), mission.wps.len());
     }
     let gj = out.with_extension("geojson");
-    let one_line = format!(
-        "{} points, {:.0} ft, about {}, up to {:.0} ft",
-        mission.wps.len(),
-        est.distance_m / FT,
-        minutes(est.total_s),
-        max_alt / FT
-    );
-    std::fs::write(
-        &gj,
-        serde_json::to_string_pretty(&preview::geojson(&mission, &area, &one_line))?,
-    )?;
+    let one_line = format!("{} points, {:.0} ft, about {}, up to {:.0} ft", mission.wps.len(), est.distance_m / FT, minutes(est.total_s), max_alt / FT);
+    std::fs::write(&gj, serde_json::to_string_pretty(&preview::geojson(&mission, &area, &one_line))?)?;
     let png = out.with_extension("png");
-    preview::png(
-        &mission,
-        &area,
-        &format!("{} mission - {label}", capital(a.kind.name())),
-        &one_line,
-        &png,
-    )?;
+    preview::png(&mission, &area, &format!("{} mission - {label}", capital(a.kind.name())), &one_line, &png)?;
     println!("Wrote {}", out.display());
     println!("      {}", gj.display());
     println!("      {}", png.display());
-    println!(
-        "Next: put the KMZ into a placeholder mission on the controller (dji-offload how mission), and check the route on the map in DJI Fly before you fly it."
-    );
+    println!("Next: put the KMZ into a placeholder mission on the controller (dji-offload how mission), and check the route on the map in DJI Fly before you fly it.");
     Ok(())
 }
 
 fn capital(s: &str) -> String {
     let mut c = s.chars();
-    c.next()
-        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-        .unwrap_or_default()
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 /// The template to copy the header from: `--template`, else the newest KMZ in the staged folder.
 fn template_header(a: &PlanArgs) -> Result<Option<(wpml::Header, String)>> {
     if let Some(t) = &a.template {
         let bytes = std::fs::read(t).with_context(|| format!("reading {}", t.display()))?;
-        let h = wpml::Header::from_template(&bytes)
-            .with_context(|| format!("template {}", t.display()))?;
+        let h = wpml::Header::from_template(&bytes).with_context(|| format!("template {}", t.display()))?;
         return Ok(Some((h, t.display().to_string())));
     }
-    let Ok(dir) = staged_dir(None) else {
-        return Ok(None);
-    };
+    let Ok(dir) = staged_dir(None) else { return Ok(None) };
     for k in find_kmz(&dir) {
         if let Ok(bytes) = std::fs::read(&k.path)
             && let Ok(h) = wpml::Header::from_template(&bytes)
@@ -449,9 +343,7 @@ struct Found {
 /// Every .kmz under `dir` (three levels deep), newest first, skipping `kmzTemp`.
 fn find_kmz(dir: &Path) -> Vec<Found> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<Found>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
         for e in rd.flatten() {
             let p = e.path();
             if p.file_name().is_some_and(|n| n == "kmzTemp") {
@@ -463,34 +355,21 @@ fn find_kmz(dir: &Path) -> Vec<Found> {
                     walk(&p, depth + 1, out);
                 }
             } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("kmz")) {
-                out.push(Found {
-                    path: p,
-                    modified: md.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                    size: md.len(),
-                });
+                out.push(Found { path: p, modified: md.modified().unwrap_or(SystemTime::UNIX_EPOCH), size: md.len() });
             }
         }
     }
     let mut out = Vec::new();
     walk(dir, 0, &mut out);
-    out.sort_by(|a, b| {
-        b.modified
-            .cmp(&a.modified)
-            .then_with(|| a.path.cmp(&b.path))
-    });
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
     out
 }
 
 fn list_cmd(from: Option<PathBuf>) -> Result<()> {
     let dir = staged_dir(from)?;
     if !dir.is_dir() {
-        println!(
-            "No staged copy of the controller's waypoint folder at {}.",
-            dir.display()
-        );
-        println!(
-            "Copy Android/data/dji.go.v5/files/waypoint from the controller (Android File Transfer on a Mac, or via a microSD card) into that folder, or pass --from FOLDER."
-        );
+        println!("No staged copy of the controller's waypoint folder at {}.", dir.display());
+        println!("Copy Android/data/dji.go.v5/files/waypoint from the controller (Android File Transfer on a Mac, or via a microSD card) into that folder, or pass --from FOLDER.");
         return Ok(());
     }
     let found = find_kmz(&dir);
@@ -498,39 +377,18 @@ fn list_cmd(from: Option<PathBuf>) -> Result<()> {
         println!("No mission files (.kmz) under {}.", dir.display());
         return Ok(());
     }
-    println!(
-        "{} mission(s) under {}, newest first:",
-        found.len(),
-        dir.display()
-    );
+    println!("{} mission(s) under {}, newest first:", found.len(), dir.display());
     for f in &found {
         let when: chrono::DateTime<chrono::Local> = f.modified.into();
-        let what = match std::fs::read(&f.path)
-            .map_err(anyhow::Error::from)
-            .and_then(|b| wpml::parse_kmz(&b))
-        {
+        let what = match std::fs::read(&f.path).map_err(anyhow::Error::from).and_then(|b| wpml::parse_kmz(&b)) {
             Ok(p) => {
                 let top = p.wps.iter().map(|w| w.height).fold(0.0, f64::max);
-                format!(
-                    "{} points, {:.0} ft path, up to {:.0} ft",
-                    p.wps.len(),
-                    p.distance_m() / FT,
-                    top / FT
-                )
+                format!("{} points, {:.0} ft path, up to {:.0} ft", p.wps.len(), p.distance_m() / FT, top / FT)
             }
             Err(e) => format!("unreadable: {e}"),
         };
-        let slot = f
-            .path
-            .parent()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        println!(
-            "  {}  {:>7} B  {slot}  {what}",
-            when.format("%Y-%m-%d %H:%M"),
-            f.size
-        );
+        let slot = f.path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        println!("  {}  {:>7} B  {slot}  {what}", when.format("%Y-%m-%d %H:%M"), f.size);
     }
     Ok(())
 }
@@ -540,33 +398,14 @@ fn inspect_cmd(kmz: &Path) -> Result<()> {
     let p = wpml::parse_kmz(&bytes)?;
     println!("{}", kmz.display());
     println!("  Files:           {}", p.files.join(", "));
-    println!(
-        "  Aircraft enum:   {}",
-        p.drone_enum.as_deref().unwrap_or("(none)")
-    );
-    println!(
-        "  Camera enum:     {}",
-        p.payload_enum.as_deref().unwrap_or("(none)")
-    );
-    println!(
-        "  Height mode:     {}",
-        p.height_mode.as_deref().unwrap_or("(not stated)")
-    );
-    println!(
-        "  At the end:      {}",
-        p.finish.as_deref().unwrap_or("(not stated)")
-    );
+    println!("  Aircraft enum:   {}", p.drone_enum.as_deref().unwrap_or("(none)"));
+    println!("  Camera enum:     {}", p.payload_enum.as_deref().unwrap_or("(none)"));
+    println!("  Height mode:     {}", p.height_mode.as_deref().unwrap_or("(not stated)"));
+    println!("  At the end:      {}", p.finish.as_deref().unwrap_or("(not stated)"));
     println!("  Waypoints:       {}", p.wps.len());
-    println!(
-        "  Path length:     {:.0} ft ({:.0} m)",
-        p.distance_m() / FT,
-        p.distance_m()
-    );
+    println!("  Path length:     {:.0} ft ({:.0} m)", p.distance_m() / FT, p.distance_m());
     println!();
-    println!(
-        "  {:>3}  {:>11} {:>12}  {:>7}  {:>6}  {:>7}  {:>6}  action",
-        "#", "lat", "lon", "height", "mph", "heading", "tilt"
-    );
+    println!("  {:>3}  {:>11} {:>12}  {:>7}  {:>6}  {:>7}  {:>6}  action", "#", "lat", "lon", "height", "mph", "heading", "tilt");
     for w in &p.wps {
         println!(
             "  {:>3}  {:>11.6} {:>12.6}  {:>5.0} ft  {:>6}  {:>7}  {:>6}  {}",
@@ -577,11 +416,7 @@ fn inspect_cmd(kmz: &Path) -> Result<()> {
             w.speed.map_or("-".into(), |s| format!("{:.1}", s / MPH)),
             w.heading.map_or("-".into(), |h| format!("{h:.0}")),
             w.pitch.map_or("-".into(), |t| format!("{t:.0}")),
-            if w.actions.is_empty() {
-                "-".to_string()
-            } else {
-                w.actions.join("+")
-            }
+            if w.actions.is_empty() { "-".to_string() } else { w.actions.join("+") }
         );
     }
     Ok(())
@@ -597,18 +432,9 @@ pub struct DryRun {
 
 /// Plan a mission with the default settings and draw its preview to `png`
 /// (used by the MCP server). `parcel` is an APN or a KML/KMZ/GeoJSON file.
-pub fn dry_run(
-    cfg: &Config,
-    parcel: &str,
-    kind: &str,
-    alt_ft: Option<f64>,
-    speed_mph: Option<f64>,
-    png: &Path,
-) -> Result<DryRun> {
+pub fn dry_run(cfg: &Config, parcel: &str, kind: &str, alt_ft: Option<f64>, speed_mph: Option<f64>, png: &Path) -> Result<DryRun> {
     use clap::ValueEnum;
-    let kind = Kind::from_str(kind, true).map_err(|_| {
-        anyhow::anyhow!("unknown kind `{kind}`; use orbit, perimeter, grid or reveal")
-    })?;
+    let kind = Kind::from_str(kind, true).map_err(|_| anyhow::anyhow!("unknown kind `{kind}`; use orbit, perimeter, grid or reveal"))?;
     for (name, v) in [("alt_ft", alt_ft), ("speed_mph", speed_mph)] {
         if let Some(v) = v
             && (!v.is_finite() || v <= 0.0)
@@ -617,8 +443,7 @@ pub fn dry_run(
         }
     }
     let (rings, label) = load_parcel(cfg, parcel)?;
-    let area = geom::Area::new(&rings)
-        .context("that parcel has no usable outline (needs a polygon of 3 or more points)")?;
+    let area = geom::Area::new(&rings).context("that parcel has no usable outline (needs a polygon of 3 or more points)")?;
     let speed = speed_mph.unwrap_or(match kind {
         Kind::Orbit | Kind::Reveal => 8.0,
         Kind::Perimeter | Kind::Grid => 10.0,
@@ -637,32 +462,14 @@ pub fn dry_run(
         record: true,
     };
     let mission = plan::build(kind, &area, &params);
-    let lim = safety::Limits {
-        buffer_m: 0.0,
-        allow_outside: false,
-        battery_min: 25.0,
-    };
+    let lim = safety::Limits { buffer_m: 0.0, allow_outside: false, battery_min: 25.0 };
     let report = safety::check(&mission, &area, &lim, true);
     let est = safety::estimate(&mission, &area);
     let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
-    let one_line = format!(
-        "{} points, {:.0} ft, about {}, up to {:.0} ft",
-        mission.wps.len(),
-        est.distance_m / FT,
-        minutes(est.total_s),
-        max_alt / FT
-    );
+    let one_line = format!("{} points, {:.0} ft, about {}, up to {:.0} ft", mission.wps.len(), est.distance_m / FT, minutes(est.total_s), max_alt / FT);
     let mut s = String::new();
-    let _ = writeln!(
-        s,
-        "{} mission over {label} ({:.1} acres): {one_line}",
-        capital(kind.name()),
-        area.area_m2 / 4046.856
-    );
-    let _ = writeln!(
-        s,
-        "Speed {speed:.0} mph; at the end: hover. Dry run: no mission file was written and nothing was sent to a controller."
-    );
+    let _ = writeln!(s, "{} mission over {label} ({:.1} acres): {one_line}", capital(kind.name()), area.area_m2 / 4046.856);
+    let _ = writeln!(s, "Speed {speed:.0} mph; at the end: hover. Dry run: no mission file was written and nothing was sent to a controller.");
     for h in &report.hard {
         let _ = writeln!(s, "CANNOT WRITE: {h}");
     }
@@ -673,25 +480,13 @@ pub fn dry_run(
         let _ = writeln!(s, "Warning: {w}");
     }
     if report.hard.is_empty() && report.blocks.is_empty() {
-        let _ = writeln!(
-            s,
-            "Safety checks passed. To write the file, run `dji-offload mission plan` yourself and check the route in DJI Fly."
-        );
+        let _ = writeln!(s, "Safety checks passed. To write the file, run `dji-offload mission plan` yourself and check the route in DJI Fly.");
     }
     if let Some(dir) = png.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    preview::png(
-        &mission,
-        &area,
-        &format!("{} mission - {label}", capital(kind.name())),
-        &one_line,
-        png,
-    )?;
-    Ok(DryRun {
-        summary: s,
-        png: png.to_path_buf(),
-    })
+    preview::png(&mission, &area, &format!("{} mission - {label}", capital(kind.name())), &one_line, png)?;
+    Ok(DryRun { summary: s, png: png.to_path_buf() })
 }
 
 #[cfg(test)]
@@ -727,25 +522,15 @@ mod tests {
 
     fn lot(dir: &Path) -> PathBuf {
         let p = crate::naming::Proj::new(31.91, -110.01);
-        let ring: Vec<_> = [
-            (-100.0, -60.0),
-            (100.0, -60.0),
-            (100.0, 60.0),
-            (-100.0, 60.0),
-            (-100.0, -60.0),
-        ]
-        .iter()
-        .map(|&(x, y)| {
-            let (lon, lat) = p.lonlat(x, y);
-            serde_json::json!([lon, lat])
-        })
-        .collect();
+        let ring: Vec<_> = [(-100.0, -60.0), (100.0, -60.0), (100.0, 60.0), (-100.0, 60.0), (-100.0, -60.0)]
+            .iter()
+            .map(|&(x, y)| {
+                let (lon, lat) = p.lonlat(x, y);
+                serde_json::json!([lon, lat])
+            })
+            .collect();
         let f = dir.join("lot-999-12-345A.geojson");
-        std::fs::write(
-            &f,
-            serde_json::json!({"type": "Polygon", "coordinates": [ring]}).to_string(),
-        )
-        .unwrap();
+        std::fs::write(&f, serde_json::json!({"type": "Polygon", "coordinates": [ring]}).to_string()).unwrap();
         f
     }
 
@@ -756,27 +541,14 @@ mod tests {
         let lot = lot(d.path());
         let out = d.path().join("o").join("orbit.kmz");
         plan_cmd(&cfg, &args(&lot, &out)).unwrap();
-        assert!(
-            out.is_file()
-                && out.with_extension("geojson").is_file()
-                && out.with_extension("png").is_file()
-        );
-        assert_eq!(
-            wpml::parse_kmz(&std::fs::read(&out).unwrap())
-                .unwrap()
-                .wps
-                .len(),
-            25
-        );
+        assert!(out.is_file() && out.with_extension("geojson").is_file() && out.with_extension("png").is_file());
+        assert_eq!(wpml::parse_kmz(&std::fs::read(&out).unwrap()).unwrap().wps.len(), 25);
 
         let bad = d.path().join("bad.kmz");
         let mut a = args(&lot, &bad);
         a.alt_ft = Some(450.0);
         assert!(plan_cmd(&cfg, &a).is_err());
-        assert!(
-            !bad.exists() && !bad.with_extension("png").exists(),
-            "a refused plan writes nothing"
-        );
+        assert!(!bad.exists() && !bad.with_extension("png").exists(), "a refused plan writes nothing");
         a.i_understand = true;
         plan_cmd(&cfg, &a).unwrap();
         assert!(bad.is_file(), "--i-understand writes it");
@@ -806,10 +578,7 @@ mod tests {
         a.template = Some(t);
         plan_cmd(&cfg, &a).unwrap();
         let p = wpml::parse_kmz(&std::fs::read(&out).unwrap()).unwrap();
-        assert_eq!(
-            (p.drone_enum.as_deref(), p.payload_enum.as_deref()),
-            (Some("7"), Some("8"))
-        );
+        assert_eq!((p.drone_enum.as_deref(), p.payload_enum.as_deref()), (Some("7"), Some("8")));
     }
 
     #[test]

@@ -46,13 +46,7 @@ pub fn normalise_model_setting(v: &str) -> anyhow::Result<String> {
         "haiku" => DEFAULT_FAST.to_string(),
         "sonnet" => DEFAULT_SMART.to_string(),
         "opus" => DEFAULT_OPUS.to_string(),
-        s if s.starts_with("claude-")
-            && s.len() < 80
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '_') =>
-        {
-            s.to_string()
-        }
+        s if s.starts_with("claude-") && s.len() < 80 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '_') => s.to_string(),
         _ => anyhow::bail!("use haiku, sonnet, opus or a full model id like claude-sonnet-5-5"),
     };
     Ok(id)

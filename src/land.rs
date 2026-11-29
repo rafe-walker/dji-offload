@@ -24,13 +24,11 @@ use crate::geo::{Lookup, Ring, bbox, contains, decode, encode, fetch_all, title_
 /// billing-address fields exist on this layer; they are deliberately never requested.
 pub const TRUST_URL: &str = "https://gisdata.azland.gov/server/rest/services/ASLD/Arizona_State_Trust_Land_Parcels/FeatureServer/0";
 /// BLM Surface Management Agency for Arizona.
-pub const SMA_URL: &str =
-    "https://gis.blm.gov/azarcgis/rest/services/lands/BLM_AZ_SMA/FeatureServer/0";
+pub const SMA_URL: &str = "https://gis.blm.gov/azarcgis/rest/services/lands/BLM_AZ_SMA/FeatureServer/0";
 /// BLM administrative unit field-office boundaries (national).
 pub const UNITS_URL: &str = "https://gis.blm.gov/arcgis/rest/services/admin_boundaries/BLM_Natl_AdminUnit_Generalized/FeatureServer/3";
 /// BLM Arizona PLSS first-division (section) polygons.
-pub const PLSS_URL: &str =
-    "https://gis.blm.gov/azarcgis/rest/services/cadastral/BLM_AZ_PLSS/FeatureServer/2";
+pub const PLSS_URL: &str = "https://gis.blm.gov/azarcgis/rest/services/cadastral/BLM_AZ_PLSS/FeatureServer/2";
 
 /// Download area (lon/lat): Cochise County plus a margin.
 pub const AREA: (f64, f64, f64, f64) = (-110.60, 31.25, -108.95, 32.60);
@@ -94,31 +92,21 @@ impl LandInfo {
 pub fn dominant(found: Vec<LandInfo>) -> Option<LandInfo> {
     let mut tally: Vec<LandInfo> = Vec::new();
     for l in found {
-        match tally
-            .iter_mut()
-            .find(|t| t.label == l.label && t.reference == l.reference)
-        {
+        match tally.iter_mut().find(|t| t.label == l.label && t.reference == l.reference) {
             Some(t) => t.files += 1,
             None => tally.push(LandInfo { files: 1, ..l }),
         }
     }
-    tally
-        .into_iter()
-        .max_by(|a, b| a.files.cmp(&b.files).then_with(|| b.label.cmp(&a.label)))
+    tally.into_iter().max_by(|a, b| a.files.cmp(&b.files).then_with(|| b.label.cmp(&a.label)))
 }
 
 /// Fold a later download's land into the stored one.
 pub fn merge(old: Option<&LandInfo>, new: Option<&LandInfo>) -> Option<LandInfo> {
     match (old, new) {
-        (Some(a), Some(b)) if a.label == b.label && a.reference == b.reference => Some(LandInfo {
-            files: a.files + b.files,
-            ..a.clone()
-        }),
-        (Some(a), Some(b)) => Some(if b.files > a.files {
-            b.clone()
-        } else {
-            a.clone()
-        }),
+        (Some(a), Some(b)) if a.label == b.label && a.reference == b.reference => {
+            Some(LandInfo { files: a.files + b.files, ..a.clone() })
+        }
+        (Some(a), Some(b)) => Some(if b.files > a.files { b.clone() } else { a.clone() }),
         (a, b) => a.or(b).cloned(),
     }
 }
@@ -126,16 +114,9 @@ pub fn merge(old: Option<&LandInfo>, new: Option<&LandInfo>) -> Option<LandInfo>
 /// Folder-name suffix for a flight with no county parcel, e.g.
 /// `State-Trust_T16S-R21E-S12`. `None` when we know nothing.
 pub fn folder_suffix(land: Option<&LandInfo>, plss: Option<&str>) -> Option<String> {
-    let parts: Vec<String> = land
-        .map(|l| l.kind.slug().to_string())
-        .into_iter()
-        .chain(plss.map(plss_slug))
-        .collect();
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("_"))
-    }
+    let parts: Vec<String> =
+        land.map(|l| l.kind.slug().to_string()).into_iter().chain(plss.map(plss_slug)).collect();
+    if parts.is_empty() { None } else { Some(parts.join("_")) }
 }
 
 // ---------- PLSS ----------
@@ -150,27 +131,17 @@ pub fn plss_label(plssid: &str, section: u32) -> Option<String> {
     let num = |s: &str| s.parse::<u32>().ok().filter(|n| *n > 0);
     let (t, r) = (num(&plssid[4..7])?, num(&plssid[9..12])?);
     let (td, rd) = (plssid[8..9].to_uppercase(), plssid[13..14].to_uppercase());
-    if !(plssid[7..8].bytes().all(|c| c.is_ascii_digit())
-        && plssid[12..13].bytes().all(|c| c.is_ascii_digit()))
-        || !matches!(td.as_str(), "N" | "S")
-        || !matches!(rd.as_str(), "E" | "W")
-    {
+    if !(plssid[7..8].bytes().all(|c| c.is_ascii_digit()) && plssid[12..13].bytes().all(|c| c.is_ascii_digit()))
+        || !matches!(td.as_str(), "N" | "S") || !matches!(rd.as_str(), "E" | "W") {
         return None;
     }
     let half = |c: &str| if c == "2" { "½" } else { "" };
-    Some(format!(
-        "T{t}{}{td} R{r}{}{rd} Sec {section}",
-        half(&plssid[7..8]),
-        half(&plssid[12..13])
-    ))
+    Some(format!("T{t}{}{td} R{r}{}{rd} Sec {section}", half(&plssid[7..8]), half(&plssid[12..13])))
 }
 
 /// `T16S R21E Sec 12` -> `T16S-R21E-S12` (safe in a folder name).
 pub fn plss_slug(label: &str) -> String {
-    label
-        .replace("Sec ", "S")
-        .replace('½', "h")
-        .replace(' ', "-")
+    label.replace("Sec ", "S").replace('½', "h").replace(' ', "-")
 }
 
 // ---------- classification ----------
@@ -207,12 +178,7 @@ pub fn classify(mgr: Option<&str>, owner: Option<&str>, unit: Option<&str>) -> L
         _ if owner.as_deref() == Some("PVT") => (LandKind::Private, "Private land".into()),
         _ => (LandKind::Other, "Unclassified land".into()),
     };
-    LandInfo {
-        kind,
-        label,
-        reference: None,
-        files: 0,
-    }
+    LandInfo { kind, label, reference: None, files: 0 }
 }
 
 // ---------- database ----------
@@ -243,18 +209,10 @@ pub struct Tables {
 impl Tables {
     pub fn detect(db: &Connection) -> Self {
         let has = |t: &str| {
-            db.query_row("SELECT 1 FROM sqlite_master WHERE name=?1", [t], |_| Ok(()))
-                .is_ok()
-                && db
-                    .query_row(&format!("SELECT 1 FROM {t} LIMIT 1"), [], |_| Ok(()))
-                    .is_ok()
+            db.query_row("SELECT 1 FROM sqlite_master WHERE name=?1", [t], |_| Ok(())).is_ok()
+                && db.query_row(&format!("SELECT 1 FROM {t} LIMIT 1"), [], |_| Ok(())).is_ok()
         };
-        Self {
-            trust: has("trust"),
-            sma: has("sma"),
-            units: has("units"),
-            plss: has("plss"),
-        }
+        Self { trust: has("trust"), sma: has("sma"), units: has("units"), plss: has("plss") }
     }
 }
 
@@ -266,11 +224,7 @@ pub fn esri_rings(geom: &Value) -> Vec<Ring> {
             rs.iter()
                 .map(|r| {
                     r.as_array()
-                        .map(|pts| {
-                            pts.iter()
-                                .filter_map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?)))
-                                .collect()
-                        })
+                        .map(|pts| pts.iter().filter_map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?))).collect())
                         .unwrap_or_default()
                 })
                 .collect()
@@ -297,30 +251,17 @@ fn insert_with(
     row: impl Fn(&Value) -> Option<Vec<rusqlite::types::Value>>,
 ) -> Result<usize> {
     use rusqlite::types::Value as V;
-    let marks = (1..=cols.split(',').count() + 1)
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
+    let marks = (1..=cols.split(',').count() + 1).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
     let mut n = 0;
     let tx = db.unchecked_transaction()?;
     for f in page["features"].as_array().into_iter().flatten() {
         let rings = esri_rings(&f["geometry"]);
-        let Some((minx, maxx, miny, maxy)) = bbox(&rings) else {
-            continue;
-        };
-        let Some(mut vals) = row(&f["attributes"]) else {
-            continue;
-        };
+        let Some((minx, maxx, miny, maxy)) = bbox(&rings) else { continue };
+        let Some(mut vals) = row(&f["attributes"]) else { continue };
         vals.push(V::Blob(encode(&rings)));
-        tx.execute(
-            &format!("INSERT INTO {table}({cols},geom) VALUES ({marks})"),
-            rusqlite::params_from_iter(vals),
-        )?;
+        tx.execute(&format!("INSERT INTO {table}({cols},geom) VALUES ({marks})"), rusqlite::params_from_iter(vals))?;
         let id = tx.last_insert_rowid();
-        tx.execute(
-            &format!("INSERT INTO {table}_rt VALUES (?1,?2,?3,?4,?5)"),
-            params![id, minx, maxx, miny, maxy],
-        )?;
+        tx.execute(&format!("INSERT INTO {table}_rt VALUES (?1,?2,?3,?4,?5)"), params![id, minx, maxx, miny, maxy])?;
         n += 1;
     }
     tx.commit()?;
@@ -328,8 +269,7 @@ fn insert_with(
 }
 
 fn sql_text(t: Option<String>) -> rusqlite::types::Value {
-    t.map(rusqlite::types::Value::Text)
-        .unwrap_or(rusqlite::types::Value::Null)
+    t.map(rusqlite::types::Value::Text).unwrap_or(rusqlite::types::Value::Null)
 }
 
 pub fn insert_trust(db: &Connection, page: &Value) -> Result<usize> {
@@ -347,20 +287,14 @@ pub fn insert_trust(db: &Connection, page: &Value) -> Result<usize> {
 
 pub fn insert_sma(db: &Connection, page: &Value) -> Result<usize> {
     insert_with(db, page, "sma", "mgr,owner,fed_sts", |a| {
-        Some(vec![
-            sql_text(text(&a["LAND_MNGR"])),
-            sql_text(text(&a["LAND_OWNER"])),
-            sql_text(text(&a["FED_STS"])),
-        ])
+        Some(vec![sql_text(text(&a["LAND_MNGR"])), sql_text(text(&a["LAND_OWNER"])), sql_text(text(&a["FED_STS"]))])
     })
 }
 
 pub fn insert_units(db: &Connection, page: &Value) -> Result<usize> {
     insert_with(db, page, "units", "name", |a| {
         let n = text(&a["ADMU_NAME"])?;
-        n.to_uppercase()
-            .contains("FIELD OFFICE")
-            .then(|| vec![sql_text(Some(n))])
+        n.to_uppercase().contains("FIELD OFFICE").then(|| vec![sql_text(Some(n))])
     })
 }
 
@@ -393,27 +327,9 @@ const LAYERS: [Layer; 4] = [
         offset: 0.00003,
         insert: insert_trust,
     },
-    Layer {
-        table: "sma",
-        url: SMA_URL,
-        fields: "LAND_MNGR,LAND_OWNER,FED_STS",
-        offset: 0.00003,
-        insert: insert_sma,
-    },
-    Layer {
-        table: "units",
-        url: UNITS_URL,
-        fields: "ADMU_NAME",
-        offset: 0.0001,
-        insert: insert_units,
-    },
-    Layer {
-        table: "plss",
-        url: PLSS_URL,
-        fields: "PLSSID,FRSTDIVNO",
-        offset: 0.00003,
-        insert: insert_plss,
-    },
+    Layer { table: "sma", url: SMA_URL, fields: "LAND_MNGR,LAND_OWNER,FED_STS", offset: 0.00003, insert: insert_sma },
+    Layer { table: "units", url: UNITS_URL, fields: "ADMU_NAME", offset: 0.0001, insert: insert_units },
+    Layer { table: "plss", url: PLSS_URL, fields: "PLSSID,FRSTDIVNO", offset: 0.00003, insert: insert_plss },
 ];
 
 fn area_query(offset: f64) -> String {
@@ -428,24 +344,15 @@ fn area_query(offset: f64) -> String {
 fn carry_forward(db: &Connection, old: &Path, table: &str) -> Result<usize> {
     db.execute("ATTACH DATABASE ?1 AS old", [old.to_string_lossy()])?;
     let res = (|| -> Result<usize> {
-        let exists: bool = db.query_row(
-            "SELECT count(*) FROM old.sqlite_master WHERE name=?1",
-            [table],
-            |r| r.get::<_, i64>(0),
-        )? > 0;
+        let exists: bool =
+            db.query_row("SELECT count(*) FROM old.sqlite_master WHERE name=?1", [table], |r| r.get::<_, i64>(0))? > 0;
         db.execute(&format!("DELETE FROM {table}"), [])?;
         db.execute(&format!("DELETE FROM {table}_rt"), [])?;
         if !exists {
             return Ok(0);
         }
-        let n = db.execute(
-            &format!("INSERT INTO {table} SELECT * FROM old.{table}"),
-            [],
-        )?;
-        db.execute(
-            &format!("INSERT INTO {table}_rt SELECT * FROM old.{table}_rt"),
-            [],
-        )?;
+        let n = db.execute(&format!("INSERT INTO {table} SELECT * FROM old.{table}"), [])?;
+        db.execute(&format!("INSERT INTO {table}_rt SELECT * FROM old.{table}_rt"), [])?;
         Ok(n)
     })();
     let _ = db.execute("DETACH DATABASE old", []);
@@ -455,38 +362,16 @@ fn carry_forward(db: &Connection, old: &Path, table: &str) -> Result<usize> {
 /// Download every land layer for [`AREA`]. A layer that fails (service down,
 /// too few rows) is replaced by its rows from the previous database, so one bad
 /// service never costs the data we already had. Returns the failed layers.
-pub fn download(
-    agent: &ureq::Agent,
-    db: &Connection,
-    old: Option<&Path>,
-    progress: &mut dyn FnMut(&str, usize),
-) -> Vec<String> {
+pub fn download(agent: &ureq::Agent, db: &Connection, old: Option<&Path>, progress: &mut dyn FnMut(&str, usize)) -> Vec<String> {
     let mut failed = Vec::new();
     for l in &LAYERS {
         let extra = area_query(l.offset);
-        let res = fetch_all(
-            agent,
-            l.url,
-            l.fields,
-            &extra,
-            "json",
-            |p| (l.insert)(db, p),
-            &mut |n| progress(l.table, n),
-        )
-        .and_then(|n| {
-            if n == 0 {
-                anyhow::bail!("no features returned")
-            } else {
-                Ok(n)
-            }
-        });
+        let res = fetch_all(agent, l.url, l.fields, &extra, "json", |p| (l.insert)(db, p), &mut |n| progress(l.table, n))
+            .and_then(|n| if n == 0 { anyhow::bail!("no features returned") } else { Ok(n) });
         let stored = match res {
             Ok(n) => n,
             Err(e) => {
-                eprintln!(
-                    "Land layer `{}` failed ({e:#}); keeping the previous copy of it.",
-                    l.table
-                );
+                eprintln!("Land layer `{}` failed ({e:#}); keeping the previous copy of it.", l.table);
                 failed.push(l.table.to_string());
                 match old {
                     Some(o) => carry_forward(db, o, l.table).unwrap_or(0),
@@ -498,15 +383,9 @@ pub fn download(
                 }
             }
         };
-        let _ = db.execute(
-            "INSERT OR REPLACE INTO meta VALUES (?1, ?2)",
-            params![format!("land_{}", l.table), stored.to_string()],
-        );
+        let _ = db.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", params![format!("land_{}", l.table), stored.to_string()]);
     }
-    let _ = db.execute(
-        "INSERT OR REPLACE INTO meta VALUES ('land_failed', ?1)",
-        [failed.join(",")],
-    );
+    let _ = db.execute("INSERT OR REPLACE INTO meta VALUES ('land_failed', ?1)", [failed.join(",")]);
     failed
 }
 
@@ -539,19 +418,11 @@ impl Lookup {
         if !self.land.trust {
             return Ok(None);
         }
-        Ok(self
-            .find("trust", "t.lease, t.parcel", lat, lon, |r| {
-                Ok((
-                    r.get::<_, Option<String>>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                ))
-            })?
+        Ok(self.find("trust", "t.lease, t.parcel", lat, lon, |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)))?
             .map(|(lease, parcel)| LandInfo {
                 kind: LandKind::StateTrust,
                 label: "State Trust land".into(),
-                reference: lease
-                    .map(|l| format!("Lease {l}"))
-                    .or(parcel.map(|p| format!("Parcel {p}"))),
+                reference: lease.map(|l| format!("Lease {l}")).or(parcel.map(|p| format!("Parcel {p}"))),
                 files: 0,
             }))
     }
@@ -562,24 +433,11 @@ impl Lookup {
             return Ok(None);
         }
         let hit = self.find("sma", "t.mgr, t.owner", lat, lon, |r| {
-            Ok((
-                r.get::<_, Option<String>>(0)?,
-                r.get::<_, Option<String>>(1)?,
-            ))
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))
         })?;
-        let Some((mgr, owner)) = hit else {
-            return Ok(None);
-        };
-        let unit = if mgr.as_deref() == Some("BLM") {
-            self.unit_at(lat, lon)?
-        } else {
-            None
-        };
-        Ok(Some(classify(
-            mgr.as_deref(),
-            owner.as_deref(),
-            unit.as_deref(),
-        )))
+        let Some((mgr, owner)) = hit else { return Ok(None) };
+        let unit = if mgr.as_deref() == Some("BLM") { self.unit_at(lat, lon)? } else { None };
+        Ok(Some(classify(mgr.as_deref(), owner.as_deref(), unit.as_deref())))
     }
 
     /// BLM field office whose area contains the point.
@@ -604,9 +462,7 @@ impl Lookup {
             return Ok(None);
         }
         Ok(self
-            .find("plss", "t.plssid, t.sec", lat, lon, |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-            })?
+            .find("plss", "t.plssid, t.sec", lat, lon, |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
             .and_then(|(id, sec)| plss_label(&id, sec as u32)))
     }
 
@@ -614,19 +470,10 @@ impl Lookup {
     pub fn land_summary(&self) -> String {
         let n = |k: &str| -> String {
             self.db
-                .query_row(
-                    "SELECT v FROM meta WHERE k=?1",
-                    [format!("land_{k}")],
-                    |r| r.get::<_, String>(0),
-                )
+                .query_row("SELECT v FROM meta WHERE k=?1", [format!("land_{k}")], |r| r.get::<_, String>(0))
                 .unwrap_or_else(|_| "0".into())
         };
-        format!(
-            "{} state trust parcels, {} land manager areas, {} PLSS sections",
-            n("trust"),
-            n("sma"),
-            n("plss")
-        )
+        format!("{} state trust parcels, {} land manager areas, {} PLSS sections", n("trust"), n("sma"), n("plss"))
     }
 }
 
@@ -694,10 +541,7 @@ mod tests {
     #[test]
     fn classify_managers() {
         let c = |m: &str, o: Option<&str>, u: Option<&str>| classify(Some(m), o, u);
-        assert_eq!(
-            c("BLM", Some("BLM"), Some("TUCSON FIELD OFFICE")).label,
-            "BLM (Tucson Field Office)"
-        );
+        assert_eq!(c("BLM", Some("BLM"), Some("TUCSON FIELD OFFICE")).label, "BLM (Tucson Field Office)");
         assert_eq!(c("BLM", None, None).label, "BLM");
         assert_eq!(c("BLM", None, None).kind, LandKind::Blm);
         assert_eq!(c("STL", None, None).kind, LandKind::StateTrust);
@@ -718,18 +562,9 @@ mod tests {
 
     #[test]
     fn plss_formatting() {
-        assert_eq!(
-            plss_label("AZ140160S0210E0", 12).as_deref(),
-            Some("T16S R21E Sec 12")
-        );
-        assert_eq!(
-            plss_label("AZ140050N0020W0", 3).as_deref(),
-            Some("T5N R2W Sec 3")
-        );
-        assert_eq!(
-            plss_label("AZ140162S0210E0", 36).as_deref(),
-            Some("T16½S R21E Sec 36")
-        );
+        assert_eq!(plss_label("AZ140160S0210E0", 12).as_deref(), Some("T16S R21E Sec 12"));
+        assert_eq!(plss_label("AZ140050N0020W0", 3).as_deref(), Some("T5N R2W Sec 3"));
+        assert_eq!(plss_label("AZ140162S0210E0", 36).as_deref(), Some("T16½S R21E Sec 36"));
         assert_eq!(plss_label("AZ140160S0210E0", 0), None);
         assert_eq!(plss_label("AZ14", 1), None);
         assert_eq!(plss_label("AZ14A160S0210E0", 1), None);
@@ -740,18 +575,13 @@ mod tests {
     fn lookup_order_parcel_then_trust_then_sma() {
         let (_d, l) = fixture();
         // County parcel point: no land fallback.
-        let p = l
-            .place(&[(31.9123, -110.0123), (31.9121, -110.0122)])
-            .unwrap();
+        let p = l.place(&[(31.9123, -110.0123), (31.9121, -110.0122)]).unwrap();
         assert_eq!(p.main().unwrap().apn, "999-12-345A");
         assert_eq!(p.land, None);
         assert_eq!(p.plss.as_deref(), Some("T16S R21E Sec 12"));
         // Trust beats the overlapping SMA polygon and carries the lease.
         let t = l.land_at(31.9123, -110.0083).unwrap().unwrap();
-        assert_eq!(
-            (t.kind, t.label.as_str()),
-            (LandKind::StateTrust, "State Trust land")
-        );
+        assert_eq!((t.kind, t.label.as_str()), (LandKind::StateTrust, "State Trust land"));
         assert_eq!(t.reference.as_deref(), Some("Lease 999-000001-00"));
         // Trust parcel with no lease falls back to its parcel number.
         let t2 = l.trust_at(31.9215, -110.0055).unwrap().unwrap();
@@ -767,13 +597,7 @@ mod tests {
         assert_eq!(l.land_at(31.0, -109.0).unwrap(), None);
         assert_eq!(l.plss_at(31.0, -109.0).unwrap(), None);
         // Mixed flight: two trust points + one BLM point -> trust is the main land.
-        let m = l
-            .place(&[
-                (31.9123, -110.0083),
-                (31.9124, -110.0082),
-                (31.9123, -110.0023),
-            ])
-            .unwrap();
+        let m = l.place(&[(31.9123, -110.0083), (31.9124, -110.0082), (31.9123, -110.0023)]).unwrap();
         assert!(m.parcels.is_empty());
         let land = m.land.unwrap();
         assert_eq!((land.kind, land.files), (LandKind::StateTrust, 2));
@@ -782,62 +606,23 @@ mod tests {
     #[test]
     fn folder_names() {
         let t = |s| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
-        let f = Flight {
-            date: t("2026-04-28 15:36:00").date(),
-            num: 1,
-            start: t("2026-04-28 15:36:00"),
-            end: t("2026-04-28 15:50:00"),
-            folder: None,
-        };
-        let land = |kind, label: &str| {
-            Some(LandInfo {
-                kind,
-                label: label.into(),
-                reference: None,
-                files: 3,
-            })
-        };
+        let f = Flight { date: t("2026-04-28 15:36:00").date(), num: 1, start: t("2026-04-28 15:36:00"), end: t("2026-04-28 15:50:00"), folder: None };
+        let land = |kind, label: &str| Some(LandInfo { kind, label: label.into(), reference: None, files: 3 });
         let plss = Some("T16S R21E Sec 12".to_string());
-        let mut p = Place {
-            land: land(LandKind::StateTrust, "State Trust land"),
-            plss: plss.clone(),
-            ..Place::default()
-        };
-        assert_eq!(
-            crate::report::folder_name(&f, &p),
-            "Flight-1_1536_State-Trust_T16S-R21E-S12"
-        );
+        let mut p = Place { land: land(LandKind::StateTrust, "State Trust land"), plss: plss.clone(), ..Place::default() };
+        assert_eq!(crate::report::folder_name(&f, &p), "Flight-1_1536_State-Trust_T16S-R21E-S12");
         p.land = land(LandKind::Blm, "BLM (Tucson Field Office)");
-        assert_eq!(
-            crate::report::folder_name(&f, &p),
-            "Flight-1_1536_BLM_T16S-R21E-S12"
-        );
+        assert_eq!(crate::report::folder_name(&f, &p), "Flight-1_1536_BLM_T16S-R21E-S12");
         p.plss = None;
         assert_eq!(crate::report::folder_name(&f, &p), "Flight-1_1536_BLM");
         p.land = None;
         p.plss = plss;
-        assert_eq!(
-            crate::report::folder_name(&f, &p),
-            "Flight-1_1536_T16S-R21E-S12"
-        );
+        assert_eq!(crate::report::folder_name(&f, &p), "Flight-1_1536_T16S-R21E-S12");
         // A county parcel keeps today's name, whatever else we know.
         p.land = land(LandKind::Private, "Private land");
-        p.parcels = vec![(
-            Parcel {
-                apn: "999-12-345A".into(),
-                situs: None,
-                acres: None,
-            },
-            1,
-        )];
-        assert_eq!(
-            crate::report::folder_name(&f, &p),
-            "Flight-1_1536_APN-999-12-345A"
-        );
-        assert_eq!(
-            crate::report::folder_name(&f, &Place::default()),
-            "Flight-1_1536"
-        );
+        p.parcels = vec![(Parcel { apn: "999-12-345A".into(), situs: None, acres: None }, 1)];
+        assert_eq!(crate::report::folder_name(&f, &p), "Flight-1_1536_APN-999-12-345A");
+        assert_eq!(crate::report::folder_name(&f, &Place::default()), "Flight-1_1536");
     }
 
     #[test]
@@ -852,52 +637,21 @@ mod tests {
         let p: Place = serde_json::from_str(mid).unwrap();
         assert_eq!(p.land.unwrap().files, 0);
         // Round trip.
-        let p = Place {
-            land: Some(classify(Some("USFS"), None, None)),
-            plss: Some("T1S R1E Sec 1".into()),
-            ..Place::default()
-        };
-        assert_eq!(
-            serde_json::from_str::<Place>(&serde_json::to_string(&p).unwrap()).unwrap(),
-            p
-        );
+        let p = Place { land: Some(classify(Some("USFS"), None, None)), plss: Some("T1S R1E Sec 1".into()), ..Place::default() };
+        assert_eq!(serde_json::from_str::<Place>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
     }
 
     #[test]
     fn merging_downloads() {
-        let a = LandInfo {
-            kind: LandKind::Blm,
-            label: "BLM".into(),
-            reference: None,
-            files: 2,
-        };
-        let b = LandInfo {
-            files: 3,
-            ..a.clone()
-        };
+        let a = LandInfo { kind: LandKind::Blm, label: "BLM".into(), reference: None, files: 2 };
+        let b = LandInfo { files: 3, ..a.clone() };
         assert_eq!(merge(Some(&a), Some(&b)).unwrap().files, 5);
-        let st = LandInfo {
-            kind: LandKind::StateTrust,
-            label: "State Trust land".into(),
-            reference: None,
-            files: 9,
-        };
-        assert_eq!(
-            merge(Some(&a), Some(&st)).unwrap().kind,
-            LandKind::StateTrust
-        );
+        let st = LandInfo { kind: LandKind::StateTrust, label: "State Trust land".into(), reference: None, files: 9 };
+        assert_eq!(merge(Some(&a), Some(&st)).unwrap().kind, LandKind::StateTrust);
         assert_eq!(merge(None, Some(&a)), Some(a.clone()));
         assert_eq!(merge(None, None), None);
-        let p1 = Place {
-            land: Some(a),
-            plss: Some("T1S R1E Sec 1".into()),
-            geotagged: 2,
-            ..Place::default()
-        };
-        let m = p1.merge(&Place {
-            geotagged: 1,
-            ..Place::default()
-        });
+        let p1 = Place { land: Some(a), plss: Some("T1S R1E Sec 1".into()), geotagged: 2, ..Place::default() };
+        let m = p1.merge(&Place { geotagged: 1, ..Place::default() });
         assert_eq!(m.plss.as_deref(), Some("T1S R1E Sec 1"));
         assert_eq!(m.land.unwrap().kind, LandKind::Blm);
     }
@@ -929,26 +683,15 @@ mod tests {
         let new = Connection::open(d.path().join("new.db")).unwrap();
         crate::geo::schema_for_tests(&new);
         // Half-written rows from a failed download are discarded, old rows come back.
-        insert_sma(
-            &new,
-            &json!({"features": [feat(-110.0, 31.9, 0.001, json!({"LAND_MNGR": "NPS"}))]}),
-        )
-        .unwrap();
+        insert_sma(&new, &json!({"features": [feat(-110.0, 31.9, 0.001, json!({"LAND_MNGR": "NPS"}))]})).unwrap();
         assert_eq!(carry_forward(&new, &old, "sma").unwrap(), 5);
-        let n: i64 = new
-            .query_row("SELECT count(*) FROM sma_rt", [], |r| r.get(0))
-            .unwrap();
+        let n: i64 = new.query_row("SELECT count(*) FROM sma_rt", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 5);
-        let none: i64 = new
-            .query_row("SELECT count(*) FROM sma WHERE mgr='NPS'", [], |r| r.get(0))
-            .unwrap();
+        let none: i64 = new.query_row("SELECT count(*) FROM sma WHERE mgr='NPS'", [], |r| r.get(0)).unwrap();
         assert_eq!(none, 0);
         // No previous table: the layer ends up empty rather than broken.
         let bare = d.path().join("bare.db");
-        Connection::open(&bare)
-            .unwrap()
-            .execute_batch("CREATE TABLE x(a)")
-            .unwrap();
+        Connection::open(&bare).unwrap().execute_batch("CREATE TABLE x(a)").unwrap();
         assert_eq!(carry_forward(&new, &bare, "plss").unwrap(), 0);
     }
 

@@ -20,43 +20,10 @@ use super::decode::LogSummary;
 use super::store::{MatchRow, Store};
 
 const HEADER: [&str; 37] = [
-    "date",
-    "flight",
-    "start",
-    "end",
-    "log_start_local",
-    "log_end_local",
-    "log_start_utc",
-    "log_end_utc",
-    "minutes",
-    "distance_m",
-    "max_height_m",
-    "max_speed_ms",
-    "max_dist_home_m",
-    "home_lat",
-    "home_lon",
-    "battery_start_pct",
-    "battery_end_pct",
-    "battery_serial",
-    "app_version",
-    "aircraft",
-    "warnings",
-    "rth_events",
-    "log_photos",
-    "log_videos",
-    "apn",
-    "address",
-    "acres",
-    "jurisdiction",
-    "client",
-    "library",
-    "promo",
-    "package",
-    "match",
-    "match_score_s",
-    "logs",
-    "folder",
-    "log_part",
+    "date", "flight", "start", "end", "log_start_local", "log_end_local", "log_start_utc", "log_end_utc", "minutes", "distance_m",
+    "max_height_m", "max_speed_ms", "max_dist_home_m", "home_lat", "home_lon", "battery_start_pct", "battery_end_pct", "battery_serial",
+    "app_version", "aircraft", "warnings", "rth_events", "log_photos", "log_videos", "apn", "address", "acres", "jurisdiction", "client",
+    "library", "promo", "package", "match", "match_score_s", "logs", "folder", "log_part",
 ];
 
 /// One or more logs folded into one record.
@@ -124,22 +91,15 @@ fn place_cols(p: &Place) -> [String; 4] {
 }
 
 fn utc_str(secs: i64) -> String {
-    chrono::DateTime::from_timestamp(secs, 0)
-        .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_default()
+    chrono::DateTime::from_timestamp(secs, 0).map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default()
 }
 
 fn log_cols(a: &Agg, offset: i32) -> Vec<String> {
     let l = &a.first;
-    let end_local = chrono::DateTime::from_timestamp(a.last_end, 0)
-        .map(|d| d.naive_utc() + chrono::Duration::minutes(offset as i64));
+    let end_local = chrono::DateTime::from_timestamp(a.last_end, 0).map(|d| d.naive_utc() + chrono::Duration::minutes(offset as i64));
     vec![
-        l.local_start(offset)
-            .format("%Y-%m-%d %H:%M:%S")
-            .to_string(),
-        end_local
-            .map(|e| e.format("%Y-%m-%d %H:%M:%S").to_string())
-            .unwrap_or_default(),
+        l.local_start(offset).format("%Y-%m-%d %H:%M:%S").to_string(),
+        end_local.map(|e| e.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default(),
         utc_str(l.start_utc),
         utc_str(a.last_end),
         format!("{:.1}", a.minutes),
@@ -149,10 +109,7 @@ fn log_cols(a: &Agg, offset: i32) -> Vec<String> {
         format!("{:.0}", a.max_home),
         l.home.map(|h| format!("{:.6}", h.0)).unwrap_or_default(),
         l.home.map(|h| format!("{:.6}", h.1)).unwrap_or_default(),
-        a.first
-            .battery_start
-            .map(|b| b.to_string())
-            .unwrap_or_default(),
+        a.first.battery_start.map(|b| b.to_string()).unwrap_or_default(),
         a.battery_end.map(|b| b.to_string()).unwrap_or_default(),
         l.battery_serial.clone(),
         l.app_version.clone(),
@@ -175,20 +132,13 @@ pub struct FlightRow {
 }
 
 /// Build the CSV text.
-pub fn build(
-    flights: &[FlightRow],
-    logs: &[LogSummary],
-    matches: &[MatchRow],
-    offset: i32,
-) -> String {
+pub fn build(flights: &[FlightRow], logs: &[LogSummary], matches: &[MatchRow], offset: i32) -> String {
     let by_hash: BTreeMap<&str, &LogSummary> = logs.iter().map(|l| (l.hash.as_str(), l)).collect();
     let mut per_flight: BTreeMap<(NaiveDate, u32), Vec<(&LogSummary, &MatchRow)>> = BTreeMap::new();
     let mut loose: Vec<(&LogSummary, Option<&MatchRow>)> = Vec::new();
     let mut matched: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for m in matches {
-        let Some(l) = by_hash.get(m.hash.as_str()) else {
-            continue;
-        };
+        let Some(l) = by_hash.get(m.hash.as_str()) else { continue };
         matched.insert(m.hash.as_str());
         match m.flight {
             Some(k) => per_flight.entry(k).or_default().push((l, m)),
@@ -205,39 +155,17 @@ pub fn build(
     let mut out = csv(&HEADER.map(String::from));
     let blank_log = vec![String::new(); 20];
     let mut rows: Vec<FlightRow> = Vec::new();
-    rows.extend(flights.iter().map(|f| FlightRow {
-        date: f.date,
-        num: f.num,
-        start: f.start.clone(),
-        end: f.end.clone(),
-        place: f.place.clone(),
-        job: f.job.clone(),
-        folder: f.folder.clone(),
-    }));
+    rows.extend(flights.iter().map(|f| FlightRow { date: f.date, num: f.num, start: f.start.clone(), end: f.end.clone(), place: f.place.clone(), job: f.job.clone(), folder: f.folder.clone() }));
     rows.sort_by_key(|r| (r.date, r.num));
     for f in &rows {
         let ms = f.num.and_then(|n| per_flight.get(&(f.date, n)));
-        let (logcols, method, score, n, part) =
-            match ms.and_then(|v| aggregate(v.iter().map(|(l, _)| *l).collect()).map(|a| (a, v))) {
-                Some((a, v)) => {
-                    let best = v
-                        .iter()
-                        .max_by(|x, y| {
-                            x.1.score
-                                .partial_cmp(&y.1.score)
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                        .map(|x| x.1);
-                    (
-                        log_cols(&a, offset),
-                        best.map(|m| m.method.clone()).unwrap_or_default(),
-                        best.map(|m| format!("{:.0}", m.score)).unwrap_or_default(),
-                        a.n,
-                        v.iter().find_map(|(_, m)| m.part),
-                    )
-                }
-                None => (blank_log.clone(), String::new(), String::new(), 0, None),
-            };
+        let (logcols, method, score, n, part) = match ms.and_then(|v| aggregate(v.iter().map(|(l, _)| *l).collect()).map(|a| (a, v))) {
+            Some((a, v)) => {
+                let best = v.iter().max_by(|x, y| x.1.score.partial_cmp(&y.1.score).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.1);
+                (log_cols(&a, offset), best.map(|m| m.method.clone()).unwrap_or_default(), best.map(|m| format!("{:.0}", m.score)).unwrap_or_default(), a.n, v.iter().find_map(|(_, m)| m.part))
+            }
+            None => (blank_log.clone(), String::new(), String::new(), 0, None),
+        };
         out.push_str(&flight_row(f, logcols, method, score, n, part));
     }
     loose.sort_by_key(|(l, _)| (l.start_utc, l.hash.clone()));
@@ -245,42 +173,15 @@ pub fn build(
         let a = aggregate(vec![l]).expect("one log");
         let place = m.and_then(|m| m.place.clone()).unwrap_or_default();
         let date = l.local_start(offset).date();
-        let f = FlightRow {
-            date,
-            num: None,
-            start: String::new(),
-            end: String::new(),
-            place,
-            job: Job::default(),
-            folder: String::new(),
-        };
-        out.push_str(&flight_row(
-            &f,
-            log_cols(&a, offset),
-            "log-only".into(),
-            String::new(),
-            1,
-            None,
-        ));
+        let f = FlightRow { date, num: None, start: String::new(), end: String::new(), place, job: Job::default(), folder: String::new() };
+        out.push_str(&flight_row(&f, log_cols(&a, offset), "log-only".into(), String::new(), 1, None));
     }
     out
 }
 
-fn flight_row(
-    f: &FlightRow,
-    logcols: Vec<String>,
-    method: String,
-    score: String,
-    n: usize,
-    part: Option<(u32, u32)>,
-) -> String {
+fn flight_row(f: &FlightRow, logcols: Vec<String>, method: String, score: String, n: usize, part: Option<(u32, u32)>) -> String {
     let [apn, addr, acres, city] = place_cols(&f.place);
-    let mut v = vec![
-        f.date.to_string(),
-        f.num.map(|n| n.to_string()).unwrap_or_default(),
-        f.start.clone(),
-        f.end.clone(),
-    ];
+    let mut v = vec![f.date.to_string(), f.num.map(|n| n.to_string()).unwrap_or_default(), f.start.clone(), f.end.clone()];
     v.extend(logcols);
     v.extend([
         apn,
@@ -295,17 +196,13 @@ fn flight_row(
         score,
         if n > 0 { n.to_string() } else { String::new() },
         f.folder.clone(),
-        part.map(|(i, n)| format!("part {i} of {n}"))
-            .unwrap_or_default(),
+        part.map(|(i, n)| format!("part {i} of {n}")).unwrap_or_default(),
     ]);
     csv(&v)
 }
 
 fn write_if_changed(path: &Path, text: &str) -> Result<bool> {
-    if fs::read_to_string(path)
-        .map(|old| old == text)
-        .unwrap_or(false)
-    {
+    if fs::read_to_string(path).map(|old| old == text).unwrap_or(false) {
         return Ok(false);
     }
     if let Some(p) = path.parent() {
@@ -323,29 +220,11 @@ pub fn rebuild(cfg: &Config, ledger: &Ledger) -> Result<bool> {
     let logs = store.summaries()?;
     let mut flights = Vec::new();
     for (f, place) in ledger.all_flights()? {
-        let folder = cfg
-            .destination
-            .join(f.date.to_string())
-            .join(f.folder.clone().unwrap_or_default())
-            .display()
-            .to_string();
+        let folder = cfg.destination.join(f.date.to_string()).join(f.folder.clone().unwrap_or_default()).display().to_string();
         let job = ledger.job(f.date, f.num)?.unwrap_or_default();
-        flights.push(FlightRow {
-            date: f.date,
-            num: Some(f.num),
-            start: f.start.format("%H:%M").to_string(),
-            end: f.end.format("%H:%M").to_string(),
-            place,
-            job,
-            folder,
-        });
+        flights.push(FlightRow { date: f.date, num: Some(f.num), start: f.start.format("%H:%M").to_string(), end: f.end.format("%H:%M").to_string(), place, job, folder });
     }
-    let text = build(
-        &flights,
-        &logs,
-        &store.matches()?,
-        cfg.log_utc_offset_minutes,
-    );
+    let text = build(&flights, &logs, &store.matches()?, cfg.log_utc_offset_minutes);
     write_if_changed(&cfg.destination.join("flights.csv"), &text)
 }
 
@@ -364,8 +243,7 @@ mod tests {
     use crate::geo::Parcel;
 
     fn log(hash: &str, start_local: &str, mins: i64, photos: u32) -> LogSummary {
-        let utc = chrono::NaiveDateTime::parse_from_str(start_local, "%Y-%m-%d %H:%M:%S").unwrap()
-            + chrono::Duration::hours(7);
+        let utc = chrono::NaiveDateTime::parse_from_str(start_local, "%Y-%m-%d %H:%M:%S").unwrap() + chrono::Duration::hours(7);
         LogSummary {
             hash: hash.into(),
             name: format!("{hash}.txt"),
@@ -400,57 +278,27 @@ mod tests {
             start: start.into(),
             end: end.into(),
             place: Place {
-                parcels: vec![(
-                    Parcel {
-                        apn: "999-12-345A".into(),
-                        situs: Some("100 EXAMPLE RD".into()),
-                        acres: Some(4.0),
-                    },
-                    3,
-                )],
+                parcels: vec![(Parcel { apn: "999-12-345A".into(), situs: Some("100 EXAMPLE RD".into()), acres: Some(4.0) }, 3)],
                 city: None,
                 centre: Some((31.91, -110.01)),
                 geotagged: 3,
                 land: None,
                 plss: None,
             },
-            job: Job {
-                client: Some("Example Realty, LLC".into()),
-                library: true,
-                promo: false,
-                overlay: false,
-                package: None,
-            },
+            job: Job { client: Some("Example Realty, LLC".into()), library: true, promo: false, overlay: false, package: None },
             folder: "/Users/x/Drone/2026-04-28/Flight-1_1827".into(),
         }
     }
 
     fn mrow(hash: &str, flight: Option<u32>, method: &str, score: f64) -> MatchRow {
-        MatchRow {
-            hash: hash.into(),
-            flight: flight.map(|n| (NaiveDate::from_ymd_opt(2026, 4, 28).unwrap(), n)),
-            method: method.into(),
-            score,
-            dist_m: None,
-            place: None,
-            part: None,
-        }
+        MatchRow { hash: hash.into(), flight: flight.map(|n| (NaiveDate::from_ymd_opt(2026, 4, 28).unwrap(), n)), method: method.into(), score, dist_m: None, place: None, part: None }
     }
 
     #[test]
     fn builds_flight_and_log_only_rows_without_serials() {
-        let flights = vec![
-            flight_row_for(1, "18:27", "18:37"),
-            flight_row_for(2, "19:10", "19:20"),
-        ];
-        let logs = vec![
-            log("aaa", "2026-04-28 18:26:00", 12, 4),
-            log("bbb", "2026-05-02 09:00:00", 8, 0),
-        ];
-        let matches = vec![
-            mrow("aaa", Some(1), "time", 648.0),
-            mrow("bbb", None, "place", 0.0),
-        ];
+        let flights = vec![flight_row_for(1, "18:27", "18:37"), flight_row_for(2, "19:10", "19:20")];
+        let logs = vec![log("aaa", "2026-04-28 18:26:00", 12, 4), log("bbb", "2026-05-02 09:00:00", 8, 0)];
+        let matches = vec![mrow("aaa", Some(1), "time", 648.0), mrow("bbb", None, "place", 0.0)];
         let text = build(&flights, &logs, &matches, -420);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 4, "{text}");
@@ -459,11 +307,7 @@ mod tests {
         // flight 2 has footage but no log
         assert!(lines[2].starts_with("2026-04-28,2,19:10,19:20,,,"));
         // the unmatched log is its own row dated by local start, with no flight number
-        assert!(
-            lines[3].starts_with("2026-05-02,,,,2026-05-02 09:00:00,"),
-            "{}",
-            lines[3]
-        );
+        assert!(lines[3].starts_with("2026-05-02,,,,2026-05-02 09:00:00,"), "{}", lines[3]);
         assert!(lines[3].contains(",log-only,"));
         assert!(!text.contains("FAKE-AIRCRAFT-SERIAL"));
         // every row has as many cells as the header (quoted commas aside)
@@ -473,21 +317,12 @@ mod tests {
     #[test]
     fn several_logs_on_one_flight_are_combined() {
         let flights = vec![flight_row_for(1, "18:27", "18:37")];
-        let logs = vec![
-            log("a", "2026-04-28 18:20:00", 5, 1),
-            log("b", "2026-04-28 18:30:00", 5, 2),
-        ];
-        let matches = vec![
-            mrow("a", Some(1), "time", 60.0),
-            mrow("b", Some(1), "time", 420.0),
-        ];
+        let logs = vec![log("a", "2026-04-28 18:20:00", 5, 1), log("b", "2026-04-28 18:30:00", 5, 2)];
+        let matches = vec![mrow("a", Some(1), "time", 60.0), mrow("b", Some(1), "time", 420.0)];
         let text = build(&flights, &logs, &matches, -420);
         let row = text.lines().nth(1).unwrap();
         assert!(row.contains(",10.0,3000,80.0,12.5,400,"), "{row}");
-        assert!(
-            row.contains(",2,0,3,2,"),
-            "warnings, rth, photos, videos summed: {row}"
-        );
+        assert!(row.contains(",2,0,3,2,"), "warnings, rth, photos, videos summed: {row}");
     }
 
     #[test]
@@ -508,10 +343,7 @@ mod tests {
 
     #[test]
     fn split_flight_parts_share_the_whole_flight_stats_with_a_marker() {
-        let flights = vec![
-            flight_row_for(1, "18:27", "18:37"),
-            flight_row_for(2, "18:38", "18:48"),
-        ];
+        let flights = vec![flight_row_for(1, "18:27", "18:37"), flight_row_for(2, "18:38", "18:48")];
         let logs = vec![log("a", "2026-04-28 18:26:00", 12, 4)];
         let mut m1 = mrow("a", Some(1), "time", 600.0);
         m1.part = Some((1, 2));
@@ -523,19 +355,10 @@ mod tests {
         assert!(lines[1].ends_with(",part 1 of 2"), "{}", lines[1]);
         assert!(lines[2].ends_with(",part 2 of 2"), "{}", lines[2]);
         // both parts carry the same whole-flight numbers
-        assert!(
-            lines[2].starts_with("2026-04-28,2,18:38,18:48,2026-04-28 18:26:00,"),
-            "{}",
-            lines[2]
-        );
+        assert!(lines[2].starts_with("2026-04-28,2,18:38,18:48,2026-04-28 18:26:00,"), "{}", lines[2]);
         assert!(lines[2].contains(",12.0,1500,80.0,"), "{}", lines[2]);
         // an unsplit flight has an empty marker
-        let single = build(
-            &flights[..1],
-            &logs,
-            &[mrow("a", Some(1), "time", 600.0)],
-            -420,
-        );
+        let single = build(&flights[..1], &logs, &[mrow("a", Some(1), "time", 600.0)], -420);
         assert!(single.lines().nth(1).unwrap().ends_with(','));
     }
 }

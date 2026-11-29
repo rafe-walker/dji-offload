@@ -84,8 +84,7 @@ impl Choices {
     pub fn load(dir: &Path) -> Result<Choices> {
         let p = Self::path(dir);
         match fs::read_to_string(&p) {
-            Ok(s) => serde_json::from_str(&s)
-                .with_context(|| format!("{} is not valid; fix or delete it", p.display())),
+            Ok(s) => serde_json::from_str(&s).with_context(|| format!("{} is not valid; fix or delete it", p.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Choices::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", p.display())),
         }
@@ -100,11 +99,7 @@ impl Choices {
     }
 
     pub fn label(&self) -> &str {
-        self.label
-            .as_deref()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .unwrap_or(DEFAULT_LABEL)
+        self.label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(DEFAULT_LABEL)
     }
 
     pub fn is_excluded(&self, name: &str) -> bool {
@@ -116,26 +111,15 @@ impl Choices {
     }
 
     pub fn is_cover(&self, name: &str) -> bool {
-        self.cover
-            .as_deref()
-            .is_some_and(|c| c.eq_ignore_ascii_case(name))
+        self.cover.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(name))
     }
 }
 
 /// Parse `"31.91,-110.01"` (also with a space or semicolon).
 pub fn parse_at(s: &str) -> Result<(f64, f64)> {
-    let parts: Vec<&str> = s
-        .split([',', ';', ' '])
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect();
-    let [lat, lon] = parts.as_slice() else {
-        bail!("--at wants LAT,LON, e.g. 31.91,-110.01")
-    };
-    let (lat, lon): (f64, f64) = (
-        lat.parse().context("latitude is not a number")?,
-        lon.parse().context("longitude is not a number")?,
-    );
+    let parts: Vec<&str> = s.split([',', ';', ' ']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    let [lat, lon] = parts.as_slice() else { bail!("--at wants LAT,LON, e.g. 31.91,-110.01") };
+    let (lat, lon): (f64, f64) = (lat.parse().context("latitude is not a number")?, lon.parse().context("longitude is not a number")?);
     if crate::coverage::valid_fix(lat, lon).is_none() {
         bail!("{lat},{lon} is not a valid position");
     }
@@ -147,35 +131,17 @@ pub fn parse_at(s: &str) -> Result<(f64, f64)> {
 /// camera number (`0042` or `42`). Returns the original file name.
 pub fn resolve(dir: &Path, photos: &[PathBuf], wanted: &str) -> Result<String> {
     let w = wanted.trim();
-    let w = Path::new(w)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| w.to_string());
-    let name = |p: &PathBuf| {
-        p.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string()
-    };
-    let stem = |p: &PathBuf| {
-        p.file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string()
-    };
-    if let Some(p) = photos
-        .iter()
-        .find(|p| name(p).eq_ignore_ascii_case(&w) || stem(p).eq_ignore_ascii_case(&w))
-    {
+    let w = Path::new(w).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| w.to_string());
+    let name = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let stem = |p: &PathBuf| p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    if let Some(p) = photos.iter().find(|p| name(p).eq_ignore_ascii_case(&w) || stem(p).eq_ignore_ascii_case(&w)) {
         return Ok(name(p));
     }
     if let Ok(csv) = fs::read_to_string(dir.join("delivery-names.csv")) {
         for line in csv.lines().skip(1) {
             if let Some((delivered, original)) = line.split_once(',')
                 && delivered.eq_ignore_ascii_case(&w)
-                && let Some(p) = photos
-                    .iter()
-                    .find(|p| name(p).eq_ignore_ascii_case(original.trim()))
+                && let Some(p) = photos.iter().find(|p| name(p).eq_ignore_ascii_case(original.trim()))
             {
                 return Ok(name(p));
             }
@@ -183,14 +149,8 @@ pub fn resolve(dir: &Path, photos: &[PathBuf], wanted: &str) -> Result<String> {
     }
     if !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()) {
         let n: u64 = w.parse().unwrap_or(u64::MAX);
-        let hits: Vec<&PathBuf> = photos
-            .iter()
-            .filter(|p| {
-                crate::outputs::short_name(p)
-                    .parse::<u64>()
-                    .is_ok_and(|k| k == n)
-            })
-            .collect();
+        let hits: Vec<&PathBuf> =
+            photos.iter().filter(|p| crate::outputs::short_name(p).parse::<u64>().is_ok_and(|k| k == n)).collect();
         match hits.as_slice() {
             [one] => return Ok(name(one)),
             [] => {}
@@ -209,10 +169,7 @@ pub fn resolve(dir: &Path, photos: &[PathBuf], wanted: &str) -> Result<String> {
 pub fn look_at(s: &Shot) -> Option<(f64, f64)> {
     let pitch = s.gimbal_pitch.filter(|p| p.is_finite());
     let nadir = pitch.is_some_and(|p| p <= -75.0);
-    let yaw = s
-        .gimbal_yaw
-        .filter(|y| y.is_finite())
-        .or(nadir.then_some(0.0))?;
+    let yaw = s.gimbal_yaw.filter(|y| y.is_finite()).or(nadir.then_some(0.0))?;
     let down = -pitch.unwrap_or(ASSUMED_PITCH);
     let alt = s.rel_alt_m.filter(|a| a.is_finite() && *a > 0.0);
     let reach = match alt {
@@ -239,11 +196,7 @@ fn dot(a: V3, b: V3) -> f64 {
 }
 
 fn cross(a: V3, b: V3) -> V3 {
-    (
-        a.1 * b.2 - a.2 * b.1,
-        a.2 * b.0 - a.0 * b.2,
-        a.0 * b.1 - a.1 * b.0,
-    )
+    (a.1 * b.2 - a.2 * b.1, a.2 * b.0 - a.0 * b.2, a.0 * b.1 - a.1 * b.0)
 }
 
 /// Scores photos against one target point.
@@ -256,11 +209,7 @@ pub struct Aim<'a> {
 
 impl<'a> Aim<'a> {
     pub fn new(lat: f64, lon: f64, explicit: bool, site: Option<&'a Site>) -> Aim<'a> {
-        Aim {
-            proj: Proj::new(lat, lon),
-            explicit,
-            site,
-        }
+        Aim { proj: Proj::new(lat, lon), explicit, site }
     }
 
     /// The flight's saved target, else the main parcel's centre; `None`
@@ -301,21 +250,13 @@ impl<'a> Aim<'a> {
         }
         // No building picked: any view of the main parcel will do, the
         // centre just ranks higher.
-        let parcel = if self.on_parcel(s) == Some(true) {
-            0.5 * self.range_factor(s)
-        } else {
-            0.0
-        };
+        let parcel = if self.on_parcel(s) == Some(true) { 0.5 * self.range_factor(s) } else { 0.0 };
         target.max(parcel)
     }
 
     fn range_factor(&self, s: &Shot) -> f64 {
         let (x, y) = self.proj.xy(s.lon, s.lat);
-        let h = s
-            .rel_alt_m
-            .filter(|a| a.is_finite())
-            .unwrap_or(ASSUMED_ALT_M)
-            .max(0.0);
+        let h = s.rel_alt_m.filter(|a| a.is_finite()).unwrap_or(ASSUMED_ALT_M).max(0.0);
         let r = (x * x + y * y + h * h).sqrt();
         1.0 / (1.0 + (r / RANGE_M).powi(2))
     }
@@ -324,9 +265,7 @@ impl<'a> Aim<'a> {
         let pitch = s.gimbal_pitch.filter(|p| p.is_finite());
         let nadir = pitch.is_some_and(|p| p <= -75.0);
         let yaw_known = s.gimbal_yaw.filter(|y| y.is_finite());
-        let Some(yaw) = yaw_known.or(nadir.then_some(0.0)) else {
-            return 0.0;
-        };
+        let Some(yaw) = yaw_known.or(nadir.then_some(0.0)) else { return 0.0 };
         let mut confidence = 1.0;
         let p = pitch.unwrap_or_else(|| {
             confidence *= 0.7;
@@ -380,11 +319,7 @@ impl<'a> Aim<'a> {
         let parcel = match (self.site, look_at(s)) {
             (Some(site), Some((lon, lat))) => {
                 let (x, y) = site.proj.xy(lon, lat);
-                if site.inside(x, y) {
-                    1.0
-                } else {
-                    0.4 + 0.6 * (-site.distance(x, y) / 40.0).exp()
-                }
+                if site.inside(x, y) { 1.0 } else { 0.4 + 0.6 * (-site.distance(x, y) / 40.0).exp() }
             }
             _ => 1.0,
         };
@@ -396,16 +331,9 @@ impl<'a> Aim<'a> {
     /// behind the camera or outside the frame.
     pub fn frame_position(&self, s: &Shot) -> Option<(f64, f64)> {
         let pitch = s.gimbal_pitch.filter(|p| p.is_finite());
-        let yaw = s
-            .gimbal_yaw
-            .filter(|y| y.is_finite())
-            .or_else(|| pitch.is_some_and(|p| p <= -75.0).then_some(0.0))?;
+        let yaw = s.gimbal_yaw.filter(|y| y.is_finite()).or_else(|| pitch.is_some_and(|p| p <= -75.0).then_some(0.0))?;
         let p = pitch.unwrap_or(ASSUMED_PITCH);
-        let h = s
-            .rel_alt_m
-            .filter(|a| a.is_finite())
-            .unwrap_or(ASSUMED_ALT_M)
-            .max(0.0);
+        let h = s.rel_alt_m.filter(|a| a.is_finite()).unwrap_or(ASSUMED_ALT_M).max(0.0);
         let (cx, cy) = self.proj.xy(s.lon, s.lat);
         let (sy, cyaw) = yaw.to_radians().sin_cos();
         let (sp, cp) = p.to_radians().sin_cos();
@@ -456,13 +384,7 @@ mod tests {
 
     /// The main parcel: ~190 m square around the target (APN 999-12-345A).
     fn parcel() -> Vec<Ring> {
-        vec![vec![
-            (-110.011, 31.909),
-            (-110.009, 31.909),
-            (-110.009, 31.911),
-            (-110.011, 31.911),
-            (-110.011, 31.909),
-        ]]
+        vec![vec![(-110.011, 31.909), (-110.009, 31.909), (-110.009, 31.911), (-110.011, 31.911), (-110.011, 31.909)]]
     }
 
     #[test]
@@ -479,13 +401,7 @@ mod tests {
         let (_, y) = Proj::new(LAT, LON).xy(lon, lat);
         assert!((y - LOOK_AT_MAX_M).abs() < 1.0, "{y}");
         // Angled with no heading: unknown.
-        assert!(
-            look_at(&Shot {
-                gimbal_yaw: None,
-                ..shot(LAT, LON, 60.0, -30.0, 0.0)
-            })
-            .is_none()
-        );
+        assert!(look_at(&Shot { gimbal_yaw: None, ..shot(LAT, LON, 60.0, -30.0, 0.0) }).is_none());
     }
 
     #[test]
@@ -505,12 +421,7 @@ mod tests {
         let (nla, nlo) = off(0.0, 300.0);
         let neighbour = aim.score(&shot(nla, nlo, 60.0, -30.0, 0.0));
         assert!(aimed > 0.6, "{aimed}");
-        for (what, s) in [
-            ("beside", beside),
-            ("away", away),
-            ("horizon", horizon),
-            ("neighbour", neighbour),
-        ] {
+        for (what, s) in [("beside", beside), ("away", away), ("horizon", horizon), ("neighbour", neighbour)] {
             assert!(s < SHOWS && s < aimed / 3.0, "{what}: {s} vs {aimed}");
         }
         // Centred beats near the edge of the frame.
@@ -547,11 +458,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(Choices::load(d.path()).unwrap(), Choices::default());
         let c = Choices {
-            target: Some(Target {
-                lat: 31.91,
-                lon: -110.01,
-                photo: Some("DJI_20260428182706_0042_D.JPG".into()),
-            }),
+            target: Some(Target { lat: 31.91, lon: -110.01, photo: Some("DJI_20260428182706_0042_D.JPG".into()) }),
             label: Some("house".into()),
             cover: Some("DJI_20260428182706_0042_D.JPG".into()),
             feature: vec!["DJI_20260428182707_0043_D.JPG".into()],
@@ -560,18 +467,12 @@ mod tests {
         c.save(d.path()).unwrap();
         assert!(d.path().join(".dji-offload/choices.json").is_file());
         assert_eq!(Choices::load(d.path()).unwrap(), c);
-        assert!(
-            c.is_excluded("dji_20260428182708_0044_d.jpg")
-                && c.is_featured("DJI_20260428182707_0043_D.JPG")
-        );
+        assert!(c.is_excluded("dji_20260428182708_0044_d.jpg") && c.is_featured("DJI_20260428182707_0043_D.JPG"));
         assert_eq!(c.label(), "house");
         // Older or hand-edited files with fields missing still load.
         fs::write(Choices::path(d.path()), r#"{"label":"barn"}"#).unwrap();
         let c = Choices::load(d.path()).unwrap();
-        assert_eq!(
-            (c.label(), c.target.is_none(), c.exclude.is_empty()),
-            ("barn", true, true)
-        );
+        assert_eq!((c.label(), c.target.is_none(), c.exclude.is_empty()), ("barn", true, true));
         assert_eq!(Choices::default().label(), DEFAULT_LABEL);
         fs::write(Choices::path(d.path()), "{oops").unwrap();
         assert!(Choices::load(d.path()).is_err());
@@ -581,40 +482,17 @@ mod tests {
     fn parses_points_and_resolves_photo_names() {
         assert_eq!(parse_at("31.91,-110.01").unwrap(), (31.91, -110.01));
         assert_eq!(parse_at(" 31.91, -110.01 ").unwrap(), (31.91, -110.01));
-        assert!(
-            parse_at("31.91").is_err() && parse_at("91,0").is_err() && parse_at("a,b").is_err()
-        );
+        assert!(parse_at("31.91").is_err() && parse_at("91,0").is_err() && parse_at("a,b").is_err());
 
         let d = tempfile::tempdir().unwrap();
-        let photos: Vec<PathBuf> = [
-            "DJI_20260428182706_0042_D.JPG",
-            "DJI_20260428182707_0043_D.JPG",
-        ]
-        .iter()
-        .map(|n| d.path().join(n))
-        .collect();
-        fs::write(
-            d.path().join("delivery-names.csv"),
-            "delivered,original\n100-Example-Rd_002_aerial.jpg,DJI_20260428182707_0043_D.JPG\n",
-        )
-        .unwrap();
+        let photos: Vec<PathBuf> =
+            ["DJI_20260428182706_0042_D.JPG", "DJI_20260428182707_0043_D.JPG"].iter().map(|n| d.path().join(n)).collect();
+        fs::write(d.path().join("delivery-names.csv"), "delivered,original\n100-Example-Rd_002_aerial.jpg,DJI_20260428182707_0043_D.JPG\n").unwrap();
         let r = |w: &str| resolve(d.path(), &photos, w);
-        assert_eq!(
-            r("DJI_20260428182706_0042_D.JPG").unwrap(),
-            "DJI_20260428182706_0042_D.JPG"
-        );
-        assert_eq!(
-            r("dji_20260428182706_0042_d").unwrap(),
-            "DJI_20260428182706_0042_D.JPG"
-        );
-        assert_eq!(
-            r("/somewhere/DJI_20260428182706_0042_D.JPG").unwrap(),
-            "DJI_20260428182706_0042_D.JPG"
-        );
-        assert_eq!(
-            r("100-Example-Rd_002_aerial.jpg").unwrap(),
-            "DJI_20260428182707_0043_D.JPG"
-        );
+        assert_eq!(r("DJI_20260428182706_0042_D.JPG").unwrap(), "DJI_20260428182706_0042_D.JPG");
+        assert_eq!(r("dji_20260428182706_0042_d").unwrap(), "DJI_20260428182706_0042_D.JPG");
+        assert_eq!(r("/somewhere/DJI_20260428182706_0042_D.JPG").unwrap(), "DJI_20260428182706_0042_D.JPG");
+        assert_eq!(r("100-Example-Rd_002_aerial.jpg").unwrap(), "DJI_20260428182707_0043_D.JPG");
         assert_eq!(r("0043").unwrap(), "DJI_20260428182707_0043_D.JPG");
         assert_eq!(r("42").unwrap(), "DJI_20260428182706_0042_D.JPG");
         assert!(r("0099").is_err() && r("nope.jpg").is_err());
@@ -626,19 +504,12 @@ mod tests {
         // 100 m south of the target, 50 m up, looking north and down
         let south = LAT - 100.0 / 111_195.0;
         let pitch = -(50.0f64 / 100.0).atan().to_degrees();
-        let (x, y) = aim
-            .frame_position(&shot(south, LON, 50.0, pitch, 0.0))
-            .unwrap();
+        let (x, y) = aim.frame_position(&shot(south, LON, 50.0, pitch, 0.0)).unwrap();
         assert!((x - 0.5).abs() < 0.02 && (y - 0.5).abs() < 0.02, "{x} {y}");
         // turned 10 degrees to the left, the target sits right of centre
-        let (x, _) = aim
-            .frame_position(&shot(south, LON, 50.0, pitch, -10.0))
-            .unwrap();
+        let (x, _) = aim.frame_position(&shot(south, LON, 50.0, pitch, -10.0)).unwrap();
         assert!(x > 0.6, "{x}");
         // looking away: not in frame
-        assert!(
-            aim.frame_position(&shot(south, LON, 50.0, pitch, 180.0))
-                .is_none()
-        );
+        assert!(aim.frame_position(&shot(south, LON, 50.0, pitch, 180.0)).is_none());
     }
 }

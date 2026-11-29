@@ -59,22 +59,12 @@ impl Tools {
     /// Paths of all four tools, or the names of those missing.
     pub fn resolve(&self) -> Result<[PathBuf; 4], Vec<&'static str>> {
         let found: Vec<Option<PathBuf>> = TOOLS.iter().map(|t| self.find(t)).collect();
-        let missing: Vec<&'static str> = TOOLS
-            .iter()
-            .zip(&found)
-            .filter(|(_, f)| f.is_none())
-            .map(|(t, _)| *t)
-            .collect();
+        let missing: Vec<&'static str> = TOOLS.iter().zip(&found).filter(|(_, f)| f.is_none()).map(|(t, _)| *t).collect();
         if !missing.is_empty() {
             return Err(missing);
         }
         let mut it = found.into_iter().flatten();
-        Ok([
-            it.next().unwrap(),
-            it.next().unwrap(),
-            it.next().unwrap(),
-            it.next().unwrap(),
-        ])
+        Ok([it.next().unwrap(), it.next().unwrap(), it.next().unwrap(), it.next().unwrap()])
     }
 }
 
@@ -107,34 +97,18 @@ fn run(bin: &Path, args: &[&str], limit: Duration) -> Result<String> {
         if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
-            bail!(
-                "{} did not finish in {} s; unplug and replug the controller and try again",
-                bin.display(),
-                limit.as_secs()
-            );
+            bail!("{} did not finish in {} s; unplug and replug the controller and try again", bin.display(), limit.as_secs());
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     let stdout = t_out.join().unwrap_or_default();
     let stderr = t_err.join().unwrap_or_default();
     if !status.success() {
-        let tail: String = stderr
-            .lines()
-            .rev()
-            .take(3)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join(" | ");
+        let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
         bail!(
             "{} failed ({status}){}",
             bin.file_name().unwrap_or_default().to_string_lossy(),
-            if tail.is_empty() {
-                String::new()
-            } else {
-                format!(": {tail}")
-            }
+            if tail.is_empty() { String::new() } else { format!(": {tail}") }
         );
     }
     Ok(stdout)
@@ -163,23 +137,14 @@ pub fn parse_files(out: &str) -> Vec<RemoteFile> {
         if let Some(id) = line.strip_prefix("File ID:") {
             flush(&mut cur, &mut files);
             if let Ok(id) = id.trim().parse() {
-                cur = Some(RemoteFile {
-                    id,
-                    name: String::new(),
-                    size: 0,
-                    parent: 0,
-                });
+                cur = Some(RemoteFile { id, name: String::new(), size: 0, parent: 0 });
             }
         } else if let Some(f) = cur.as_mut() {
             let t = line.trim();
             if let Some(n) = t.strip_prefix("Filename:") {
                 f.name = n.trim().to_string();
             } else if let Some(s) = t.strip_prefix("File size ") {
-                f.size = s
-                    .split_whitespace()
-                    .next()
-                    .and_then(|n| n.parse().ok())
-                    .unwrap_or(0);
+                f.size = s.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0);
             } else if let Some(p) = t.strip_prefix("Parent ID:") {
                 f.parent = p.trim().parse().unwrap_or(0);
             }
@@ -201,19 +166,12 @@ pub fn parse_folders(out: &str) -> Vec<(u32, String)> {
 
 /// Ids of folders named `FlightRecord` (DJI Fly and DJI Pilot both use it).
 pub fn flight_record_folders(folders: &[(u32, String)]) -> HashSet<u32> {
-    folders
-        .iter()
-        .filter(|(_, n)| n.eq_ignore_ascii_case("FlightRecord"))
-        .map(|(id, _)| *id)
-        .collect()
+    folders.iter().filter(|(_, n)| n.eq_ignore_ascii_case("FlightRecord")).map(|(id, _)| *id).collect()
 }
 
 /// Log files that sit directly in a FlightRecord folder.
 pub fn select_logs(files: Vec<RemoteFile>, folders: &HashSet<u32>) -> Vec<RemoteFile> {
-    files
-        .into_iter()
-        .filter(|f| folders.contains(&f.parent) && is_log_name(&f.name))
-        .collect()
+    files.into_iter().filter(|f| folders.contains(&f.parent) && is_log_name(&f.name)).collect()
 }
 
 #[derive(Debug)]
@@ -295,16 +253,11 @@ fn detect_full(tools: &Tools) -> Result<(String, String), PullError> {
 }
 
 fn device_line(out: &str) -> Result<String, PullError> {
-    let line = out
-        .lines()
-        .skip_while(|l| !l.contains("Found ") || !l.contains("device(s)"))
-        .nth(1);
+    let line = out.lines().skip_while(|l| !l.contains("Found ") || !l.contains("device(s)")).nth(1);
     match line {
         Some(l) => Ok(l.trim().to_string()),
         None if out.contains("device(s)") => Ok("MTP device".into()),
-        None => Err(PullError::Other(anyhow::anyhow!(
-            "mtp-detect gave no device list"
-        ))),
+        None => Err(PullError::Other(anyhow::anyhow!("mtp-detect gave no device list"))),
     }
 }
 
@@ -329,20 +282,13 @@ pub struct Listing {
 /// First number after `key` (e.g. `MaxCapacity:`) in `mtp-detect` output.
 fn number_after(out: &str, key: &str) -> Option<u64> {
     let rest = &out[out.find(key)? + key.len()..];
-    let digits: String = rest
-        .trim_start()
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
+    let digits: String = rest.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
 }
 
 /// (capacity, free) of the first storage in `mtp-detect` output. Anything odd gives `None`.
 pub fn parse_storage(detect_out: &str) -> (Option<u64>, Option<u64>) {
-    (
-        number_after(detect_out, "MaxCapacity:"),
-        number_after(detect_out, "FreeSpaceInBytes:"),
-    )
+    (number_after(detect_out, "MaxCapacity:"), number_after(detect_out, "FreeSpaceInBytes:"))
 }
 
 /// Ids of every folder named `MediaCaches` and all folders below one, read from
@@ -352,18 +298,13 @@ pub fn cache_folders(folders_out: &str) -> HashSet<u32> {
     // (indent, in_cache) of the open ancestors
     let mut stack: Vec<(usize, bool)> = Vec::new();
     for line in folders_out.lines() {
-        let Some((id, rest)) = line.split_once('\t') else {
-            continue;
-        };
-        let Ok(id) = id.trim().parse::<u32>() else {
-            continue;
-        };
+        let Some((id, rest)) = line.split_once('\t') else { continue };
+        let Ok(id) = id.trim().parse::<u32>() else { continue };
         let indent = rest.len() - rest.trim_start().len();
         while stack.last().is_some_and(|&(i, _)| i >= indent) {
             stack.pop();
         }
-        let inside = stack.last().is_some_and(|&(_, c)| c)
-            || rest.trim().eq_ignore_ascii_case("MediaCaches");
+        let inside = stack.last().is_some_and(|&(_, c)| c) || rest.trim().eq_ignore_ascii_case("MediaCaches");
         if inside {
             found.insert(id);
         }
@@ -374,25 +315,13 @@ pub fn cache_folders(folders_out: &str) -> HashSet<u32> {
 
 /// Total size of files whose parent is one of `folders`.
 pub fn sum_in(files: &[RemoteFile], folders: &HashSet<u32>) -> u64 {
-    files
-        .iter()
-        .filter(|f| folders.contains(&f.parent))
-        .map(|f| f.size)
-        .sum()
+    files.iter().filter(|f| folders.contains(&f.parent)).map(|f| f.size).sum()
 }
 
 pub fn usage_from(detect_out: &str, folders_out: &str, files: &[RemoteFile]) -> ControllerUsage {
     let (capacity, free) = parse_storage(detect_out);
     let cache = cache_folders(folders_out);
-    ControllerUsage {
-        capacity,
-        free,
-        cache_bytes: if cache.is_empty() {
-            None
-        } else {
-            Some(sum_in(files, &cache))
-        },
-    }
+    ControllerUsage { capacity, free, cache_bytes: if cache.is_empty() { None } else { Some(sum_in(files, &cache)) } }
 }
 
 const GB: f64 = 1e9;
@@ -415,11 +344,7 @@ pub fn usage_lines(u: &ControllerUsage, warn_gb: f64) -> Vec<String> {
     let mut out = Vec::new();
     let mut parts = Vec::new();
     match (u.free, u.capacity) {
-        (Some(f), Some(c)) => parts.push(format!(
-            "{:.1} of {:.1} GB free",
-            f as f64 / GB,
-            c as f64 / GB
-        )),
+        (Some(f), Some(c)) => parts.push(format!("{:.1} of {:.1} GB free", f as f64 / GB, c as f64 / GB)),
         (Some(f), None) => parts.push(format!("{:.1} GB free", f as f64 / GB)),
         _ => {}
     }
@@ -475,11 +400,7 @@ pub fn list_controller(tools: &Tools) -> Result<Listing, PullError> {
         }
     }
     let usage = usage_from(&detect_out, &folders_out, &files);
-    Ok(Listing {
-        device,
-        logs,
-        usage,
-    })
+    Ok(Listing { device, logs, usage })
 }
 
 /// Delete one file from the controller by id (`mtp-delfile -n <id>`), one retry.
@@ -497,25 +418,10 @@ pub fn delete_file(tools: &Tools, id: u32) -> Result<()> {
 
 /// List FlightRecord logs on the controller and download those not already
 /// known (`known(name, size)`) into `staging`.
-pub fn pull(
-    tools: &Tools,
-    staging: &Path,
-    known: &dyn Fn(&str, u64) -> bool,
-) -> Result<PullReport, PullError> {
-    let Listing {
-        device,
-        logs,
-        usage,
-    } = list_controller(tools)?;
+pub fn pull(tools: &Tools, staging: &Path, known: &dyn Fn(&str, u64) -> bool) -> Result<PullReport, PullError> {
+    let Listing { device, logs, usage } = list_controller(tools)?;
     let [_, _, _, get_bin] = tools.resolve().map_err(PullError::MissingTools)?;
-    let mut rep = PullReport {
-        device,
-        listed: logs.len(),
-        downloaded: 0,
-        skipped_known: 0,
-        errors: vec![],
-        usage,
-    };
+    let mut rep = PullReport { device, listed: logs.len(), downloaded: 0, skipped_known: 0, errors: vec![], usage };
     std::fs::create_dir_all(staging).map_err(|e| PullError::Other(e.into()))?;
     for f in logs {
         if known(&f.name, f.size) {
@@ -613,23 +519,11 @@ File ID: 104\n   Filename: FlightRecord_2026-04-28_[20-00-00].txt\n   File size 
     fn parses_libmtp_output() {
         let files = parse_files(FILES);
         assert_eq!(files.len(), 4);
-        assert_eq!(
-            files[0],
-            RemoteFile {
-                id: 101,
-                name: "FlightRecord_2026-04-28_[18-27-06].txt".into(),
-                size: 1234,
-                parent: 50
-            }
-        );
+        assert_eq!(files[0], RemoteFile { id: 101, name: "FlightRecord_2026-04-28_[18-27-06].txt".into(), size: 1234, parent: 50 });
         let fr = flight_record_folders(&parse_folders(FOLDERS));
         assert_eq!(fr, HashSet::from([50]));
         let logs = select_logs(files, &fr);
-        assert_eq!(
-            logs.iter().map(|f| f.id).collect::<Vec<_>>(),
-            vec![101, 102],
-            "only log names directly inside FlightRecord"
-        );
+        assert_eq!(logs.iter().map(|f| f.id).collect::<Vec<_>>(), vec![101, 102], "only log names directly inside FlightRecord");
     }
 
     const DETECT_STORAGE: &str = "   StorageDescription: Internal shared storage\n   MaxCapacity: 64000000000\n   FreeSpaceInBytes: 21500000000\n   FreeSpaceInObjects: 4294967295\n";
@@ -638,80 +532,40 @@ File ID: 104\n   Filename: FlightRecord_2026-04-28_[20-00-00].txt\n   File size 
 50\t        FlightRecord\n70\t        MediaCaches\n71\t          thumbs\n72\t            deep\n80\t        UAV\n81\t          MediaCaches\n\
 82\t          other\n90\t        MediaCachesBackup\n99\tOther\nOK.\n";
     fn rf(id: u32, size: u64, parent: u32) -> RemoteFile {
-        RemoteFile {
-            id,
-            name: format!("f{id}"),
-            size,
-            parent,
-        }
+        RemoteFile { id, name: format!("f{id}"), size, parent }
     }
 
     #[test]
     fn sums_the_cache_across_nested_media_caches_folders() {
         let ids = cache_folders(CACHE_FOLDERS);
-        assert_eq!(
-            ids,
-            HashSet::from([70, 71, 72, 81]),
-            "MediaCaches, its descendants, nothing beside it"
-        );
-        let files = [
-            rf(1, 1_000_000_000, 70),
-            rf(2, 500_000_000, 72),
-            rf(3, 250_000_000, 81),
-            rf(4, 7, 82),
-            rf(5, 9, 90),
-            rf(6, 11, 50),
-        ];
+        assert_eq!(ids, HashSet::from([70, 71, 72, 81]), "MediaCaches, its descendants, nothing beside it");
+        let files = [rf(1, 1_000_000_000, 70), rf(2, 500_000_000, 72), rf(3, 250_000_000, 81), rf(4, 7, 82), rf(5, 9, 90), rf(6, 11, 50)];
         assert_eq!(sum_in(&files, &ids), 1_750_000_000);
         let u = usage_from(DETECT_STORAGE, CACHE_FOLDERS, &files);
-        assert_eq!(
-            u,
-            ControllerUsage {
-                capacity: Some(64_000_000_000),
-                free: Some(21_500_000_000),
-                cache_bytes: Some(1_750_000_000)
-            }
-        );
+        assert_eq!(u, ControllerUsage { capacity: Some(64_000_000_000), free: Some(21_500_000_000), cache_bytes: Some(1_750_000_000) });
         // no MediaCaches folder at all
         assert_eq!(usage_from("", FOLDERS, &files).cache_bytes, None);
     }
 
     #[test]
     fn storage_parsing_is_defensive() {
-        assert_eq!(
-            parse_storage(DETECT_STORAGE),
-            (Some(64_000_000_000), Some(21_500_000_000))
-        );
-        assert_eq!(
-            parse_storage("MaxCapacity: lots\nFreeSpaceInBytes:"),
-            (None, None)
-        );
+        assert_eq!(parse_storage(DETECT_STORAGE), (Some(64_000_000_000), Some(21_500_000_000)));
+        assert_eq!(parse_storage("MaxCapacity: lots\nFreeSpaceInBytes:"), (None, None));
         assert_eq!(parse_storage("nothing here"), (None, None));
         assert_eq!(parse_storage("FreeSpaceInBytes: 5"), (None, Some(5)));
     }
 
     #[test]
     fn threshold_turns_the_tip_on_and_off() {
-        let u = ControllerUsage {
-            capacity: Some(64_000_000_000),
-            free: Some(21_500_000_000),
-            cache_bytes: Some(2_000_000_000),
-        };
+        let u = ControllerUsage { capacity: Some(64_000_000_000), free: Some(21_500_000_000), cache_bytes: Some(2_000_000_000) };
         let l = usage_lines(&u, 1.5);
-        assert_eq!(
-            l[0],
-            "Controller storage: 21.5 of 64.0 GB free; DJI Fly preview cache 2.0 GB."
-        );
+        assert_eq!(l[0], "Controller storage: 21.5 of 64.0 GB free; DJI Fly preview cache 2.0 GB.");
         assert_eq!(
             l[1],
             "Tip: clear DJI Fly's cache on the controller (DJI Fly settings \u{2192} Clear cache) to free about 2.0 GB. It only holds preview copies."
         );
         assert_eq!(usage_lines(&u, 2.0).len(), 2, "at the threshold counts");
-        assert_eq!(
-            usage_lines(&u, 2.5).len(),
-            1,
-            "below the threshold: storage line only"
-        );
+        assert_eq!(usage_lines(&u, 2.5).len(), 1, "below the threshold: storage line only");
         assert_eq!(usage_lines(&u, 0.0).len(), 1, "0 disables the reminder");
         let none = ControllerUsage::default();
         assert!(usage_lines(&none, 1.5).is_empty());
@@ -722,14 +576,7 @@ File ID: 104\n   Filename: FlightRecord_2026-04-28_[20-00-00].txt\n   File size 
         let (_d, tools) = fake_tools(true);
         let t = tools.dir.clone().unwrap();
         let q = |s: &str| s.replace('\'', "'\\''");
-        script(
-            &t,
-            "mtp-detect",
-            &format!(
-                "echo '   Found 1 device(s):'; echo '   DJI: RC 2 (2ca3:0020) @ bus 1, dev 4'; printf '%s' '{}'",
-                q(DETECT_STORAGE)
-            ),
-        );
+        script(&t, "mtp-detect", &format!("echo '   Found 1 device(s):'; echo '   DJI: RC 2 (2ca3:0020) @ bus 1, dev 4'; printf '%s' '{}'", q(DETECT_STORAGE)));
         let folders = format!("{FOLDERS}70\t        MediaCaches\n71\t          sub\n");
         script(&t, "mtp-folders", &format!("printf '%s' '{}'", q(&folders)));
         let files = format!(
@@ -747,19 +594,12 @@ File ID: 202\n   Filename: b.bin\n   File size 800000000 (0x0) bytes\n   Parent 
     #[test]
     fn missing_tools_say_how_to_install() {
         let d = tempfile::tempdir().unwrap();
-        let tools = Tools {
-            dir: Some(d.path().to_path_buf()),
-        };
+        let tools = Tools { dir: Some(d.path().to_path_buf()) };
         let st = tempfile::tempdir().unwrap();
         let e = pull(&tools, st.path(), &|_, _| false).unwrap_err();
         assert!(matches!(e, PullError::MissingTools(ref m) if m.len() == 4));
         let msg = e.to_string();
-        assert!(
-            msg.contains("brew install libmtp")
-                && msg.contains("OpenMTP")
-                && msg.contains("logs import"),
-            "{msg}"
-        );
+        assert!(msg.contains("brew install libmtp") && msg.contains("OpenMTP") && msg.contains("logs import"), "{msg}");
     }
 
     #[test]
@@ -780,19 +620,11 @@ File ID: 202\n   Filename: b.bin\n   File size 800000000 (0x0) bytes\n   Parent 
         let stage = st.path().join("stage");
         // 102 is already in the archive
         let rep = pull(&tools, &stage, &|n, s| n.contains("19-00-00") && s == 5).unwrap();
-        assert_eq!(
-            (rep.listed, rep.downloaded, rep.skipped_known),
-            (2, 1, 1),
-            "{rep:?}"
-        );
+        assert_eq!((rep.listed, rep.downloaded, rep.skipped_known), (2, 1, 1), "{rep:?}");
         assert!(rep.errors.is_empty());
         let got = stage.join("FlightRecord_2026-04-28_[18-27-06].txt");
         assert_eq!(fs::metadata(got).unwrap().len(), 1234);
-        assert_eq!(
-            fs::read_dir(&stage).unwrap().count(),
-            1,
-            "no partial files left"
-        );
+        assert_eq!(fs::read_dir(&stage).unwrap().count(), 1, "no partial files left");
     }
 
     #[test]

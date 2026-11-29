@@ -58,12 +58,7 @@ pub fn path_distance(m: &Mission, area: &Area) -> f64 {
             (p.0, p.1, w.alt_m)
         })
         .collect();
-    pts.windows(2)
-        .map(|w| {
-            ((w[0].0 - w[1].0).powi(2) + (w[0].1 - w[1].1).powi(2) + (w[0].2 - w[1].2).powi(2))
-                .sqrt()
-        })
-        .sum()
+    pts.windows(2).map(|w| ((w[0].0 - w[1].0).powi(2) + (w[0].1 - w[1].1).powi(2) + (w[0].2 - w[1].2).powi(2)).sqrt()).sum()
 }
 
 /// Conservative time: every leg at the speed of the point it flies to, 2 s
@@ -81,8 +76,7 @@ pub fn estimate(m: &Mission, area: &Area) -> Estimate {
         .collect();
     let mut route = 0.0;
     for (i, w) in pts.windows(2).enumerate() {
-        let d = ((w[0].0 - w[1].0).powi(2) + (w[0].1 - w[1].1).powi(2) + (w[0].2 - w[1].2).powi(2))
-            .sqrt();
+        let d = ((w[0].0 - w[1].0).powi(2) + (w[0].1 - w[1].1).powi(2) + (w[0].2 - w[1].2).powi(2)).sqrt();
         route += d / m.wps[i + 1].speed.max(FLY_MIN_SPEED);
     }
     route += m.wps.len() as f64 * 2.0;
@@ -94,11 +88,7 @@ pub fn estimate(m: &Mission, area: &Area) -> Estimate {
         let home = geom::dist(c, (last.0, last.1));
         transit = first.2 / 2.5 + out / 5.0 + home / 5.0 + last.2 / 2.5;
     }
-    Estimate {
-        distance_m: path_distance(m, area),
-        route_s: route,
-        total_s: (route + transit) * 1.15,
-    }
+    Estimate { distance_m: path_distance(m, area), route_s: route, total_s: (route + transit) * 1.15 }
 }
 
 /// Run every check. `understood` only changes wording (overridden vs refused).
@@ -106,25 +96,16 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> R
     let mut r = Report::default();
     let n = m.wps.len();
     if n < 2 {
-        r.hard.push(format!(
-            "The mission has {n} waypoint(s); DJI Fly needs at least 2."
-        ));
+        r.hard.push(format!("The mission has {n} waypoint(s); DJI Fly needs at least 2."));
     }
     if n > MAX_WAYPOINTS {
         r.hard.push(format!(
             "The mission has {n} waypoints; DJI Fly takes at most {MAX_WAYPOINTS}. For a grid, fly higher or use less overlap."
         ));
     }
-    let bad = m.wps.iter().any(|w| {
-        ![w.lat, w.lon, w.alt_m, w.heading, w.pitch, w.speed]
-            .iter()
-            .all(|v| v.is_finite())
-    });
+    let bad = m.wps.iter().any(|w| ![w.lat, w.lon, w.alt_m, w.heading, w.pitch, w.speed].iter().all(|v| v.is_finite()));
     if bad {
-        r.hard.push(
-            "A waypoint has a number that is not a number (NaN); DJI Fly would refuse the file."
-                .into(),
-        );
+        r.hard.push("A waypoint has a number that is not a number (NaN); DJI Fly would refuse the file.".into());
     }
     if n == 0 || bad {
         return r;
@@ -160,10 +141,7 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> R
         let mut leg_out = false;
         for j in 1..k {
             let t = j as f64 / k as f64;
-            let p = (
-                w[0].0 + (w[1].0 - w[0].0) * t,
-                w[0].1 + (w[1].1 - w[0].1) * t,
-            );
+            let p = (w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t);
             let d = area.outside_by(p);
             if d > lim.buffer_m + 1e-6 {
                 leg_out = true;
@@ -187,18 +165,12 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> R
         if lim.allow_outside {
             r.warns.push(format!("{msg} (allowed by --allow-outside)"));
         } else {
-            r.blocks.push(format!(
-                "{msg} Use --allow-outside only with the neighbours' permission."
-            ));
+            r.blocks.push(format!("{msg} Use --allow-outside only with the neighbours' permission."));
         }
     }
 
     // Speed.
-    let (vmin, vmax) = m
-        .wps
-        .iter()
-        .map(|w| w.speed)
-        .fold((f64::MAX, f64::MIN), |(a, b), s| (a.min(s), b.max(s)));
+    let (vmin, vmax) = m.wps.iter().map(|w| w.speed).fold((f64::MAX, f64::MIN), |(a, b), s| (a.min(s), b.max(s)));
     if vmin < FLY_MIN_SPEED || vmax > FLY_MAX_SPEED {
         r.hard.push(format!("Speed must be between {FLY_MIN_SPEED} and {FLY_MAX_SPEED} m/s ({:.1} to {:.0} mph) for DJI Fly.", FLY_MIN_SPEED / MPH, FLY_MAX_SPEED / MPH));
     } else if vmax > SAFE_MAX_SPEED + 1e-6 {
@@ -220,10 +192,7 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> R
     // Always-on warnings.
     r.warns.push("DJI Fly waypoint flights have NO obstacle-avoidance guarantee: the drone may not steer around trees, poles or wires on this route. Walk or scan the site, set Obstacle Avoidance to Bypass or Brake, and keep your hand on the sticks.".into());
     r.warns.push("Heights are above the take-off point, not above the ground. Take off from the middle of the parcel and the highest nearby spot; where the ground rises, the drone gets closer to it.".into());
-    let far = pts
-        .iter()
-        .map(|&p| geom::dist(area.centroid, p))
-        .fold(0.0, f64::max);
+    let far = pts.iter().map(|&p| geom::dist(area.centroid, p)).fold(0.0, f64::max);
     if far > VLOS_WARN_M {
         r.warns.push(format!("A point is {:.0} m ({:.2} mi) from the parcel centre. Part 107 needs you to see the drone the whole time.", far, far / 1609.34));
     }
@@ -260,11 +229,7 @@ mod tests {
     }
 
     fn lim() -> Limits {
-        Limits {
-            buffer_m: 0.0,
-            allow_outside: false,
-            battery_min: 25.0,
-        }
+        Limits { buffer_m: 0.0, allow_outside: false, battery_min: 25.0 }
     }
 
     #[test]
@@ -272,41 +237,22 @@ mod tests {
         let (a, m) = setup(200.0, 8.0);
         let r = check(&m, &a, &lim(), true);
         assert!(r.hard.is_empty() && r.blocks.is_empty(), "{:?}", r);
-        assert!(
-            r.warns
-                .iter()
-                .any(|w| w.contains("NO obstacle-avoidance guarantee"))
-        );
+        assert!(r.warns.iter().any(|w| w.contains("NO obstacle-avoidance guarantee")));
     }
 
     #[test]
     fn refuses_over_400_ft() {
         let (a, m) = setup(401.0, 8.0);
         let r = check(&m, &a, &lim(), true);
-        assert!(
-            r.blocks.iter().any(|b| b.contains("400 ft")),
-            "{:?}",
-            r.blocks
-        );
+        assert!(r.blocks.iter().any(|b| b.contains("400 ft")), "{:?}", r.blocks);
         let (a, m) = setup(400.0, 8.0);
-        assert!(
-            check(&m, &a, &lim(), true)
-                .blocks
-                .iter()
-                .all(|b| !b.contains("400 ft")),
-            "exactly 400 ft is allowed"
-        );
+        assert!(check(&m, &a, &lim(), true).blocks.iter().all(|b| !b.contains("400 ft")), "exactly 400 ft is allowed");
     }
 
     #[test]
     fn refuses_too_low() {
         let (a, m) = setup(5.0, 8.0);
-        assert!(
-            check(&m, &a, &lim(), true)
-                .blocks
-                .iter()
-                .any(|b| b.contains("too close to the ground"))
-        );
+        assert!(check(&m, &a, &lim(), true).blocks.iter().any(|b| b.contains("too close to the ground")));
     }
 
     #[test]
@@ -314,29 +260,13 @@ mod tests {
         let (a, mut m) = setup(200.0, 8.0);
         m.wps[5].lat += 0.01; // a kilometre north
         let r = check(&m, &a, &lim(), true);
-        assert!(
-            r.blocks.iter().any(|b| b.contains("leave the parcel")),
-            "{:?}",
-            r.blocks
-        );
-        let allowed = Limits {
-            allow_outside: true,
-            ..lim()
-        };
+        assert!(r.blocks.iter().any(|b| b.contains("leave the parcel")), "{:?}", r.blocks);
+        let allowed = Limits { allow_outside: true, ..lim() };
         let r = check(&m, &a, &allowed, true);
         assert!(r.blocks.iter().all(|b| !b.contains("leave the parcel")));
         assert!(r.warns.iter().any(|w| w.contains("--allow-outside")));
-        let roomy = Limits {
-            buffer_m: 5_000.0,
-            ..lim()
-        };
-        assert!(
-            check(&m, &a, &roomy, true)
-                .blocks
-                .iter()
-                .all(|b| !b.contains("leave the parcel")),
-            "a big enough buffer accepts it"
-        );
+        let roomy = Limits { buffer_m: 5_000.0, ..lim() };
+        assert!(check(&m, &a, &roomy, true).blocks.iter().all(|b| !b.contains("leave the parcel")), "a big enough buffer accepts it");
     }
 
     #[test]
@@ -352,27 +282,15 @@ mod tests {
         };
         let (w1, w2) = (at(150.0, 40.0), at(40.0, 150.0)); // one in each arm of the L
         m.wps = vec![w1, w2];
-        assert!(
-            m.wps.iter().all(|w| a.inside(a.xy(w.lat, w.lon))),
-            "both ends are inside"
-        );
+        assert!(m.wps.iter().all(|w| a.inside(a.xy(w.lat, w.lon))), "both ends are inside");
         let r = check(&m, &a, &lim(), true);
-        assert!(
-            r.blocks.iter().any(|b| b.contains("1 leg(s)")),
-            "the leg across the notch is caught: {:?}",
-            r.blocks
-        );
+        assert!(r.blocks.iter().any(|b| b.contains("1 leg(s)")), "the leg across the notch is caught: {:?}", r.blocks);
     }
 
     #[test]
     fn refuses_fast_and_impossible_speeds() {
         let (a, m) = setup(200.0, 30.0);
-        assert!(
-            check(&m, &a, &lim(), true)
-                .blocks
-                .iter()
-                .any(|b| b.contains("mph"))
-        );
+        assert!(check(&m, &a, &lim(), true).blocks.iter().any(|b| b.contains("mph")));
         let (a, m) = setup(200.0, 40.0); // 17.9 m/s, past what DJI Fly accepts
         assert!(!check(&m, &a, &lim(), true).hard.is_empty());
         let (a, m) = setup(200.0, 0.0);
@@ -383,11 +301,7 @@ mod tests {
     fn refuses_a_mission_longer_than_the_battery_allows() {
         let (a, m) = setup(200.0, 1.0); // 1 mph: a very long time
         let r = check(&m, &a, &lim(), true);
-        assert!(
-            r.blocks.iter().any(|b| b.contains("battery")),
-            "{:?}",
-            r.blocks
-        );
+        assert!(r.blocks.iter().any(|b| b.contains("battery")), "{:?}", r.blocks);
         let e = estimate(&m, &a);
         assert!(e.total_s > e.route_s, "transit and margin are added");
     }
@@ -405,11 +319,6 @@ mod tests {
         while big.wps.len() <= MAX_WAYPOINTS {
             big.wps.push(m.wps[0].clone());
         }
-        assert!(
-            check(&big, &a, &lim(), true)
-                .hard
-                .iter()
-                .any(|h| h.contains("200"))
-        );
+        assert!(check(&big, &a, &lim(), true).hard.iter().any(|h| h.contains("200")));
     }
 }

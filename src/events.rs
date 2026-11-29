@@ -78,26 +78,13 @@ pub enum CopyPhase {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     /// A drone or card was found and scanned.
-    DroneFound {
-        model: String,
-        mount: String,
-        files: usize,
-        new_files: usize,
-        new_bytes: u64,
-    },
+    DroneFound { model: String, mount: String, files: usize, new_files: usize, new_bytes: u64 },
     /// Nothing new on it. The drone is left mounted.
-    NothingNew {
-        model: String,
-        files_on_drone: usize,
-    },
+    NothingNew { model: String, files_on_drone: usize },
     /// New files sorted into flights and matched to parcels.
     Flights { flights: Vec<FlightInfo> },
     /// Copying starts. Totals cover every destination.
-    CopyStart {
-        destinations: Vec<Destination>,
-        total_files: usize,
-        total_bytes: u64,
-    },
+    CopyStart { destinations: Vec<Destination>, total_files: usize, total_bytes: u64 },
     /// One file copied to one destination and checked (hash matched).
     FileDone {
         dest: usize,
@@ -115,11 +102,7 @@ pub enum Event {
         yaw: Option<f64>,
         alt_m: Option<f64>,
     },
-    FileFailed {
-        dest: usize,
-        name: String,
-        error: String,
-    },
+    FileFailed { dest: usize, name: String, error: String },
     /// Live progress inside one file (at most ~4 per second), so a large
     /// video does not look stuck. Sent between `CopyStart` and `FileDone`.
     CopyProgress {
@@ -155,21 +138,11 @@ pub enum Event {
     },
     /// Clearing the drone (only files checked on every destination).
     WipeProgress { deleted: usize, total: usize },
-    WipeDone {
-        deleted: usize,
-        bytes: u64,
-        kept: usize,
-        errors: Vec<String>,
-    },
+    WipeDone { deleted: usize, bytes: u64, kept: usize, errors: Vec<String> },
     /// The drone was ejected, or could not be (note says why).
     Ejected { ok: bool, note: Option<String> },
     /// Backup sweep of loose drone files on the Mac onto a marked drive.
-    BackupDone {
-        drive: String,
-        copied: usize,
-        bytes: u64,
-        failed: usize,
-    },
+    BackupDone { drive: String, copied: usize, bytes: u64, failed: usize },
     /// Low space and other non-fatal notices.
     Warning { message: String },
     /// Something failed. When `keep_drone` is true the drone must not be cleared.
@@ -199,9 +172,7 @@ pub struct WipeQuestion {
 pub enum WipeAnswer {
     Keep,
     /// `always`: also switch the setting to always clear after a fully checked copy.
-    Clear {
-        always: bool,
-    },
+    Clear { always: bool },
 }
 
 /// One flight to label after the copy.
@@ -247,12 +218,7 @@ mod tests {
 
     #[test]
     fn events_serialise_with_a_type_tag() {
-        let e = Event::WipeDone {
-            deleted: 217,
-            bytes: 3_100_000_000,
-            kept: 0,
-            errors: vec![],
-        };
+        let e = Event::WipeDone { deleted: 217, bytes: 3_100_000_000, kept: 0, errors: vec![] };
         let j = serde_json::to_string(&e).unwrap();
         assert!(j.starts_with(r#"{"type":"wipe_done""#), "{j}");
         let back: Event = serde_json::from_str(&j).unwrap();
@@ -264,13 +230,9 @@ mod tests {
     #[test]
     fn job_choice_overlay_is_optional_in_json() {
         // Answers from older panels carry no `overlay`.
-        let c: JobChoice =
-            serde_json::from_str(r#"{"client":"Example Realty","library":false,"promo":false}"#)
-                .unwrap();
+        let c: JobChoice = serde_json::from_str(r#"{"client":"Example Realty","library":false,"promo":false}"#).unwrap();
         assert!(!c.overlay && !c.is_later());
-        let c: JobChoice =
-            serde_json::from_str(r#"{"client":null,"library":false,"promo":false,"overlay":true}"#)
-                .unwrap();
+        let c: JobChoice = serde_json::from_str(r#"{"client":null,"library":false,"promo":false,"overlay":true}"#).unwrap();
         assert!(c.overlay && c.is_later(), "overlay alone is not a tag");
     }
 }

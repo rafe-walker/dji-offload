@@ -27,9 +27,7 @@ pub struct ImportReport {
 /// `FlightRecord_YYYY-MM-DD_[HH-MM-SS].txt`, or `DJIFlightRecord_...` from older apps.
 pub fn is_log_name(name: &str) -> bool {
     let n = name.to_lowercase();
-    !n.starts_with('.')
-        && (n.starts_with("flightrecord_") || n.starts_with("djiflightrecord_"))
-        && n.ends_with(".txt")
+    !n.starts_with('.') && (n.starts_with("flightrecord_") || n.starts_with("djiflightrecord_")) && n.ends_with(".txt")
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -50,14 +48,8 @@ fn archive_name(dir: &Path, name: &str, hash: &str) -> String {
         return name.to_string();
     }
     let p = Path::new(name);
-    let stem = p
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let ext = p
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     format!("{stem}-{}{ext}", &hash[..8])
 }
 
@@ -79,10 +71,7 @@ pub fn import(store: &Store, paths: &Paths, src: &Path) -> Result<ImportReport> 
     };
     let dir = paths.records_dir();
     for f in files {
-        let name = f
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         if !is_log_name(&name) {
             rep.skipped += 1;
             continue;
@@ -95,13 +84,7 @@ pub fn import(store: &Store, paths: &Paths, src: &Path) -> Result<ImportReport> 
     Ok(rep)
 }
 
-fn import_one(
-    store: &Store,
-    dir: &Path,
-    file: &Path,
-    name: &str,
-    rep: &mut ImportReport,
-) -> Result<()> {
+fn import_one(store: &Store, dir: &Path, file: &Path, name: &str, rep: &mut ImportReport) -> Result<()> {
     let hash = hash_hex(file)?;
     if store.has_log(&hash)? {
         rep.known += 1;
@@ -117,10 +100,7 @@ fn import_one(
         hash,
         name: name.to_string(),
         size,
-        source: file
-            .parent()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default(),
+        source: file.parent().map(|p| p.display().to_string()).unwrap_or_default(),
         archived: format!("FlightRecord/{archived}"),
     })?;
     rep.new += 1;
@@ -154,10 +134,7 @@ mod tests {
     fn rig() -> (tempfile::TempDir, Ledger, Paths) {
         let d = tempfile::tempdir().unwrap();
         let ledger = Ledger::open(&d.path().join("ledger.db")).unwrap();
-        let paths = Paths {
-            root: d.path().join("Drone/flight-logs"),
-            mirrors: vec![],
-        };
+        let paths = Paths { root: d.path().join("Drone/flight-logs"), mirrors: vec![] };
         (d, ledger, paths)
     }
 
@@ -166,9 +143,7 @@ mod tests {
         assert!(is_log_name("FlightRecord_2026-04-28_[18-27-06].txt"));
         assert!(is_log_name("DJIFlightRecord_2022-01-01_[10-00-00].txt"));
         assert!(!is_log_name("notes.txt"));
-        assert!(!is_log_name(
-            "FlightRecord_2026-04-28_[18-27-06].txt.partial"
-        ));
+        assert!(!is_log_name("FlightRecord_2026-04-28_[18-27-06].txt.partial"));
         assert!(!is_log_name("._FlightRecord_2026-04-28_[18-27-06].txt"));
     }
 
@@ -187,16 +162,8 @@ mod tests {
         let r = import(&store, &paths, &src).unwrap();
         assert_eq!((r.new, r.known, r.skipped), (2, 1, 1), "{r:?}");
         assert_eq!(store.logs().unwrap().len(), 2);
-        assert!(
-            paths
-                .records_dir()
-                .join("FlightRecord_2026-04-28_[18-27-06].txt")
-                .exists()
-        );
-        assert!(
-            src.join("FlightRecord_2026-04-28_[18-27-06].txt").exists(),
-            "source untouched"
-        );
+        assert!(paths.records_dir().join("FlightRecord_2026-04-28_[18-27-06].txt").exists());
+        assert!(src.join("FlightRecord_2026-04-28_[18-27-06].txt").exists(), "source untouched");
 
         let r = import(&store, &paths, &src).unwrap();
         assert_eq!((r.new, r.known), (0, 3));
@@ -208,9 +175,7 @@ mod tests {
         let (_d, ledger, paths) = rig();
         let store = Store::new(&ledger).unwrap();
         fs::create_dir_all(paths.records_dir()).unwrap();
-        let f = paths
-            .records_dir()
-            .join("FlightRecord_2026-04-28_[18-27-06].txt");
+        let f = paths.records_dir().join("FlightRecord_2026-04-28_[18-27-06].txt");
         fs::write(&f, "aaa").unwrap();
         let r = import(&store, &paths, &paths.records_dir()).unwrap();
         assert_eq!((r.new, r.errors.len()), (1, 0), "{r:?}");
@@ -232,9 +197,7 @@ mod tests {
         assert_eq!(r.new, 1);
         let rows = store.logs().unwrap();
         assert_eq!(rows.len(), 2);
-        assert!(rows.iter().any(|l| l.archived.contains('-')
-            && l.archived.ends_with(".txt")
-            && l.archived != "FlightRecord/FlightRecord_x_[1].txt"));
+        assert!(rows.iter().any(|l| l.archived.contains('-') && l.archived.ends_with(".txt") && l.archived != "FlightRecord/FlightRecord_x_[1].txt"));
         assert!(rows.iter().all(|l| l.name == "FlightRecord_x_[1].txt"));
     }
 
@@ -249,19 +212,13 @@ mod tests {
         paths.mirrors = vec![t7.clone()];
         let r = import(&store, &paths, &src).unwrap();
         assert_eq!((r.new, r.mirrored), (1, 1));
-        assert_eq!(
-            fs::read(t7.join("FlightRecord/FlightRecord_2026-04-28_[18-27-06].txt")).unwrap(),
-            b"aaa"
-        );
+        assert_eq!(fs::read(t7.join("FlightRecord/FlightRecord_2026-04-28_[18-27-06].txt")).unwrap(), b"aaa");
 
         // a second drive appears later: the next import catches it up
         let t8 = d.path().join("Volumes/T8/Drone/flight-logs");
         paths.mirrors.push(t8.clone());
         let r = import(&store, &paths, &src).unwrap();
         assert_eq!((r.new, r.mirrored), (0, 1));
-        assert!(
-            t8.join("FlightRecord/FlightRecord_2026-04-28_[18-27-06].txt")
-                .exists()
-        );
+        assert!(t8.join("FlightRecord/FlightRecord_2026-04-28_[18-27-06].txt").exists());
     }
 }

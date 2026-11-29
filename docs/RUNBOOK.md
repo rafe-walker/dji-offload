@@ -1057,3 +1057,11 @@ votes), `src/gui/morning.rs` (the window), `macos.rs` (the LaunchAgent).
   credit (Artist), a copyright line, XMP UsageTerms and WebStatement, and no
   maker word, unexpected EXIF tag or GPS; `LICENSE.txt` and `CREDIT.txt` must
   exist. Problems are listed and the exit status is non-zero.
+
+## 10. Cloud flight log (`dji-offload cloud`)
+
+- **Code:** `src/cloud.rs` (tests in `src/cloud/tests.rs`). The token item is Keychain service `dji-offload-cloudflare`, account `api-token`, via the shared helpers in `src/ai/key.rs`.
+- **API:** `POST https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{db}/query`, Bearer token, body `{"sql","params"}` or `{"batch":[{"sql","params"}]}`. Every value is a bound parameter sent as text (`NULLIF(?N,'')` makes empty text NULL; D1 converts to the column type). 25 rows per request, 39 bound values per row (D1 allows 100).
+- **Table:** `flights(pk TEXT PRIMARY KEY, <36 flights.csv columns, folder = name only>, row_hash TEXT, synced_at TEXT)`. `pk` is `<date>-<flight>`, or `log-<log_start_utc>` for a log with no flight; a repeat gets `~2`.
+- **Sync:** reads `pk, row_hash` from D1, upserts only new or changed rows (D1 counts every written row), deletes remote keys no longer in the CSV, and refuses to run on an empty CSV.
+- **Auto:** `cloud::auto_sync` runs after `logs run` and `nightly` when account, database and token are all present. It never prompts, and its errors are one warning line.

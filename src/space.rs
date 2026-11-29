@@ -16,13 +16,7 @@ pub fn available(path: &Path) -> Option<u64> {
 
 pub fn gb(bytes: u64) -> String {
     let g = bytes as f64 / 1e9;
-    if g >= 10.0 {
-        format!("{g:.0} GB")
-    } else if g >= 1.0 {
-        format!("{g:.1} GB")
-    } else {
-        format!("{:.0} MB", bytes as f64 / 1e6)
-    }
+    if g >= 10.0 { format!("{g:.0} GB") } else if g >= 1.0 { format!("{g:.1} GB") } else { format!("{:.0} MB", bytes as f64 / 1e6) }
 }
 
 /// Head-room kept free on top of what a copy needs.
@@ -47,11 +41,7 @@ pub fn shortfall(dest: &Path, needed: u64) -> Option<String> {
 pub fn low(dest: &Path, warn_gb: f64) -> Option<String> {
     let free = available(dest)?;
     if (free as f64) < warn_gb * 1e9 {
-        Some(format!(
-            "Storage getting low on {}: {} left.",
-            dest.display(),
-            gb(free)
-        ))
+        Some(format!("Storage getting low on {}: {} left.", dest.display(), gb(free)))
     } else {
         None
     }

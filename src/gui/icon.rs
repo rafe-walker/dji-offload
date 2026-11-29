@@ -21,9 +21,7 @@ struct Canvas {
 
 impl Canvas {
     fn new() -> Self {
-        Canvas {
-            px: vec![0; (SIZE * SIZE * 4) as usize],
-        }
+        Canvas { px: vec![0; (SIZE * SIZE * 4) as usize] }
     }
 
     /// Paint `rgba` over pixel (x, y) with `cover` in 0..=1 (straight alpha "over").
@@ -89,11 +87,7 @@ pub fn ring(frac: f64, fg: Rgb) -> Vec<u8> {
                 continue;
             }
             let on = frac >= 1.0 || turn(fx, fy) < frac;
-            let col = if on {
-                [fg[0], fg[1], fg[2], 255]
-            } else {
-                TRACK
-            };
+            let col = if on { [fg[0], fg[1], fg[2], 255] } else { TRACK };
             c.put(x, y, col, cover);
         }
     }
@@ -112,14 +106,10 @@ pub fn waiting(fg: Rgb) -> Vec<u8> {
 /// Safe to unplug: a filled disc with a white check mark.
 pub fn check(fg: Rgb) -> Vec<u8> {
     let mut c = Canvas::new();
-    c.fill([fg[0], fg[1], fg[2], 255], |x, y| {
-        disc_sdf(x, y, C, C, 18.0)
-    });
+    c.fill([fg[0], fg[1], fg[2], 255], |x, y| disc_sdf(x, y, C, C, 18.0));
     let white = [255, 255, 255, 255];
     let (a, b, d) = ((13.0, 22.5), (19.5, 29.0), (31.0, 15.5));
-    c.fill(white, |x, y| {
-        seg_sdf(x, y, a, b, 2.2).min(seg_sdf(x, y, b, d, 2.2))
-    });
+    c.fill(white, |x, y| seg_sdf(x, y, a, b, 2.2).min(seg_sdf(x, y, b, d, 2.2)));
     c.px
 }
 
@@ -182,22 +172,11 @@ mod tests {
         // Same ring each time; only the split changes.
         assert_eq!(z_track, f_on);
         let total = h_on + h_track;
-        assert!(
-            (total as i64 - z_track as i64).abs() <= 4,
-            "{total} vs {z_track}"
-        );
+        assert!((total as i64 - z_track as i64).abs() <= 4, "{total} vs {z_track}");
         let share = h_on as f64 / total as f64;
         assert!((share - 0.5).abs() < 0.03, "half ring is {share:.3} filled");
         // The filled half is the right-hand one (clockwise from the top).
-        let right = half
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .enumerate()
-            .filter(|(i, p)| {
-                p[3] > 0 && [p[0], p[1], p[2]] == GOLD && (*i as u32 % SIZE) >= SIZE / 2
-            })
-            .count();
+        let right = half.as_chunks::<4>().0.iter().enumerate().filter(|(i, p)| p[3] > 0 && [p[0], p[1], p[2]] == GOLD && (*i as u32 % SIZE) >= SIZE / 2).count();
         assert_eq!(right, h_on);
     }
 
@@ -209,24 +188,11 @@ mod tests {
 
     #[test]
     fn other_icons_draw_something() {
-        for (name, px) in [
-            ("idle", idle()),
-            ("check", check([95, 165, 120])),
-            ("waiting", waiting([224, 163, 58])),
-        ] {
+        for (name, px) in [("idle", idle()), ("check", check([95, 165, 120])), ("waiting", waiting([224, 163, 58]))] {
             let opaque = px.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count();
-            assert!(
-                opaque > 150 && opaque < (SIZE * SIZE) as usize,
-                "{name}: {opaque} px"
-            );
+            assert!(opaque > 150 && opaque < (SIZE * SIZE) as usize, "{name}: {opaque} px");
         }
         // The idle glyph is a template: colour comes from alpha only.
-        assert!(
-            idle()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0)
-        );
+        assert!(idle().as_chunks::<4>().0.iter().all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
     }
 }

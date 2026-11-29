@@ -38,17 +38,8 @@ pub struct Morning {
     _view: WebView,
 }
 
-fn respond(
-    r: RequestAsyncResponder,
-    status: u16,
-    ctype: &str,
-    headers: &[(&str, String)],
-    body: Vec<u8>,
-) {
-    let mut b = Response::builder()
-        .status(status)
-        .header("Content-Type", ctype)
-        .header("Cache-Control", "no-store");
+fn respond(r: RequestAsyncResponder, status: u16, ctype: &str, headers: &[(&str, String)], body: Vec<u8>) {
+    let mut b = Response::builder().status(status).header("Content-Type", ctype).header("Cache-Control", "no-store");
     for (k, v) in headers {
         if *k != "Content-Length" {
             b = b.header(*k, v.as_str());
@@ -56,22 +47,12 @@ fn respond(
     }
     match b.body(Cow::Owned(body)) {
         Ok(resp) => r.respond(resp),
-        Err(_) => r.respond(
-            Response::builder()
-                .status(500)
-                .body(Cow::Borrowed(&[][..]))
-                .unwrap_or_default(),
-        ),
+        Err(_) => r.respond(Response::builder().status(500).body(Cow::Borrowed(&[][..])).unwrap_or_default()),
     }
 }
 
 fn content_type(rel: &str) -> &'static str {
-    match rel
-        .rsplit('.')
-        .next()
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
+    match rel.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("mp4") => "video/mp4",
@@ -81,29 +62,17 @@ fn content_type(rel: &str) -> &'static str {
 
 fn serve(sh: &Arc<Shared>, req: Request<Vec<u8>>, r: RequestAsyncResponder) {
     match review::route(req.uri().path()) {
-        Route::Page => respond(
-            r,
-            200,
-            "text/html; charset=utf-8",
-            &[],
-            sh.page.clone().into_bytes(),
-        ),
+        Route::Page => respond(r, 200, "text/html; charset=utf-8", &[], sh.page.clone().into_bytes()),
         Route::Asset(n) if n < sh.assets.len() => {
             let rel = sh.assets[n].clone();
             let path = sh.dir.join(&rel);
-            let range_header = req
-                .headers()
-                .get("range")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string);
+            let range_header = req.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
             std::thread::spawn(move || {
                 let total = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let plan = range::plan(total, range_header.as_deref(), range::MAX_SLICE);
                 let (at, len) = plan.span();
                 match range::read(&path, at, len) {
-                    Ok(body) => {
-                        respond(r, plan.status(), content_type(&rel), &plan.headers(), body)
-                    }
+                    Ok(body) => respond(r, plan.status(), content_type(&rel), &plan.headers(), body),
                     Err(_) => respond(r, 404, "text/plain", &[], Vec::new()),
                 }
             });
@@ -115,26 +84,15 @@ fn serve(sh: &Arc<Shared>, req: Request<Vec<u8>>, r: RequestAsyncResponder) {
 impl Morning {
     /// Open the window on the newest review; `None` (with a notification)
     /// when the job has not made one yet.
-    pub fn open(
-        target: &EventLoopWindowTarget<UserEvent>,
-        proxy: &EventLoopProxy<UserEvent>,
-    ) -> Result<Option<Morning>> {
+    pub fn open(target: &EventLoopWindowTarget<UserEvent>, proxy: &EventLoopProxy<UserEvent>) -> Result<Option<Morning>> {
         let cfg = Config::load().unwrap_or_default();
         let Some((dir, review)) = review::latest(&cfg.drafts_root()) else {
-            macos::notify(
-                "Morning drafts",
-                "No drafts yet. Run `dji-offload nightly`, or `dji-offload install --nightly` to make them overnight.",
-            );
+            macos::notify("Morning drafts", "No drafts yet. Run `dji-offload nightly`, or `dji-offload install --nightly` to make them overnight.");
             return Ok(None);
         };
         let assets = review.assets();
         let page = review::render(&review, Mode::App);
-        let shared = Arc::new(Shared {
-            dir,
-            review,
-            assets,
-            page,
-        });
+        let shared = Arc::new(Shared { dir, review, assets, page });
         let window = WindowBuilder::new()
             .with_title("Morning drafts")
             .with_inner_size(LogicalSize::new(1100.0, 820.0))
@@ -143,9 +101,7 @@ impl Morning {
         let p = proxy.clone();
         let sh = shared.clone();
         let view = WebViewBuilder::new()
-            .with_asynchronous_custom_protocol(review::SCHEME.into(), move |_id, req, r| {
-                serve(&sh, req, r)
-            })
+            .with_asynchronous_custom_protocol(review::SCHEME.into(), move |_id, req, r| serve(&sh, req, r))
             .with_url(review::PAGE_URL)
             .with_devtools(cfg!(debug_assertions))
             .with_accept_first_mouse(true)
@@ -156,11 +112,7 @@ impl Morning {
             .context("opening the Morning drafts window")?;
         window.set_visible(true);
         window.set_focus();
-        Ok(Some(Morning {
-            shared,
-            window,
-            _view: view,
-        }))
+        Ok(Some(Morning { shared, window, _view: view }))
     }
 
     pub fn is(&self, id: tao::window::WindowId) -> bool {
@@ -178,10 +130,7 @@ impl Morning {
             taste::append(&path, &line)
         });
         if let Err(e) = result {
-            macos::notify(
-                "Morning drafts",
-                &format!("Could not save that vote: {e:#}"),
-            );
+            macos::notify("Morning drafts", &format!("Could not save that vote: {e:#}"));
         }
     }
 }

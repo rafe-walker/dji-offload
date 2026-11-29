@@ -79,19 +79,12 @@ impl Header {
                 continue;
             }
             let xml = String::from_utf8_lossy(data);
-            h.drone_info = h
-                .drone_info
-                .or_else(|| outer(&xml, "wpml:droneInfo").map(str::to_string));
-            h.payload_info = h
-                .payload_info
-                .or_else(|| outer(&xml, "wpml:payloadInfo").map(str::to_string));
+            h.drone_info = h.drone_info.or_else(|| outer(&xml, "wpml:droneInfo").map(str::to_string));
+            h.payload_info = h.payload_info.or_else(|| outer(&xml, "wpml:payloadInfo").map(str::to_string));
             if h.ns_version.is_none() {
                 for base in NS_BASES {
                     if let Some(i) = xml.find(base) {
-                        let v: String = xml[i + base.len()..]
-                            .chars()
-                            .take_while(|c| c.is_ascii_digit() || *c == '.')
-                            .collect();
+                        let v: String = xml[i + base.len()..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
                         if !v.is_empty() {
                             h.ns_version = Some(v);
                             break;
@@ -188,18 +181,12 @@ impl Xml {
     /// A copied block (e.g. droneInfo), re-indented to `depth`.
     fn block(&mut self, depth: usize, raw: &str) {
         let mut d = depth;
-        for l in raw
-            .replace("><", ">\n<")
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-        {
+        for l in raw.replace("><", ">\n<").lines().map(str::trim).filter(|l| !l.is_empty()) {
             if l.starts_with("</") {
                 d = d.saturating_sub(1);
             }
             self.line(d, l);
-            if l.starts_with('<') && !l.starts_with("</") && !l.contains("</") && !l.ends_with("/>")
-            {
+            if l.starts_with('<') && !l.starts_with("</") && !l.contains("</") && !l.ends_with("/>") {
                 d += 1;
             }
         }
@@ -216,11 +203,7 @@ pub fn num(x: f64, dp: usize) -> String {
     if s.contains('.') {
         s = s.trim_end_matches('0').trim_end_matches('.').to_string();
     }
-    if s == "-0" || s.is_empty() {
-        "0".to_string()
-    } else {
-        s
-    }
+    if s == "-0" || s.is_empty() { "0".to_string() } else { s }
 }
 
 /// DJI wants headings in -180..180, and a literal 0 once failed to load on the Mavic 4 Pro, so 0 becomes 1.
@@ -229,11 +212,7 @@ pub fn wpml_heading(compass: f64) -> f64 {
     if h > 180.0 {
         h -= 360.0;
     }
-    if h.abs() < 0.5 {
-        1.0
-    } else {
-        (h * 10.0).round() / 10.0
-    }
+    if h.abs() < 0.5 { 1.0 } else { (h * 10.0).round() / 10.0 }
 }
 
 /// DJI Fly's fixed-width form: longitude 9 places, latitude 8.
@@ -280,11 +259,7 @@ fn heading_param(x: &mut Xml, m: &Mission, w: &Wp, o: &Opts) {
     if o.poi_heading {
         x.leaf(5, "waypointHeadingMode", "towardPOI");
         x.leaf(5, "waypointHeadingAngle", 0);
-        x.leaf(
-            5,
-            "waypointPoiPoint",
-            format!("{:.6},{:.6},0.000000", m.target.0, m.target.1),
-        );
+        x.leaf(5, "waypointPoiPoint", format!("{:.6},{:.6},0.000000", m.target.0, m.target.1));
         x.leaf(5, "waypointHeadingAngleEnable", 0);
     } else {
         x.leaf(5, "waypointHeadingMode", "smoothTransition");
@@ -299,11 +274,7 @@ fn heading_param(x: &mut Xml, m: &Mission, w: &Wp, o: &Opts) {
 
 fn turn_mode(m: &Mission) -> &'static str {
     // DJI Fly wrote the Stop + Continuity form with damping 0 and curved lines.
-    if m.smooth {
-        "toPointAndPassWithContinuityCurvature"
-    } else {
-        "toPointAndStopWithContinuityCurvature"
-    }
+    if m.smooth { "toPointAndPassWithContinuityCurvature" } else { "toPointAndStopWithContinuityCurvature" }
 }
 
 /// Smooth routes round each corner a little; the damping distance is kept
@@ -315,23 +286,11 @@ fn damping(m: &Mission, i: usize, dist: &[f64]) -> f64 {
     let before = if i > 0 { dist[i - 1] } else { f64::MAX };
     let after = dist.get(i).copied().unwrap_or(f64::MAX);
     let d = before.min(after) / 3.0;
-    if d.is_finite() {
-        d.clamp(0.2, 5.0)
-    } else {
-        0.2
-    }
+    if d.is_finite() { d.clamp(0.2, 5.0) } else { 0.2 }
 }
 
 /// One `<wpml:actionGroup>` holding one action, shaped like DJI Fly's.
-fn action_group(
-    x: &mut Xml,
-    group_id: u32,
-    start: usize,
-    end: usize,
-    action_id: u32,
-    func: &str,
-    params: &[(&str, String)],
-) {
+fn action_group(x: &mut Xml, group_id: u32, start: usize, end: usize, action_id: u32, func: &str, params: &[(&str, String)]) {
     x.open(4, "wpml:actionGroup");
     x.leaf(5, "actionGroupId", group_id);
     x.leaf(5, "actionGroupStartIndex", start);
@@ -357,9 +316,7 @@ fn pitch_of(w: &Wp) -> String {
 }
 
 fn leg_lengths(m: &Mission) -> Vec<f64> {
-    let Some(first) = m.wps.first() else {
-        return Vec::new();
-    };
+    let Some(first) = m.wps.first() else { return Vec::new() };
     let k = first.lat.to_radians().cos();
     m.wps
         .windows(2)
@@ -458,23 +415,11 @@ pub fn build(m: &Mission, h: &Header, o: &Opts) -> (String, String) {
                 i + 1,
                 next_id(),
                 "gimbalEvenlyRotate",
-                &[
-                    ("gimbalPitchRotateAngle", pitch_of(&m.wps[i + 1])),
-                    ("gimbalRollRotateAngle", "0".into()),
-                    ("payloadPositionIndex", "0".into()),
-                ],
+                &[("gimbalPitchRotateAngle", pitch_of(&m.wps[i + 1])), ("gimbalRollRotateAngle", "0".into()), ("payloadPositionIndex", "0".into())],
             );
         }
         if let Some(a) = w.action {
-            action_group(
-                &mut l,
-                3,
-                i,
-                i,
-                next_id(),
-                a.func(),
-                &[("payloadPositionIndex", "0".into())],
-            );
+            action_group(&mut l, 3, i, i, next_id(), a.func(), &[("payloadPositionIndex", "0".into())]);
         }
         l.open(4, "wpml:waypointGimbalHeadingParam");
         l.leaf(5, "waypointGimbalPitchAngle", 0);
@@ -492,10 +437,7 @@ pub fn kmz(m: &Mission, h: &Header, o: &Opts) -> Result<Vec<u8>> {
     let (t, l) = build(m, h, o);
     check_balanced(&t).context("template.kml")?;
     check_balanced(&l).context("waylines.wpml")?;
-    Ok(zip::write(&[
-        ("wpmz/template.kml", t.as_bytes()),
-        ("wpmz/waylines.wpml", l.as_bytes()),
-    ]))
+    Ok(zip::write(&[("wpmz/template.kml", t.as_bytes()), ("wpmz/waylines.wpml", l.as_bytes())]))
 }
 
 // ---------------------------------------------------------------------------
@@ -527,9 +469,7 @@ pub struct Parsed {
 impl Parsed {
     /// Straight-line length through the points (3-D), metres.
     pub fn distance_m(&self) -> f64 {
-        let Some(first) = self.wps.first() else {
-            return 0.0;
-        };
+        let Some(first) = self.wps.first() else { return 0.0 };
         let k = first.lat.to_radians().cos();
         self.wps
             .windows(2)
@@ -546,60 +486,34 @@ impl Parsed {
 /// Read a waypoint KMZ (ours or DJI Fly's). Uses `waylines.wpml`, else `template.kml`.
 pub fn parse_kmz(bytes: &[u8]) -> Result<Parsed> {
     let files = zip::read(bytes)?;
-    let mut p = Parsed {
-        files: files.iter().map(|(n, _)| n.clone()).collect(),
-        ..Parsed::default()
-    };
-    let pick = |suffix: &str| {
-        files
-            .iter()
-            .find(|(n, _)| n.ends_with(suffix))
-            .map(|(_, d)| String::from_utf8_lossy(d).to_string())
-    };
-    let xml = pick("waylines.wpml")
-        .or_else(|| pick("template.kml"))
-        .context("the KMZ has neither wpmz/waylines.wpml nor wpmz/template.kml")?;
+    let mut p = Parsed { files: files.iter().map(|(n, _)| n.clone()).collect(), ..Parsed::default() };
+    let pick = |suffix: &str| files.iter().find(|(n, _)| n.ends_with(suffix)).map(|(_, d)| String::from_utf8_lossy(d).to_string());
+    let xml = pick("waylines.wpml").or_else(|| pick("template.kml")).context("the KMZ has neither wpmz/waylines.wpml nor wpmz/template.kml")?;
     check_balanced(&xml).context("the mission XML is damaged")?;
     p.drone_enum = tag(&xml, "wpml:droneEnumValue").map(str::to_string);
     p.payload_enum = tag(&xml, "wpml:payloadEnumValue").map(str::to_string);
     p.finish = tag(&xml, "wpml:finishAction").map(str::to_string);
-    p.height_mode = tag(&xml, "wpml:executeHeightMode")
-        .or_else(|| tag(&xml, "wpml:heightMode"))
-        .map(str::to_string);
+    p.height_mode = tag(&xml, "wpml:executeHeightMode").or_else(|| tag(&xml, "wpml:heightMode")).map(str::to_string);
     let mut tilts: Vec<(usize, f64)> = Vec::new();
     for b in blocks(&xml, "Placemark") {
         let c = tag(b, "coordinates").context("a waypoint has no coordinates")?;
         let mut it = c.split(',').map(|v| v.trim().parse::<f64>());
-        let (Some(Ok(lon)), Some(Ok(lat))) = (it.next(), it.next()) else {
-            bail!("bad coordinates `{c}`")
-        };
+        let (Some(Ok(lon)), Some(Ok(lat))) = (it.next(), it.next()) else { bail!("bad coordinates `{c}`") };
         let f = |name: &str| tag(b, name).and_then(|v| v.parse::<f64>().ok());
         p.wps.push(ParsedWp {
-            index: tag(b, "wpml:index")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(p.wps.len()),
+            index: tag(b, "wpml:index").and_then(|v| v.parse().ok()).unwrap_or(p.wps.len()),
             lon,
             lat,
-            height: f("wpml:executeHeight")
-                .or_else(|| f("wpml:height"))
-                .unwrap_or(0.0),
+            height: f("wpml:executeHeight").or_else(|| f("wpml:height")).unwrap_or(0.0),
             speed: f("wpml:waypointSpeed"),
             heading: f("wpml:waypointHeadingAngle"),
             pitch: f("wpml:waypointGimbalPitchAngle"),
-            actions: blocks(b, "wpml:actionActuatorFunc")
-                .into_iter()
-                .map(|a| a.trim().to_string())
-                .collect(),
+            actions: blocks(b, "wpml:actionActuatorFunc").into_iter().map(|a| a.trim().to_string()).collect(),
         });
         // DJI Fly sets the camera tilt with actions: `gimbalRotate` at its own point,
         // `gimbalEvenlyRotate` as the tilt reached at the END of its group.
         for g in blocks(b, "wpml:actionGroup") {
-            let (Some(func), Some(angle)) = (
-                tag(g, "wpml:actionActuatorFunc"),
-                tag(g, "wpml:gimbalPitchRotateAngle").and_then(|v| v.parse::<f64>().ok()),
-            ) else {
-                continue;
-            };
+            let (Some(func), Some(angle)) = (tag(g, "wpml:actionActuatorFunc"), tag(g, "wpml:gimbalPitchRotateAngle").and_then(|v| v.parse::<f64>().ok())) else { continue };
             let idx = |n: &str| tag(g, n).and_then(|v| v.parse::<usize>().ok());
             let at = match func {
                 "gimbalRotate" => idx("wpml:actionGroupStartIndex"),
@@ -618,6 +532,7 @@ pub fn parse_kmz(bytes: &[u8]) -> Result<Parsed> {
     }
     Ok(p)
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -647,11 +562,7 @@ mod tests {
     }
 
     fn opts() -> Opts {
-        Opts {
-            finish: Finish::Hover,
-            poi_heading: false,
-            now_ms: 1_800_000_000_000,
-        }
+        Opts { finish: Finish::Hover, poi_heading: false, now_ms: 1_800_000_000_000 }
     }
 
     /// Element tree as `depth name[sorted attribute names]`, in document order, values ignored.
@@ -701,18 +612,12 @@ mod tests {
     #[test]
     fn fixture_has_only_fictional_coordinates() {
         for x in [REF_TEMPLATE, REF_WAYLINES] {
-            assert!(
-                !x.contains("32.03") && !x.contains("109.96"),
-                "real coordinates in the fixture"
-            );
+            assert!(!x.contains("32.03") && !x.contains("109.96"), "real coordinates in the fixture");
         }
         for c in blocks(REF_WAYLINES, "coordinates") {
             let (lon, lat) = c.trim().split_once(',').unwrap();
             let (lon, lat): (f64, f64) = (lon.parse().unwrap(), lat.parse().unwrap());
-            assert!(
-                (lat - 31.91).abs() < 0.01 && (lon + 110.01).abs() < 0.01,
-                "{c}"
-            );
+            assert!((lat - 31.91).abs() < 0.01 && (lon + 110.01).abs() < 0.01, "{c}");
         }
     }
 
@@ -734,49 +639,25 @@ mod tests {
         o.finish = Finish::Rth;
         let (t, l) = build(&m, &Header::default(), &o);
         let first = |s: &str, n: &str| tag(s, n).map(str::to_string);
-        for name in [
-            "wpml:flyToWaylineMode",
-            "wpml:finishAction",
-            "wpml:exitOnRCLost",
-            "wpml:executeRCLostAction",
-            "wpml:droneEnumValue",
-            "wpml:droneSubEnumValue",
-        ] {
+        for name in ["wpml:flyToWaylineMode", "wpml:finishAction", "wpml:exitOnRCLost", "wpml:executeRCLostAction", "wpml:droneEnumValue", "wpml:droneSubEnumValue"] {
             assert_eq!(first(&l, name), first(REF_WAYLINES, name), "{name}");
             assert_eq!(first(&t, name), first(REF_TEMPLATE, name), "{name}");
         }
         assert_eq!(first(&t, "wpml:author").as_deref(), Some("fly"));
-        assert_eq!(
-            first(&l, "wpml:executeHeightMode"),
-            first(REF_WAYLINES, "wpml:executeHeightMode")
-        );
+        assert_eq!(first(&l, "wpml:executeHeightMode"), first(REF_WAYLINES, "wpml:executeHeightMode"));
         for s in [&t, &l] {
             assert!(s.contains("xmlns:wpml=\"http://www.uav.com/wpmz/1.0.2\""));
             assert!(!s.contains("payloadInfo"));
         }
         assert!(t.starts_with(REF_TEMPLATE.lines().next().unwrap()));
-        assert!(
-            !t.contains("Placemark"),
-            "DJI Fly keeps waypoints out of template.kml"
-        );
+        assert!(!t.contains("Placemark"), "DJI Fly keeps waypoints out of template.kml");
         // Coordinates: longitude 9 places, latitude 8, like the reference.
         let ours = blocks(&l, "coordinates")[0].trim().to_string();
         let theirs = blocks(REF_WAYLINES, "coordinates")[0].trim().to_string();
-        let places = |c: &str| {
-            c.split(',')
-                .map(|v| v.split('.').nth(1).unwrap().len())
-                .collect::<Vec<_>>()
-        };
+        let places = |c: &str| c.split(',').map(|v| v.split('.').nth(1).unwrap().len()).collect::<Vec<_>>();
         assert_eq!(places(&ours), places(&theirs));
         // Same literal numbers where the settings agree: stop at each point, 0 damping, curved lines.
-        for name in [
-            "wpml:waypointTurnMode",
-            "wpml:waypointTurnDampingDist",
-            "wpml:waypointPoiPoint",
-            "wpml:waypointHeadingPathMode",
-            "wpml:waypointHeadingPoiIndex",
-            "wpml:waypointGimbalPitchAngle",
-        ] {
+        for name in ["wpml:waypointTurnMode", "wpml:waypointTurnDampingDist", "wpml:waypointPoiPoint", "wpml:waypointHeadingPathMode", "wpml:waypointHeadingPoiIndex", "wpml:waypointGimbalPitchAngle"] {
             assert_eq!(first(&l, name), first(REF_WAYLINES, name), "{name}");
         }
     }
@@ -788,12 +669,7 @@ mod tests {
             w.pitch = -90.0;
         }
         let (_, l) = build(&m, &Header::default(), &opts());
-        let g = |s: &str| -> Vec<String> {
-            blocks(s, "wpml:actionGroup")
-                .iter()
-                .map(|b| format!("<g>{}", b.split_whitespace().collect::<String>()))
-                .collect()
-        };
+        let g = |s: &str| -> Vec<String> { blocks(s, "wpml:actionGroup").iter().map(|b| format!("<g>{}", b.split_whitespace().collect::<String>())).collect() };
         // Reference action groups are written with `-90`; ours with the same pitch are identical.
         assert_eq!(g(&l), g(REF_WAYLINES));
     }
@@ -804,17 +680,10 @@ mod tests {
         let bytes = kmz(&m, &Header::default(), &opts()).unwrap();
         let files = zip::read(&bytes).unwrap();
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(
-            names,
-            ["wpmz/template.kml", "wpmz/waylines.wpml"],
-            "two entries, no directory entry"
-        );
+        assert_eq!(names, ["wpmz/template.kml", "wpmz/waylines.wpml"], "two entries, no directory entry");
         for (n, d) in &files {
             let xml = String::from_utf8(d.clone()).unwrap();
-            assert!(
-                xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"),
-                "{n}"
-            );
+            assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"), "{n}");
             check_balanced(&xml).unwrap();
             for bad in ["NaN", "inf", "e-", "E-"] {
                 assert!(!xml.contains(bad), "{n} contains {bad}");
@@ -830,10 +699,7 @@ mod tests {
             assert!((a.lat - b.lat).abs() < 1e-7 && (a.lon - b.lon).abs() < 1e-7);
             assert!((a.height - b.alt_m).abs() < 0.01);
             assert!((a.speed.unwrap() - b.speed).abs() < 0.01);
-            assert!(
-                (a.pitch.unwrap() - b.pitch.clamp(-90.0, 35.0)).abs() < 0.06,
-                "tilt survives the action encoding"
-            );
+            assert!((a.pitch.unwrap() - b.pitch.clamp(-90.0, 35.0)).abs() < 0.06, "tilt survives the action encoding");
             assert!(a.heading.unwrap().is_finite());
         }
         assert!(p.distance_m() > 100.0);
@@ -841,10 +707,7 @@ mod tests {
 
     #[test]
     fn the_reference_mission_itself_parses() {
-        let z = zip::write(&[
-            ("wpmz/template.kml", REF_TEMPLATE.as_bytes()),
-            ("wpmz/waylines.wpml", REF_WAYLINES.as_bytes()),
-        ]);
+        let z = zip::write(&[("wpmz/template.kml", REF_TEMPLATE.as_bytes()), ("wpmz/waylines.wpml", REF_WAYLINES.as_bytes())]);
         let p = parse_kmz(&z).unwrap();
         assert_eq!(p.wps.len(), 17);
         assert_eq!(p.drone_enum.as_deref(), Some("68"));
@@ -880,45 +743,24 @@ mod tests {
         assert_eq!(wpml_heading(180.0), 180.0);
         for k in -720..=720 {
             let h = wpml_heading(f64::from(k) * 0.5);
-            assert!(
-                (-180.0..=180.0).contains(&h) && h.abs() >= 1.0 - 1e-9 || h.abs() >= 0.5,
-                "{k}: {h}"
-            );
+            assert!((-180.0..=180.0).contains(&h) && h.abs() >= 1.0 - 1e-9 || h.abs() >= 0.5, "{k}: {h}");
         }
     }
 
     #[test]
     fn our_actions_are_extra_groups_after_the_gimbal_ones() {
         let (_, l) = build(&mission(Kind::Orbit), &Header::default(), &opts());
-        assert_eq!(
-            l.matches("<wpml:actionActuatorFunc>startRecord<").count(),
-            1
-        );
+        assert_eq!(l.matches("<wpml:actionActuatorFunc>startRecord<").count(), 1);
         assert_eq!(l.matches("<wpml:actionActuatorFunc>stopRecord<").count(), 1);
-        assert_eq!(
-            l.matches("<wpml:actionActuatorFunc>gimbalRotate<").count(),
-            1,
-            "one absolute tilt, at the first point"
-        );
+        assert_eq!(l.matches("<wpml:actionActuatorFunc>gimbalRotate<").count(), 1, "one absolute tilt, at the first point");
         let n = blocks(&l, "Placemark").len();
-        assert_eq!(
-            l.matches("<wpml:actionActuatorFunc>gimbalEvenlyRotate<")
-                .count(),
-            n - 1
-        );
+        assert_eq!(l.matches("<wpml:actionActuatorFunc>gimbalEvenlyRotate<").count(), n - 1);
         // Action ids are 1, 2, 3, ... in file order.
-        let ids: Vec<u32> = blocks(&l, "wpml:actionId")
-            .iter()
-            .map(|v| v.parse().unwrap())
-            .collect();
+        let ids: Vec<u32> = blocks(&l, "wpml:actionId").iter().map(|v| v.parse().unwrap()).collect();
         assert_eq!(ids, (1..=ids.len() as u32).collect::<Vec<_>>());
         let (_, g) = build(&mission(Kind::Grid), &Header::default(), &opts());
         let n = blocks(&g, "Placemark").len();
-        assert_eq!(
-            g.matches("<wpml:actionActuatorFunc>takePhoto<").count(),
-            n,
-            "one photo per grid point"
-        );
+        assert_eq!(g.matches("<wpml:actionActuatorFunc>takePhoto<").count(), n, "one photo per grid point");
         assert!(g.contains("<wpml:useStraightLine>1<") && g.contains("toPointAndStop"));
         let mut m = mission(Kind::Grid);
         m.wps[0].action = Some(Action::TakePhoto);
@@ -933,10 +775,7 @@ mod tests {
         o.poi_heading = true;
         let (_, l) = build(&m, &Header::default(), &o);
         assert!(l.contains("<wpml:waypointHeadingMode>towardPOI<"));
-        assert!(l.contains(&format!(
-            "<wpml:waypointPoiPoint>{:.6},{:.6},0.000000<",
-            m.target.0, m.target.1
-        )));
+        assert!(l.contains(&format!("<wpml:waypointPoiPoint>{:.6},{:.6},0.000000<", m.target.0, m.target.1)));
         assert!(l.contains("<wpml:waypointHeadingAngleEnable>0<"));
     }
 
@@ -944,9 +783,7 @@ mod tests {
     fn without_a_template_the_mavic_4_pro_defaults_are_written() {
         let (t, l) = build(&mission(Kind::Orbit), &Header::default(), &opts());
         for s in [&t, &l] {
-            assert!(
-                s.contains("<wpml:droneEnumValue>68<") && s.contains("<wpml:droneSubEnumValue>0<")
-            );
+            assert!(s.contains("<wpml:droneEnumValue>68<") && s.contains("<wpml:droneSubEnumValue>0<"));
             assert!(s.contains("wpmz/1.0.2"));
         }
     }
@@ -961,19 +798,13 @@ mod tests {
         };
         let bytes = kmz(&m, &h, &opts()).unwrap();
         let p = parse_kmz(&bytes).unwrap();
-        assert_eq!(
-            (p.drone_enum.as_deref(), p.payload_enum.as_deref()),
-            (Some("99"), Some("88"))
-        );
+        assert_eq!((p.drone_enum.as_deref(), p.payload_enum.as_deref()), (Some("99"), Some("88")));
         let got = Header::from_template(&bytes).unwrap();
         assert_eq!(got.ns_version.as_deref(), Some("1.0.9"));
         assert!(got.drone_info.unwrap().contains("99") && got.payload_info.unwrap().contains("88"));
         // The older `www.dji.com` host is still read from templates.
         let old = zip::write(&[("wpmz/template.kml", b"<kml xmlns:wpml=\"http://www.dji.com/wpmz/1.0.6\"><wpml:droneInfo><wpml:droneEnumValue>7</wpml:droneEnumValue></wpml:droneInfo></kml>")]);
-        assert_eq!(
-            Header::from_template(&old).unwrap().ns_version.as_deref(),
-            Some("1.0.6")
-        );
+        assert_eq!(Header::from_template(&old).unwrap().ns_version.as_deref(), Some("1.0.6"));
         let junk = zip::write(&[("readme.txt", b"hello")]);
         assert!(Header::from_template(&junk).is_err());
     }

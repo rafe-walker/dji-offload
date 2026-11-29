@@ -28,23 +28,13 @@ pub struct Proj {
 
 impl Proj {
     pub fn new(lat0: f64, lon0: f64) -> Self {
-        Proj {
-            lat0,
-            lon0,
-            k: (lat0 * PI / 180.0).cos(),
-        }
+        Proj { lat0, lon0, k: (lat0 * PI / 180.0).cos() }
     }
     pub fn xy(&self, lon: f64, lat: f64) -> (f64, f64) {
-        (
-            (lon - self.lon0) * PI / 180.0 * R * self.k,
-            (lat - self.lat0) * PI / 180.0 * R,
-        )
+        ((lon - self.lon0) * PI / 180.0 * R * self.k, (lat - self.lat0) * PI / 180.0 * R)
     }
     pub fn lonlat(&self, x: f64, y: f64) -> (f64, f64) {
-        (
-            self.lon0 + x / (R * self.k) * 180.0 / PI,
-            self.lat0 + y / R * 180.0 / PI,
-        )
+        (self.lon0 + x / (R * self.k) * 180.0 / PI, self.lat0 + y / R * 180.0 / PI)
     }
 }
 
@@ -77,16 +67,7 @@ pub fn light(elev: f64) -> Option<&'static str> {
     }
 }
 
-const DIR8: [&str; 8] = [
-    "north",
-    "northeast",
-    "east",
-    "southeast",
-    "south",
-    "southwest",
-    "west",
-    "northwest",
-];
+const DIR8: [&str; 8] = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
 const DIR8_SHORT: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
 fn dir8(bearing: f64) -> usize {
@@ -120,11 +101,7 @@ fn contains(rings: &[Vec<(f64, f64)>], x: f64, y: f64) -> bool {
 fn seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len2 = dx * dx + dy * dy;
-    let t = if len2 == 0.0 {
-        0.0
-    } else {
-        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
-    };
+    let t = if len2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) };
     ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
 }
 
@@ -143,26 +120,14 @@ impl Site {
             return None;
         }
         let n = pts.len() as f64;
-        let (lon0, lat0) = pts
-            .iter()
-            .fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+        let (lon0, lat0) = pts.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
         let proj = Proj::new(lat0, lon0);
-        let rings: Vec<Vec<(f64, f64)>> = parcel
-            .iter()
-            .map(|r| r.iter().map(|&(x, y)| proj.xy(x, y)).collect())
-            .collect();
+        let rings: Vec<Vec<(f64, f64)>> = parcel.iter().map(|r| r.iter().map(|&(x, y)| proj.xy(x, y)).collect()).collect();
         let all: Vec<&(f64, f64)> = rings.iter().flatten().collect();
-        let bbox = all
-            .iter()
-            .fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |b, &&(x, y)| {
-                (b.0.min(x), b.1.max(x), b.2.min(y), b.3.max(y))
-            });
-        Some(Site {
-            proj,
-            rings,
-            bbox,
-            centre: ((bbox.0 + bbox.1) / 2.0, (bbox.2 + bbox.3) / 2.0),
-        })
+        let bbox = all.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |b, &&(x, y)| {
+            (b.0.min(x), b.1.max(x), b.2.min(y), b.3.max(y))
+        });
+        Some(Site { proj, rings, bbox, centre: ((bbox.0 + bbox.1) / 2.0, (bbox.2 + bbox.3) / 2.0) })
     }
 
     pub fn inside(&self, x: f64, y: f64) -> bool {
@@ -243,11 +208,7 @@ fn label_slug(label: &str) -> String {
         .join("-");
     let s: String = s.chars().take(24).collect();
     let s = s.trim_end_matches('-').to_string();
-    if s.is_empty() {
-        "main-building".into()
-    } else {
-        s
-    }
+    if s.is_empty() { "main-building".into() } else { s }
 }
 
 /// "2931 N GOLDEN RULE RD" -> "2931-N-Golden-Rule-Rd"; falls back to the APN.
@@ -284,16 +245,10 @@ pub fn describe(
     number: usize,
     prefix: &str,
 ) -> Described {
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_else(|| "jpg".into());
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "jpg".into());
     let pitch = shot.gimbal_pitch;
     let nadir = pitch.is_some_and(|p| p <= -75.0);
-    let utc = Local
-        .from_local_datetime(&taken)
-        .single()
-        .map(|t| t.with_timezone(&Utc));
+    let utc = Local.from_local_datetime(&taken).single().map(|t| t.with_timezone(&Utc));
     let (sun_elev, light) = match utc {
         Some(u) => {
             let (e, _) = sun(shot.lat, shot.lon, u);
@@ -329,11 +284,7 @@ pub fn describe(
                 slug_parts = vec![format!("aerial-of-{lslug}-from-{}", DIR8[from])];
                 short = Some(format!("Aerial of {label} · from {}", DIR8_SHORT[from]));
             }
-            position = if d < 15.0 {
-                format!("Taken over the {label}")
-            } else {
-                format!("Taken {:.0} m {} of the {label}", d, DIR8[from])
-            };
+            position = if d < 15.0 { format!("Taken over the {label}") } else { format!("Taken {:.0} m {} of the {label}", d, DIR8[from]) };
         }
         (None, Some(site)) => {
             let (x, y) = site.proj.xy(shot.lon, shot.lat);
@@ -350,10 +301,7 @@ pub fn describe(
                 } else {
                     let d = site.distance(x, y);
                     title = format!("Top-down, {} of the parcel", DIR8[from]);
-                    slug_parts = vec![format!(
-                        "top-down-{}-of-parcel",
-                        DIR8_SHORT[from].to_lowercase()
-                    )];
+                    slug_parts = vec![format!("top-down-{}-of-parcel", DIR8_SHORT[from].to_lowercase())];
                     position = format!("Taken {:.0} m {} of the parcel", d, DIR8[from]);
                     facing = d < 30.0;
                 }
@@ -383,16 +331,8 @@ pub fn describe(
             }
         }
         (None, None) => {
-            title = if nadir {
-                "Top-down aerial".into()
-            } else {
-                "Aerial view".into()
-            };
-            slug_parts = vec![if nadir {
-                "top-down".into()
-            } else {
-                "aerial".into()
-            }];
+            title = if nadir { "Top-down aerial".into() } else { "Aerial view".into() };
+            slug_parts = vec![if nadir { "top-down".into() } else { "aerial".into() }];
             if let (false, Some(l)) = (nadir, look) {
                 title += &format!(", looking {}", DIR8[l]);
                 slug_parts.push(format!("looking-{}", DIR8_SHORT[l].to_lowercase()));
@@ -523,13 +463,7 @@ mod tests {
 
     fn parcel() -> Vec<Ring> {
         // ~190 m square around 31.91, -110.01 (fictional)
-        vec![vec![
-            (-110.011, 31.909),
-            (-110.009, 31.909),
-            (-110.009, 31.911),
-            (-110.011, 31.911),
-            (-110.011, 31.909),
-        ]]
+        vec![vec![(-110.011, 31.909), (-110.009, 31.909), (-110.009, 31.911), (-110.011, 31.911), (-110.011, 31.909)]]
     }
 
     fn at(s: &str) -> NaiveDateTime {
@@ -539,22 +473,11 @@ mod tests {
     #[test]
     fn sun_position_is_sane() {
         // Equinox noon UTC at 0,0: sun near overhead.
-        let (e, _) = sun(
-            0.0,
-            0.0,
-            Utc.with_ymd_and_hms(2026, 3, 20, 12, 0, 0).unwrap(),
-        );
+        let (e, _) = sun(0.0, 0.0, Utc.with_ymd_and_hms(2026, 3, 20, 12, 0, 0).unwrap());
         assert!(e > 85.0, "{e}");
         // Southern Arizona, 2026-04-28 01:30 UTC (18:30 MST): low in the west-northwest.
-        let (e, az) = sun(
-            31.91,
-            -110.01,
-            Utc.with_ymd_and_hms(2026, 4, 29, 1, 30, 0).unwrap(),
-        );
-        assert!(
-            (0.0..10.0).contains(&e) && (280.0..300.0).contains(&az),
-            "{e} {az}"
-        );
+        let (e, az) = sun(31.91, -110.01, Utc.with_ymd_and_hms(2026, 4, 29, 1, 30, 0).unwrap());
+        assert!((0.0..10.0).contains(&e) && (280.0..300.0).contains(&az), "{e} {az}");
         assert_eq!(light(3.0), Some("golden hour"));
         assert_eq!(light(-3.0), Some("twilight"));
         assert_eq!(light(40.0), None);
@@ -564,132 +487,52 @@ mod tests {
     fn names_nadir_and_oblique_shots() {
         let site = Site::new(&parcel()).unwrap();
         // Straight down over the NW part of the parcel.
-        let d = describe(
-            "a.JPG".into(),
-            shot(31.9108, -110.0108, 60.0, -90.0, 0.0),
-            at("2026-04-28 12:00:00"),
-            Some(&site),
-            None,
-            7,
-            "100-Example-Rd",
-        );
+        let d = describe("a.JPG".into(), shot(31.9108, -110.0108, 60.0, -90.0, 0.0), at("2026-04-28 12:00:00"), Some(&site), None, 7, "100-Example-Rd");
         assert_eq!(d.title, "Top-down over the northwest corner");
-        assert!(
-            d.file_name
-                .starts_with("100-Example-Rd_007_top-down-northwest-corner."),
-            "{}",
-            d.file_name
-        );
+        assert!(d.file_name.starts_with("100-Example-Rd_007_top-down-northwest-corner."), "{}", d.file_name);
         assert!(d.facing_parcel);
         // From ~150 m south-west, looking north-east at the parcel.
-        let d = describe(
-            "b.JPG".into(),
-            shot(31.9077, -110.0125, 60.0, -25.0, 45.0),
-            at("2026-04-28 12:00:00"),
-            Some(&site),
-            None,
-            8,
-            "P",
-        );
+        let d = describe("b.JPG".into(), shot(31.9077, -110.0125, 60.0, -25.0, 45.0), at("2026-04-28 12:00:00"), Some(&site), None, 8, "P");
         assert_eq!(d.title, "Aerial from the southwest, looking northeast");
-        assert!(
-            d.file_name.contains("aerial-from-sw_looking-ne"),
-            "{}",
-            d.file_name
-        );
+        assert!(d.file_name.contains("aerial-from-sw_looking-ne"), "{}", d.file_name);
         assert!(d.facing_parcel);
         assert_eq!(d.short, "Aerial from SW · looking NE");
-        assert!(
-            d.position.contains("southwest of the parcel"),
-            "{}",
-            d.position
-        );
+        assert!(d.position.contains("southwest of the parcel"), "{}", d.position);
         assert!(!d.file_name.to_uppercase().contains("DJI"));
         // Looking away from the parcel.
-        let d = describe(
-            "c.JPG".into(),
-            shot(31.9077, -110.0125, 60.0, -25.0, 225.0),
-            at("2026-04-28 12:00:00"),
-            Some(&site),
-            None,
-            9,
-            "P",
-        );
+        let d = describe("c.JPG".into(), shot(31.9077, -110.0125, 60.0, -25.0, 225.0), at("2026-04-28 12:00:00"), Some(&site), None, 9, "P");
         assert!(!d.facing_parcel);
     }
 
     #[test]
     fn names_relative_to_a_chosen_target() {
         let site = Site::new(&parcel()).unwrap();
-        let house = Subject {
-            label: "house",
-            lat: 31.91,
-            lon: -110.01,
-        };
+        let house = Subject { label: "house", lat: 31.91, lon: -110.01 };
         // ~150 m southeast of the house, looking northwest at it, at golden hour.
-        let d = describe(
-            "a.JPG".into(),
-            shot(31.9090, -110.0089, 60.0, -20.0, 315.0),
-            at("2026-04-28 18:30:00"),
-            Some(&site),
-            Some(&house),
-            3,
-            "100-Example-Rd",
-        );
+        let d = describe("a.JPG".into(), shot(31.9090, -110.0089, 60.0, -20.0, 315.0), at("2026-04-28 18:30:00"), Some(&site), Some(&house), 3, "100-Example-Rd");
         assert_eq!(d.title, "Aerial of the house from the southeast");
-        assert!(
-            d.file_name
-                .starts_with("100-Example-Rd_003_aerial-of-house-from-southeast"),
-            "{}",
-            d.file_name
-        );
+        assert!(d.file_name.starts_with("100-Example-Rd_003_aerial-of-house-from-southeast"), "{}", d.file_name);
         assert_eq!(d.short, "Aerial of house · from SE");
-        assert!(
-            d.position.starts_with("Taken 1") && d.position.ends_with(" m southeast of the house"),
-            "{}",
-            d.position
-        );
+        assert!(d.position.starts_with("Taken 1") && d.position.ends_with(" m southeast of the house"), "{}", d.position);
         assert!(d.facing_parcel && !d.file_name.to_uppercase().contains("DJI"));
         // Straight down over it; a label with a compass word is left alone.
-        let barn = Subject {
-            label: "North Barn",
-            lat: 31.91,
-            lon: -110.01,
-        };
-        let d = describe(
-            "b.JPG".into(),
-            shot(31.91, -110.01, 60.0, -90.0, 0.0),
-            at("2026-04-28 12:00:00"),
-            Some(&site),
-            Some(&barn),
-            4,
-            "P",
-        );
+        let barn = Subject { label: "North Barn", lat: 31.91, lon: -110.01 };
+        let d = describe("b.JPG".into(), shot(31.91, -110.01, 60.0, -90.0, 0.0), at("2026-04-28 12:00:00"), Some(&site), Some(&barn), 4, "P");
         assert_eq!(d.title, "Top-down over the North Barn");
-        assert!(
-            d.file_name.starts_with("P_004_top-down-over-north-barn."),
-            "{}",
-            d.file_name
-        );
+        assert!(d.file_name.starts_with("P_004_top-down-over-north-barn."), "{}", d.file_name);
         assert_eq!(d.short, "Top-down · North Barn");
         assert_eq!(label_slug("  "), "main-building");
     }
 
     #[test]
     fn slugs_and_footprints() {
-        assert_eq!(
-            slug(Some("100  EXAMPLE RD"), Some("999-12-345A")),
-            "100-Example-Rd"
-        );
+        assert_eq!(slug(Some("100  EXAMPLE RD"), Some("999-12-345A")), "100-Example-Rd");
         assert_eq!(slug(None, Some("999-12-345A")), "APN-999-12-345A");
         let fp = footprint(&shot(31.91, -110.01, 100.0, -90.0, 0.0)).unwrap();
         let p = Proj::new(31.91, -110.01);
         let (x0, y0) = p.xy(fp[0].0, fp[0].1);
         let (x2, y2) = p.xy(fp[2].0, fp[2].1);
-        assert!(
-            ((x2 - x0).abs() - 150.0).abs() < 8.0 && ((y2 - y0).abs() - 100.0).abs() < 8.0,
-            "{x0} {x2} {y0} {y2}"
-        );
+        assert!(((x2 - x0).abs() - 150.0).abs() < 8.0 && ((y2 - y0).abs() - 100.0).abs() < 8.0, "{x0} {x2} {y0} {y2}");
         let g = gsd_cm(&shot(31.91, -110.01, 100.0, -90.0, 0.0)).unwrap();
         assert!((2.0..3.0).contains(&g), "{g}");
     }

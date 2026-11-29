@@ -35,8 +35,7 @@ fn description(lines: &[String]) -> String {
 }
 
 fn coord(lon: f64, lat: f64, alt: f64) -> Option<String> {
-    (lon.is_finite() && lat.is_finite() && alt.is_finite())
-        .then(|| format!("{lon:.7},{lat:.7},{alt:.1}"))
+    (lon.is_finite() && lat.is_finite() && alt.is_finite()).then(|| format!("{lon:.7},{lat:.7},{alt:.1}"))
 }
 
 fn shot_alt(s: &Shot) -> f64 {
@@ -84,10 +83,7 @@ pub fn write_kml(
         // Each ring is drawn as its own outline: rings are stored without
         // outer/hole roles and the fill is transparent, so this is exact.
         for r in rings {
-            let mut pts: Vec<String> = r
-                .iter()
-                .filter_map(|&(lon, lat)| coord(lon, lat, 0.0))
-                .collect();
+            let mut pts: Vec<String> = r.iter().filter_map(|&(lon, lat)| coord(lon, lat, 0.0)).collect();
             if pts.len() < 3 {
                 continue;
             }
@@ -106,9 +102,7 @@ pub fn write_kml(
 
     k.push_str("<Folder>\n<name>Camera positions</name>\n");
     for s in shots {
-        let Some(c) = coord(s.lon, s.lat, shot_alt(s)) else {
-            continue;
-        };
+        let Some(c) = coord(s.lon, s.lat, shot_alt(s)) else { continue };
         let mut d = Vec::new();
         match s.rel_alt_m {
             Some(a) => d.push(format!("Altitude: {a:.1} m above take-off")),
@@ -124,11 +118,7 @@ pub fn write_kml(
         if let Some(y) = s.gimbal_yaw {
             d.push(format!("Heading: {:.0}°", y.rem_euclid(360.0)));
         }
-        let mode = if s.rel_alt_m.is_some() {
-            "relativeToGround"
-        } else {
-            "clampToGround"
-        };
+        let mode = if s.rel_alt_m.is_some() { "relativeToGround" } else { "clampToGround" };
         let _ = writeln!(
             k,
             "<Placemark>\n<name>{}</name>\n<description>{}</description>\n<styleUrl>#camera</styleUrl>\n\
@@ -139,10 +129,7 @@ pub fn write_kml(
     }
     k.push_str("</Folder>\n");
 
-    let path: Vec<String> = shots
-        .iter()
-        .filter_map(|s| coord(s.lon, s.lat, shot_alt(s)))
-        .collect();
+    let path: Vec<String> = shots.iter().filter_map(|s| coord(s.lon, s.lat, shot_alt(s))).collect();
     if path.len() >= 2 {
         let _ = writeln!(
             k,
@@ -202,27 +189,14 @@ mod tests {
                 elements += 1;
             }
         }
-        if stack.is_empty() {
-            Ok(elements)
-        } else {
-            Err(format!("unclosed: {stack:?}"))
-        }
+        if stack.is_empty() { Ok(elements) } else { Err(format!("unclosed: {stack:?}")) }
     }
 
     #[test]
     fn kml_is_well_formed() {
         // Fictional parcel and shots near 31.91, -110.01.
-        let ring = vec![
-            (-110.011, 31.909),
-            (-110.009, 31.909),
-            (-110.009, 31.911),
-            (-110.011, 31.911),
-        ];
-        let parcels = vec![(
-            "999-12-345A".to_string(),
-            "100 Example Rd <test> & \"co\"".to_string(),
-            vec![ring.clone()],
-        )];
+        let ring = vec![(-110.011, 31.909), (-110.009, 31.909), (-110.009, 31.911), (-110.011, 31.911)];
+        let parcels = vec![("999-12-345A".to_string(), "100 Example Rd <test> & \"co\"".to_string(), vec![ring.clone()])];
         let shots = vec![
             shot("DJI_0001.JPG", 31.912, -110.010, Some(40.0), Some(-30.0)),
             shot("DJI_0002.JPG", 31.912, -110.0095, Some(41.5), Some(-30.0)),
@@ -242,18 +216,12 @@ mod tests {
         assert!(xml.contains("<name>Flight 1 &amp; &lt;2&gt;</name>"));
         assert!(xml.contains("<name>A&amp;B&lt;1&gt;.MP4</name>"));
         // HTML-escaped, then XML-escaped: shows literally in Google Earth.
-        assert!(
-            xml.contains("100 Example Rd &amp;lt;test&amp;gt; &amp;amp; &amp;quot;co&amp;quot;")
-        );
+        assert!(xml.contains("100 Example Rd &amp;lt;test&amp;gt; &amp;amp; &amp;quot;co&amp;quot;"));
         assert!(xml.contains("<LineString>"));
         assert!(xml.contains("-110.0100000,31.9120000,40.0 -110.0095000,31.9120000,41.5"));
         // Rings are closed.
         assert!(xml.contains("-110.0110000,31.9090000,0.0</coordinates>"));
-        assert!(
-            xml.contains("<description>Oblique: 3 shots"),
-            "{}",
-            cov.summary()
-        );
+        assert!(xml.contains("<description>Oblique: 3 shots"), "{}", cov.summary());
         assert!(!dir.path().join("flight.kml.partial").exists());
     }
 

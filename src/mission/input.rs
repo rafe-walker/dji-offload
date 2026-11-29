@@ -14,35 +14,18 @@ fn point(v: &Value) -> Option<(f64, f64)> {
 
 fn collect_geojson(v: &Value, out: &mut Vec<Ring>) {
     match v["type"].as_str() {
-        Some("FeatureCollection") => v["features"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .for_each(|f| collect_geojson(f, out)),
+        Some("FeatureCollection") => v["features"].as_array().into_iter().flatten().for_each(|f| collect_geojson(f, out)),
         Some("Feature") => collect_geojson(&v["geometry"], out),
-        Some("GeometryCollection") => v["geometries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .for_each(|g| collect_geojson(g, out)),
+        Some("GeometryCollection") => v["geometries"].as_array().into_iter().flatten().for_each(|g| collect_geojson(g, out)),
         Some("Polygon") => polygon(&v["coordinates"], out),
-        Some("MultiPolygon") => v["coordinates"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .for_each(|p| polygon(p, out)),
+        Some("MultiPolygon") => v["coordinates"].as_array().into_iter().flatten().for_each(|p| polygon(p, out)),
         _ => {}
     }
 }
 
 fn polygon(rings: &Value, out: &mut Vec<Ring>) {
     for r in rings.as_array().into_iter().flatten() {
-        let ring: Ring = r
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(point)
-            .collect();
+        let ring: Ring = r.as_array().into_iter().flatten().filter_map(point).collect();
         if ring.len() >= 3 {
             out.push(ring);
         }
@@ -50,8 +33,7 @@ fn polygon(rings: &Value, out: &mut Vec<Ring>) {
 }
 
 pub fn parse_geojson(text: &str) -> Result<Vec<Ring>> {
-    let v: Value =
-        serde_json::from_str(text).map_err(|e| anyhow::anyhow!("not valid GeoJSON: {e}"))?;
+    let v: Value = serde_json::from_str(text).map_err(|e| anyhow::anyhow!("not valid GeoJSON: {e}"))?;
     let mut out = Vec::new();
     collect_geojson(&v, &mut out);
     if out.is_empty() {
@@ -73,11 +55,7 @@ pub fn parse_kml(text: &str) -> Result<Vec<Ring>> {
                 .filter_map(|t| {
                     let mut it = t.split(',').map(|v| v.parse::<f64>());
                     match (it.next(), it.next()) {
-                        (Some(Ok(lon)), Some(Ok(lat)))
-                            if (-180.0..=180.0).contains(&lon) && (-90.0..=90.0).contains(&lat) =>
-                        {
-                            Some((lon, lat))
-                        }
+                        (Some(Ok(lon)), Some(Ok(lat))) if (-180.0..=180.0).contains(&lon) && (-90.0..=90.0).contains(&lat) => Some((lon, lat)),
                         _ => None,
                     }
                 })
@@ -95,31 +73,19 @@ pub fn parse_kml(text: &str) -> Result<Vec<Ring>> {
 
 pub fn parse_kmz(bytes: &[u8]) -> Result<Vec<Ring>> {
     let files = zip::read(bytes)?;
-    let Some((_, kml)) = files
-        .iter()
-        .find(|(n, _)| n.to_lowercase().ends_with(".kml"))
-    else {
-        bail!("the KMZ holds no .kml file")
-    };
+    let Some((_, kml)) = files.iter().find(|(n, _)| n.to_lowercase().ends_with(".kml")) else { bail!("the KMZ holds no .kml file") };
     parse_kml(&String::from_utf8_lossy(kml))
 }
 
 /// By file extension.
 pub fn load(path: &std::path::Path) -> Result<Vec<Ring>> {
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let bytes =
-        std::fs::read(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
     match ext.as_str() {
         "kml" => parse_kml(&String::from_utf8_lossy(&bytes)),
         "kmz" => parse_kmz(&bytes),
         "geojson" | "json" => parse_geojson(&String::from_utf8_lossy(&bytes)),
-        other => bail!(
-            "{}: expected a .kml, .kmz, .geojson or .json file, not .{other}",
-            path.display()
-        ),
+        other => bail!("{}: expected a .kml, .kmz, .geojson or .json file, not .{other}", path.display()),
     }
 }
 
@@ -138,10 +104,7 @@ mod tests {
         assert_eq!(parse_geojson(multi).unwrap().len(), 2);
         assert!(parse_geojson(r#"{"type":"Point","coordinates":[1,2]}"#).is_err());
         assert!(parse_geojson("nonsense").is_err());
-        assert!(
-            parse_geojson(r#"{"type":"Polygon","coordinates":[[[500,95],[1,1],[2,2]]]}"#).is_err(),
-            "out-of-range points are dropped"
-        );
+        assert!(parse_geojson(r#"{"type":"Polygon","coordinates":[[[500,95],[1,1],[2,2]]]}"#).is_err(), "out-of-range points are dropped");
     }
 
     #[test]

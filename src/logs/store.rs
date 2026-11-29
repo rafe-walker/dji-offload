@@ -61,15 +61,7 @@ impl<'a> Store<'a> {
     }
 
     pub fn has_log(&self, hash: &str) -> Result<bool> {
-        Ok(self
-            .db
-            .query_row(
-                "SELECT 1 FROM flight_logs WHERE hash=?1",
-                [hash],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some())
+        Ok(self.db.query_row("SELECT 1 FROM flight_logs WHERE hash=?1", [hash], |_| Ok(())).optional()?.is_some())
     }
 
     /// True if a log with this source name and size is already registered
@@ -77,11 +69,7 @@ impl<'a> Store<'a> {
     pub fn knows_name_size(&self, name: &str, size: u64) -> Result<bool> {
         Ok(self
             .db
-            .query_row(
-                "SELECT 1 FROM flight_logs WHERE name=?1 AND size=?2",
-                params![name, size as i64],
-                |_| Ok(()),
-            )
+            .query_row("SELECT 1 FROM flight_logs WHERE name=?1 AND size=?2", params![name, size as i64], |_| Ok(()))
             .optional()?
             .is_some())
     }
@@ -89,22 +77,13 @@ impl<'a> Store<'a> {
     pub fn add_log(&self, row: &LogRow) -> Result<()> {
         self.db.execute(
             "INSERT OR IGNORE INTO flight_logs VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                row.hash,
-                row.name,
-                row.size as i64,
-                row.source,
-                row.archived,
-                chrono::Local::now().to_rfc3339()
-            ],
+            params![row.hash, row.name, row.size as i64, row.source, row.archived, chrono::Local::now().to_rfc3339()],
         )?;
         Ok(())
     }
 
     pub fn logs(&self) -> Result<Vec<LogRow>> {
-        let mut st = self.db.prepare(
-            "SELECT hash, name, size, source, archived FROM flight_logs ORDER BY name, hash",
-        )?;
+        let mut st = self.db.prepare("SELECT hash, name, size, source, archived FROM flight_logs ORDER BY name, hash")?;
         let rows = st.query_map([], |r| {
             Ok(LogRow {
                 hash: r.get(0)?,
@@ -118,23 +97,14 @@ impl<'a> Store<'a> {
     }
 
     pub fn undecoded(&self) -> Result<Vec<LogRow>> {
-        let done: std::collections::HashSet<String> =
-            self.summaries()?.into_iter().map(|s| s.hash).collect();
-        Ok(self
-            .logs()?
-            .into_iter()
-            .filter(|l| !done.contains(&l.hash))
-            .collect())
+        let done: std::collections::HashSet<String> = self.summaries()?.into_iter().map(|s| s.hash).collect();
+        Ok(self.logs()?.into_iter().filter(|l| !done.contains(&l.hash)).collect())
     }
 
     pub fn save_summary(&self, s: &LogSummary) -> Result<()> {
         self.db.execute(
             "INSERT OR REPLACE INTO log_summary VALUES (?1, ?2, ?3)",
-            params![
-                s.hash,
-                serde_json::to_string(s)?,
-                chrono::Local::now().to_rfc3339()
-            ],
+            params![s.hash, serde_json::to_string(s)?, chrono::Local::now().to_rfc3339()],
         )?;
         Ok(())
     }

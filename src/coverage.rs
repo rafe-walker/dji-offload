@@ -66,18 +66,12 @@ pub(crate) fn valid_fix(lat: f64, lon: f64) -> Option<(f64, f64)> {
 
 fn read_photo(path: &Path, name: String) -> Option<Shot> {
     let mut head = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(XMP_SCAN_BYTES)
-        .read_to_end(&mut head)
-        .ok()?;
+    File::open(path).ok()?.take(XMP_SCAN_BYTES).read_to_end(&mut head).ok()?;
     let xmp = xmp_packet(&head).map(|p| String::from_utf8_lossy(p).into_owned());
     let x = |k: &str| xmp.as_deref().and_then(|p| xmp_number(p, k));
-    let ex = File::open(path).ok().and_then(|f| {
-        exif::Reader::new()
-            .read_from_container(&mut BufReader::new(f))
-            .ok()
-    });
+    let ex = File::open(path)
+        .ok()
+        .and_then(|f| exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok());
 
     let (lat, lon) = ex.as_ref().and_then(exif_gps).or_else(|| {
         let lon = x("drone-dji:GpsLongitude").or_else(|| x("drone-dji:GpsLongtitude"))?; // older DJI spelling
@@ -85,11 +79,7 @@ fn read_photo(path: &Path, name: String) -> Option<Shot> {
     })?;
 
     let uint = |tag| -> Option<u32> {
-        ex.as_ref()?
-            .get_field(tag, exif::In::PRIMARY)?
-            .value
-            .get_uint(0)
-            .filter(|v| *v > 0)
+        ex.as_ref()?.get_field(tag, exif::In::PRIMARY)?.value.get_uint(0).filter(|v| *v > 0)
     };
     let mut width = uint(exif::Tag::PixelXDimension).or_else(|| uint(exif::Tag::ImageWidth));
     let mut height = uint(exif::Tag::PixelYDimension).or_else(|| uint(exif::Tag::ImageLength));
@@ -114,22 +104,13 @@ fn read_photo(path: &Path, name: String) -> Option<Shot> {
 fn exif_gps(ex: &exif::Exif) -> Option<(f64, f64)> {
     let coord = |tag, reftag| -> Option<f64> {
         let f = ex.get_field(tag, exif::In::PRIMARY)?;
-        let exif::Value::Rational(ref v) = f.value else {
-            return None;
-        };
+        let exif::Value::Rational(ref v) = f.value else { return None };
         if v.len() < 3 {
             return None;
         }
         let deg = v[0].to_f64() + v[1].to_f64() / 60.0 + v[2].to_f64() / 3600.0;
-        let r = ex
-            .get_field(reftag, exif::In::PRIMARY)?
-            .display_value()
-            .to_string();
-        Some(if r.contains('S') || r.contains('W') {
-            -deg
-        } else {
-            deg
-        })
+        let r = ex.get_field(reftag, exif::In::PRIMARY)?.display_value().to_string();
+        Some(if r.contains('S') || r.contains('W') { -deg } else { deg })
     };
     valid_fix(
         coord(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef)?,
@@ -139,9 +120,7 @@ fn exif_gps(ex: &exif::Exif) -> Option<(f64, f64)> {
 
 fn exif_altitude(ex: &exif::Exif) -> Option<f64> {
     let f = ex.get_field(exif::Tag::GPSAltitude, exif::In::PRIMARY)?;
-    let exif::Value::Rational(ref v) = f.value else {
-        return None;
-    };
+    let exif::Value::Rational(ref v) = f.value else { return None };
     let alt = v.first()?.to_f64();
     let below = ex
         .get_field(exif::Tag::GPSAltitudeRef, exif::In::PRIMARY)
@@ -153,11 +132,7 @@ fn exif_altitude(ex: &exif::Exif) -> Option<f64> {
 /// Gimbal roll in degrees from a photo's XMP (`GimbalRollDegree`), if written.
 pub(crate) fn read_gimbal_roll(path: &Path) -> Option<f64> {
     let mut head = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(XMP_SCAN_BYTES)
-        .read_to_end(&mut head)
-        .ok()?;
+    File::open(path).ok()?.take(XMP_SCAN_BYTES).read_to_end(&mut head).ok()?;
     let xmp = String::from_utf8_lossy(xmp_packet(&head)?).into_owned();
     xmp_number(&xmp, "drone-dji:GimbalRollDegree").filter(|v| v.is_finite())
 }
@@ -210,13 +185,9 @@ fn xmp_value<'a>(packet: &'a str, key: &str) -> Option<&'a str> {
             }
             Some(c) if c.is_whitespace() => {
                 // Attribute: key = "value"
-                let Some(t) = rest.trim_start().strip_prefix('=') else {
-                    continue;
-                };
+                let Some(t) = rest.trim_start().strip_prefix('=') else { continue };
                 let t = t.trim_start();
-                let Some(q) = t.chars().next().filter(|q| *q == '"' || *q == '\'') else {
-                    continue;
-                };
+                let Some(q) = t.chars().next().filter(|q| *q == '"' || *q == '\'') else { continue };
                 let body = &t[1..];
                 let end = body.find(q)?;
                 return Some(body[..end].trim());
@@ -261,9 +232,7 @@ fn read_video(path: &Path, name: String) -> Option<Shot> {
 /// The first subtitle block (blank-line separated) with a non-zero fix.
 fn first_fix_block(path: &Path) -> Option<String> {
     let mut block = String::new();
-    let mut lines = BufReader::new(File::open(path).ok()?)
-        .lines()
-        .map_while(Result::ok);
+    let mut lines = BufReader::new(File::open(path).ok()?).lines().map_while(Result::ok);
     loop {
         let line = lines.next();
         let end = line.as_deref().is_none_or(|l| l.trim().is_empty());
@@ -272,10 +241,8 @@ fn first_fix_block(path: &Path) -> Option<String> {
             block.push('\n');
         }
         if end {
-            if let (Some(lat), Some(lon)) = (
-                srt_field(&block, "latitude"),
-                srt_field(&block, "longitude"),
-            ) && valid_fix(lat, lon).is_some()
+            if let (Some(lat), Some(lon)) = (srt_field(&block, "latitude"), srt_field(&block, "longitude"))
+                && valid_fix(lat, lon).is_some()
             {
                 return Some(block);
             }
@@ -292,11 +259,7 @@ pub(crate) fn srt_field(text: &str, key: &str) -> Option<f64> {
     while let Some(off) = text[from..].find(&pat) {
         let i = from + off;
         from = i + pat.len();
-        if text[..i]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_')
-        {
+        if text[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
             continue;
         }
         let num: String = text[from..]
@@ -343,8 +306,7 @@ const SIDE_NAMES: [&str; 4] = ["north", "east", "south", "west"];
 impl Coverage {
     /// One or two plain-English lines for `shoot-info.txt` and a notification.
     pub fn summary(&self) -> String {
-        let (sector_gaps, notes): (Vec<&String>, Vec<&String>) =
-            self.gaps.iter().partition(|g| !g.ends_with('.'));
+        let (sector_gaps, notes): (Vec<&String>, Vec<&String>) = self.gaps.iter().partition(|g| !g.ends_with('.'));
         let oblique_n: usize = self.sides.iter().sum();
         let mapping = || match self.covered_pct {
             Some(p) => {
@@ -368,9 +330,7 @@ impl Coverage {
             line
         };
         match self.kind {
-            Kind::Unknown => {
-                "Coverage could not be checked: no gimbal or altitude data.".to_string()
-            }
+            Kind::Unknown => "Coverage could not be checked: no gimbal or altitude data.".to_string(),
             Kind::Mapping => mapping(),
             Kind::Oblique => oblique(),
             Kind::Mixed => format!("{}\n{}", mapping(), oblique()),
@@ -384,11 +344,7 @@ impl Coverage {
 
 /// Never round a gap up to 100%.
 fn pct(p: f64) -> String {
-    if (99.5..100.0).contains(&p) {
-        "99".into()
-    } else {
-        format!("{p:.0}")
-    }
+    if (99.5..100.0).contains(&p) { "99".into() } else { format!("{p:.0}") }
 }
 
 const R_EARTH: f64 = 6_371_008.8;
@@ -421,12 +377,7 @@ pub(crate) struct Proj {
 impl Proj {
     pub(crate) fn new(lon0: f64, lat0: f64) -> Self {
         let ky = R_EARTH * std::f64::consts::PI / 180.0;
-        Proj {
-            lon0,
-            lat0,
-            kx: ky * lat0.to_radians().cos(),
-            ky,
-        }
+        Proj { lon0, lat0, kx: ky * lat0.to_radians().cos(), ky }
     }
     pub(crate) fn xy(&self, lon: f64, lat: f64) -> (f64, f64) {
         ((lon - self.lon0) * self.kx, (lat - self.lat0) * self.ky)
@@ -439,15 +390,8 @@ impl Proj {
 /// The 35 mm-equivalent focal length is defined on the 43.27 mm diagonal, so
 /// the equivalent frame is 36x24 mm for 3:2 images and 34.6x26.0 mm for 4:3.
 /// With no focal length the Mavic 4 Pro wide camera (28 mm, 3:2) is assumed.
-pub fn footprint_size(
-    rel_alt_m: f64,
-    focal_35mm: Option<f64>,
-    width: Option<u32>,
-    height: Option<u32>,
-) -> (f64, f64) {
-    let f = focal_35mm
-        .filter(|f| *f > 0.0)
-        .unwrap_or(DEFAULT_FOCAL_35MM);
+pub fn footprint_size(rel_alt_m: f64, focal_35mm: Option<f64>, width: Option<u32>, height: Option<u32>) -> (f64, f64) {
+    let f = focal_35mm.filter(|f| *f > 0.0).unwrap_or(DEFAULT_FOCAL_35MM);
     let (long_over_short, portrait) = match (width, height) {
         (Some(w), Some(h)) if w > 0 && h > 0 => (w.max(h) as f64 / w.min(h) as f64, h > w),
         _ => (DEFAULT_ASPECT, false),
@@ -455,11 +399,7 @@ pub fn footprint_size(
     let diag = (36.0f64 * 36.0 + 24.0 * 24.0).sqrt();
     let short = diag / (1.0 + long_over_short * long_over_short).sqrt();
     let long = short * long_over_short;
-    let (fw, fh) = if portrait {
-        (short, long)
-    } else {
-        (long, short)
-    };
+    let (fw, fh) = if portrait { (short, long) } else { (long, short) };
     // HFOV = 2 atan(fw / 2f), so the half-width on the ground is alt * fw / 2f.
     (rel_alt_m * fw / f, rel_alt_m * fh / f)
 }
@@ -504,19 +444,14 @@ impl Grid {
             n_inside: 0,
         };
         let mut inside = std::mem::take(&mut g.inside);
-        g.scan(rings, |row, a, b| {
-            inside[row * nx + a..row * nx + b].fill(true)
-        });
+        g.scan(rings, |row, a, b| inside[row * nx + a..row * nx + b].fill(true));
         g.n_inside = inside.iter().filter(|c| **c).count();
         g.inside = inside;
         (g.n_inside > 0).then_some(g)
     }
 
     fn centre_of(&self, i: usize, j: usize) -> (f64, f64) {
-        (
-            self.x0 + (i as f64 + 0.5) * self.cell,
-            self.y0 + (j as f64 + 0.5) * self.cell,
-        )
+        (self.x0 + (i as f64 + 0.5) * self.cell, self.y0 + (j as f64 + 0.5) * self.cell)
     }
 
     fn cell_at(&self, x: f64, y: f64) -> Option<usize> {
@@ -535,10 +470,7 @@ impl Grid {
             ry1 = ry1.max(y);
         }
         let to_row = |y: f64| ((y - self.y0) / self.cell - 0.5).clamp(0.0, self.ny as f64);
-        let (j0, j1) = (
-            to_row(ry0).floor() as usize,
-            (to_row(ry1).ceil() as usize + 1).min(self.ny),
-        );
+        let (j0, j1) = (to_row(ry0).floor() as usize, (to_row(ry1).ceil() as usize + 1).min(self.ny));
         let mut xs = Vec::new();
         for j in j0..j1 {
             let yc = self.y0 + (j as f64 + 0.5) * self.cell;
@@ -555,11 +487,7 @@ impl Grid {
             }
             xs.sort_by(f64::total_cmp);
             for pair in xs.as_chunks::<2>().0 {
-                let col = |x: f64| {
-                    ((x - self.x0) / self.cell - 0.5)
-                        .ceil()
-                        .clamp(0.0, self.nx as f64) as usize
-                };
+                let col = |x: f64| ((x - self.x0) / self.cell - 0.5).ceil().clamp(0.0, self.nx as f64) as usize;
                 let (a, b) = (col(pair[0]), col(pair[1]));
                 if a < b {
                     span(j, a, b);
@@ -602,13 +530,7 @@ fn is_video(s: &Shot) -> bool {
 /// with no gimbal data in their `.SRT` count as oblique. Unknown when nothing
 /// usable is left (no pitch, no altitude for a grid, or an empty outline).
 pub fn coverage(shots: &[Shot], parcel: &[Ring]) -> Coverage {
-    let unknown = Coverage {
-        kind: Kind::Unknown,
-        covered_pct: None,
-        gaps: vec![],
-        sides: [0; 4],
-        shots_used: 0,
-    };
+    let unknown = Coverage { kind: Kind::Unknown, covered_pct: None, gaps: vec![], sides: [0; 4], shots_used: 0 };
     let mut nadir: Vec<&Shot> = Vec::new();
     let mut oblique: Vec<&Shot> = Vec::new();
     for s in shots {
@@ -637,26 +559,15 @@ pub fn coverage(shots: &[Shot], parcel: &[Ring]) -> Coverage {
     if pts.is_empty() {
         return unknown;
     }
-    let (lo0, lo1, la0, la1) = pts.iter().fold(
-        (f64::MAX, f64::MIN, f64::MAX, f64::MIN),
-        |(a, b, c, d), &&(x, y)| (a.min(x), b.max(x), c.min(y), d.max(y)),
-    );
+    let (lo0, lo1, la0, la1) = pts.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |(a, b, c, d), &&(x, y)| {
+        (a.min(x), b.max(x), c.min(y), d.max(y))
+    });
     let proj = Proj::new((lo0 + lo1) / 2.0, (la0 + la1) / 2.0);
-    let rings: Vec<Vec<(f64, f64)>> = parcel
-        .iter()
-        .map(|r| r.iter().map(|&(lon, lat)| proj.xy(lon, lat)).collect())
-        .collect();
-    let Some(mut grid) = Grid::new(&rings) else {
-        return unknown;
-    };
+    let rings: Vec<Vec<(f64, f64)>> =
+        parcel.iter().map(|r| r.iter().map(|&(lon, lat)| proj.xy(lon, lat)).collect()).collect();
+    let Some(mut grid) = Grid::new(&rings) else { return unknown };
 
-    let mut out = Coverage {
-        kind: kind.clone(),
-        covered_pct: None,
-        gaps: vec![],
-        sides: [0; 4],
-        shots_used: 0,
-    };
+    let mut out = Coverage { kind: kind.clone(), covered_pct: None, gaps: vec![], sides: [0; 4], shots_used: 0 };
     if kind == Kind::Mapping {
         // A stray oblique or two in a grid flight is ignored.
         oblique.clear();
@@ -667,11 +578,7 @@ pub fn coverage(shots: &[Shot], parcel: &[Ring]) -> Coverage {
         out.gaps.extend(gaps);
         out.shots_used += used;
         if pct.is_none() {
-            kind = if kind == Kind::Mixed {
-                Kind::Oblique
-            } else {
-                Kind::Unknown
-            };
+            kind = if kind == Kind::Mixed { Kind::Oblique } else { Kind::Unknown };
         }
     }
     if matches!(kind, Kind::Oblique | Kind::Mixed) {
@@ -695,15 +602,10 @@ fn heading(deg: f64) -> (f64, f64) {
 
 fn mapping(nadir: &[&Shot], grid: &mut Grid, proj: &Proj) -> (Option<f64>, Vec<String>, usize) {
     let mut used = 0;
-    let (gx1, gy1) = (
-        grid.x0 + grid.nx as f64 * grid.cell,
-        grid.y0 + grid.ny as f64 * grid.cell,
-    );
+    let (gx1, gy1) = (grid.x0 + grid.nx as f64 * grid.cell, grid.y0 + grid.ny as f64 * grid.cell);
     let mut covered = std::mem::take(&mut grid.covered);
     for s in nadir {
-        let Some(alt) = s.rel_alt_m.filter(|a| a.is_finite() && *a > 1.0) else {
-            continue;
-        };
+        let Some(alt) = s.rel_alt_m.filter(|a| a.is_finite() && *a > 1.0) else { continue };
         let (w, h) = footprint_size(alt, s.focal_35mm, s.width, s.height);
         let (mut cx, mut cy) = proj.xy(s.lon, s.lat);
         let poly: Vec<(f64, f64)> = match s.gimbal_yaw.filter(|y| y.is_finite()) {
@@ -717,12 +619,7 @@ fn mapping(nadir: &[&Shot], grid: &mut Grid, proj: &Proj) -> (Option<f64>, Vec<S
                 cy += ay * ahead;
                 [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)]
                     .iter()
-                    .map(|(u, v)| {
-                        (
-                            cx + bx * u * w / 2.0 + ax * v * h / 2.0,
-                            cy + by * u * w / 2.0 + ay * v * h / 2.0,
-                        )
-                    })
+                    .map(|(u, v)| (cx + bx * u * w / 2.0 + ax * v * h / 2.0, cy + by * u * w / 2.0 + ay * v * h / 2.0))
                     .collect()
             }
             None => {
@@ -736,18 +633,15 @@ fn mapping(nadir: &[&Shot], grid: &mut Grid, proj: &Proj) -> (Option<f64>, Vec<S
                     .collect()
             }
         };
-        let (px0, px1, py0, py1) = poly.iter().fold(
-            (f64::MAX, f64::MIN, f64::MAX, f64::MIN),
-            |(a, b, c, d), &(x, y)| (a.min(x), b.max(x), c.min(y), d.max(y)),
-        );
+        let (px0, px1, py0, py1) = poly.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |(a, b, c, d), &(x, y)| {
+            (a.min(x), b.max(x), c.min(y), d.max(y))
+        });
         if px1 < grid.x0 || px0 > gx1 || py1 < grid.y0 || py0 > gy1 {
             continue;
         }
         used += 1;
         let nx = grid.nx;
-        grid.scan(std::slice::from_ref(&poly), |row, a, b| {
-            covered[row * nx + a..row * nx + b].fill(true)
-        });
+        grid.scan(std::slice::from_ref(&poly), |row, a, b| covered[row * nx + a..row * nx + b].fill(true));
     }
     grid.covered = covered;
     if used == 0 {
@@ -803,9 +697,7 @@ fn side_counts(oblique: &[&Shot], grid: &Grid, proj: &Proj) -> ([usize; 4], Vec<
         if let Some(yaw) = s.gimbal_yaw.filter(|y| y.is_finite()) {
             let down = -s.gimbal_pitch.unwrap_or(0.0);
             let reach = match s.rel_alt_m {
-                Some(alt) if alt > 0.0 && down > 0.5 => {
-                    (alt / down.to_radians().tan()).min(LOOK_AT_MAX_M)
-                }
+                Some(alt) if alt > 0.0 && down > 0.5 => (alt / down.to_radians().tan()).min(LOOK_AT_MAX_M),
                 _ => LOOK_AT_MAX_M,
             };
             let (hx, hy) = heading(yaw);
@@ -829,9 +721,7 @@ fn side_counts(oblique: &[&Shot], grid: &Grid, proj: &Proj) -> ([usize; 4], Vec<
         }
     }
     if aimed >= 4 && away * 2 > aimed {
-        gaps.push(format!(
-            "Most shots ({away} of {aimed}) point away from the parcel."
-        ));
+        gaps.push(format!("Most shots ({away} of {aimed}) point away from the parcel."));
     }
     (sides, gaps)
 }
@@ -881,10 +771,7 @@ impl VideoCoverage {
     /// "N/E/W", or "" when no side qualifies.
     pub fn side_letters(&self) -> String {
         let l = ["N", "E", "S", "W"];
-        let v: Vec<&str> = (0..4)
-            .filter(|&i| self.sides_filmed()[i])
-            .map(|i| l[i])
-            .collect();
+        let v: Vec<&str> = (0..4).filter(|&i| self.sides_filmed()[i]).map(|i| l[i]).collect();
         v.join("/")
     }
 
@@ -928,24 +815,15 @@ pub fn video_coverage(points: &[TrackPoint], parcel: &[Ring]) -> Option<VideoCov
     if pts.is_empty() {
         return None;
     }
-    let (lo0, lo1, la0, la1) = pts.iter().fold(
-        (f64::MAX, f64::MIN, f64::MAX, f64::MIN),
-        |(a, b, c, d), &&(x, y)| (a.min(x), b.max(x), c.min(y), d.max(y)),
-    );
+    let (lo0, lo1, la0, la1) = pts.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |(a, b, c, d), &&(x, y)| {
+        (a.min(x), b.max(x), c.min(y), d.max(y))
+    });
     let proj = Proj::new((lo0 + lo1) / 2.0, (la0 + la1) / 2.0);
-    let rings: Vec<Vec<(f64, f64)>> = parcel
-        .iter()
-        .map(|r| r.iter().map(|&(lon, lat)| proj.xy(lon, lat)).collect())
-        .collect();
+    let rings: Vec<Vec<(f64, f64)>> =
+        parcel.iter().map(|r| r.iter().map(|&(lon, lat)| proj.xy(lon, lat)).collect()).collect();
     let grid = Grid::new(&rings)?;
     let (ox, oy) = grid.centroid();
-    let with_heading = !points.is_empty()
-        && points
-            .iter()
-            .filter(|p| p.yaw.is_some_and(f64::is_finite))
-            .count()
-            * 2
-            > points.len();
+    let with_heading = !points.is_empty() && points.iter().filter(|p| p.yaw.is_some_and(f64::is_finite)).count() * 2 > points.len();
     let mut out = VideoCoverage {
         side_samples: [0; 4],
         over_samples: 0,
@@ -968,9 +846,7 @@ pub fn video_coverage(points: &[TrackPoint], parcel: &[Ring]) -> Option<VideoCov
         if with_heading && let Some(yaw) = p.yaw.filter(|y| y.is_finite()) {
             let down = -p.pitch.unwrap_or(0.0);
             let reach = match p.rel_alt_m {
-                Some(alt) if alt > 0.0 && down > 0.5 => {
-                    (alt / down.to_radians().tan()).min(LOOK_AT_MAX_M)
-                }
+                Some(alt) if alt > 0.0 && down > 0.5 => (alt / down.to_radians().tan()).min(LOOK_AT_MAX_M),
                 _ => LOOK_AT_MAX_M,
             };
             let (hx, hy) = heading(yaw);
@@ -1007,12 +883,7 @@ mod tests {
     /// Square parcel of `side` metres centred on the test site, as (lon, lat).
     fn square(side: f64) -> Vec<Ring> {
         let h = side / 2.0;
-        vec![
-            [(-h, -h), (h, -h), (h, h), (-h, h), (-h, -h)]
-                .iter()
-                .map(|&(x, y)| ll(x, y))
-                .collect(),
-        ]
+        vec![[(-h, -h), (h, -h), (h, h), (-h, h), (-h, -h)].iter().map(|&(x, y)| ll(x, y)).collect()]
     }
 
     fn shot(x: f64, y: f64, alt: f64, pitch: f64, yaw: f64) -> Shot {
@@ -1089,20 +960,12 @@ mod tests {
 
         // Flight yaw stands in for a missing gimbal yaw.
         let p2 = dir.path().join("b.jpg");
-        std::fs::write(
-            &p2,
-            jpeg_with_xmp(&xmp.replace("GimbalYawDegree>", "Other>")),
-        )
-        .unwrap();
+        std::fs::write(&p2, jpeg_with_xmp(&xmp.replace("GimbalYawDegree>", "Other>"))).unwrap();
         assert_eq!(read_shot(&p2).unwrap().gimbal_yaw, Some(12.5));
 
         // No fix anywhere: no shot.
         let p3 = dir.path().join("c.JPG");
-        std::fs::write(
-            &p3,
-            jpeg_with_xmp("<x:xmpmeta drone-dji:RelativeAltitude=\"+1\"/>"),
-        )
-        .unwrap();
+        std::fs::write(&p3, jpeg_with_xmp("<x:xmpmeta drone-dji:RelativeAltitude=\"+1\"/>")).unwrap();
         assert!(read_shot(&p3).is_none());
     }
 
@@ -1137,21 +1000,12 @@ mod tests {
     #[test]
     fn nadir_footprint() {
         let (w, h) = footprint_size(100.0, Some(24.0), Some(6000), Some(4000));
-        assert!(
-            (w - 150.0).abs() < 0.01 && (h - 100.0).abs() < 0.01,
-            "{w} x {h}"
-        );
+        assert!((w - 150.0).abs() < 0.01 && (h - 100.0).abs() < 0.01, "{w} x {h}");
         let (w, h) = footprint_size(100.0, Some(24.0), Some(4000), Some(6000));
-        assert!(
-            (w - 100.0).abs() < 0.01 && (h - 150.0).abs() < 0.01,
-            "portrait {w} x {h}"
-        );
+        assert!((w - 100.0).abs() < 0.01 && (h - 150.0).abs() < 0.01, "portrait {w} x {h}");
         // 4:3 keeps the diagonal: 34.6 x 26.0 mm equivalent frame.
         let (w, h) = footprint_size(100.0, Some(24.0), Some(4000), Some(3000));
-        assert!(
-            (w - 144.2).abs() < 0.1 && (h - 108.2).abs() < 0.1,
-            "4:3 {w} x {h}"
-        );
+        assert!((w - 144.2).abs() < 0.1 && (h - 108.2).abs() < 0.1, "4:3 {w} x {h}");
         // Default lens: Mavic 4 Pro wide, 28 mm 3:2.
         let (w, h) = footprint_size(100.0, None, None, None);
         assert!((w - 128.57).abs() < 0.01 && (h - 85.71).abs() < 0.01);
@@ -1164,23 +1018,14 @@ mod tests {
         assert_eq!(full.kind, Kind::Mapping);
         assert!(full.covered_pct.unwrap() > 99.9, "{full:?}");
         assert!(!full.has_gaps(), "{full:?}");
-        assert!(
-            full.summary()
-                .starts_with("Mapping: 100% of the parcel covered"),
-            "{}",
-            full.summary()
-        );
+        assert!(full.summary().starts_with("Mapping: 100% of the parcel covered"), "{}", full.summary());
 
         let holed = coverage(&grid_flight(200.0, |x, y| x > 30.0 && y > 30.0), &parcel);
         assert_eq!(holed.kind, Kind::Mapping);
         let p = holed.covered_pct.unwrap(); // 35 x 50 m of 200 x 200 m missing
         assert!((95.0..96.5).contains(&p), "{holed:?}");
         assert_eq!(holed.gaps, vec!["NE corner".to_string()]);
-        assert!(
-            holed.summary().contains("Not covered: NE corner."),
-            "{}",
-            holed.summary()
-        );
+        assert!(holed.summary().contains("Not covered: NE corner."), "{}", holed.summary());
     }
 
     #[test]
@@ -1202,42 +1047,24 @@ mod tests {
     fn oblique_sides() {
         let parcel = square(60.0);
         // Orbit at 80 m out, camera aimed at the centre, nothing from the west.
-        let shots: Vec<Shot> = [
-            (0.0, 80.0, 180.0),
-            (5.0, 80.0, 180.0),
-            (80.0, 0.0, 270.0),
-            (0.0, -80.0, 0.0),
-        ]
-        .iter()
-        .map(|&(x, y, yaw)| shot(x, y, 40.0, -25.0, yaw))
-        .collect();
+        let shots: Vec<Shot> = [(0.0, 80.0, 180.0), (5.0, 80.0, 180.0), (80.0, 0.0, 270.0), (0.0, -80.0, 0.0)]
+            .iter()
+            .map(|&(x, y, yaw)| shot(x, y, 40.0, -25.0, yaw))
+            .collect();
         let c = coverage(&shots, &parcel);
         assert_eq!(c.kind, Kind::Oblique);
         assert_eq!(c.sides, [2, 1, 1, 0]);
         assert_eq!(c.gaps, vec!["No shots from the west side.".to_string()]);
         assert_eq!(c.shots_used, 4);
-        assert!(
-            c.summary().contains("N 2, E 1, S 1, W 0"),
-            "{}",
-            c.summary()
-        );
+        assert!(c.summary().contains("N 2, E 1, S 1, W 0"), "{}", c.summary());
 
         // Same positions, camera turned away from the parcel.
-        let away: Vec<Shot> = shots
-            .iter()
-            .cloned()
-            .map(|mut s| {
-                s.gimbal_yaw = s.gimbal_yaw.map(|y| y + 180.0);
-                s
-            })
-            .collect();
+        let away: Vec<Shot> = shots.iter().cloned().map(|mut s| {
+            s.gimbal_yaw = s.gimbal_yaw.map(|y| y + 180.0);
+            s
+        }).collect();
         let c = coverage(&away, &parcel);
-        assert!(
-            c.gaps
-                .iter()
-                .any(|g| g.starts_with("Most shots (4 of 4) point away")),
-            "{c:?}"
-        );
+        assert!(c.gaps.iter().any(|g| g.starts_with("Most shots (4 of 4) point away")), "{c:?}");
 
         // Far away (2 km): nothing counts.
         let c = coverage(&[shot(2000.0, 0.0, 40.0, -20.0, 270.0)], &parcel);
@@ -1250,12 +1077,7 @@ mod tests {
         let parcel = square(200.0);
         let mut shots = grid_flight(200.0, |_, _| false);
         let n_grid = shots.len();
-        for (x, y, yaw) in [
-            (0.0, 150.0, 180.0),
-            (150.0, 0.0, 270.0),
-            (0.0, -150.0, 0.0),
-            (-150.0, 0.0, 90.0),
-        ] {
+        for (x, y, yaw) in [(0.0, 150.0, 180.0), (150.0, 0.0, 270.0), (0.0, -150.0, 0.0), (-150.0, 0.0, 90.0)] {
             for _ in 0..n_grid / 3 {
                 shots.push(shot(x, y, 50.0, -20.0, yaw));
             }
@@ -1273,13 +1095,10 @@ mod tests {
         assert!(!c.has_gaps());
 
         // Nadir grid with no altitude at all is Unknown too.
-        let no_alt: Vec<Shot> = grid_flight(200.0, |_, _| false)
-            .into_iter()
-            .map(|mut s| {
-                s.rel_alt_m = None;
-                s
-            })
-            .collect();
+        let no_alt: Vec<Shot> = grid_flight(200.0, |_, _| false).into_iter().map(|mut s| {
+            s.rel_alt_m = None;
+            s
+        }).collect();
         assert_eq!(coverage(&no_alt, &parcel).kind, Kind::Unknown);
         assert_eq!(coverage(&shots, &[]).kind, Kind::Unknown);
     }
@@ -1291,13 +1110,7 @@ mod tests {
         let mut shots = Vec::new();
         for j in 0..20 {
             for i in 0..30 {
-                shots.push(shot(
-                    -400.0 + i as f64 * 28.0,
-                    -400.0 + j as f64 * 42.0,
-                    100.0,
-                    -90.0,
-                    90.0,
-                ));
+                shots.push(shot(-400.0 + i as f64 * 28.0, -400.0 + j as f64 * 42.0, 100.0, -90.0, 90.0));
             }
         }
         let t = std::time::Instant::now();

@@ -29,11 +29,7 @@ pub const EXIFTOOL_HINT: &str = "exiftool is not installed, so GPS and heading a
 /// `12.4`, `0:12.4`, `1:03`, `1:02:03.5` -> seconds.
 pub fn parse_time(s: &str) -> Result<f64> {
     let s = s.trim();
-    let bad = || {
-        anyhow::anyhow!(
-            "`{s}` is not a time; use seconds (12.4), M:SS (1:03) or H:MM:SS (1:02:03.5)"
-        )
-    };
+    let bad = || anyhow::anyhow!("`{s}` is not a time; use seconds (12.4), M:SS (1:03) or H:MM:SS (1:02:03.5)");
     if s.is_empty() {
         return Err(bad());
     }
@@ -43,11 +39,7 @@ pub fn parse_time(s: &str) -> Result<f64> {
     }
     let (last, head) = parts.split_last().ok_or_else(bad)?;
     let secs: f64 = last.parse().map_err(|_| bad())?;
-    if !secs.is_finite()
-        || secs < 0.0
-        || last.starts_with(['+', '-'])
-        || (!head.is_empty() && secs >= 60.0)
-    {
+    if !secs.is_finite() || secs < 0.0 || last.starts_with(['+', '-']) || (!head.is_empty() && secs >= 60.0) {
         return Err(bad());
     }
     let mut total = secs;
@@ -112,15 +104,8 @@ pub struct StillMeta {
 
 /// Telemetry for the frame at `t`: position, height and time from the SRT;
 /// pitch and heading from the SRT if it has them, else from the flight log.
-pub fn meta_for(
-    frame: Option<&SrtFrame>,
-    logs: Option<&LogLookup>,
-    utc_offset_min: i32,
-) -> StillMeta {
-    let mut m = StillMeta {
-        utc_offset_min,
-        ..Default::default()
-    };
+pub fn meta_for(frame: Option<&SrtFrame>, logs: Option<&LogLookup>, utc_offset_min: i32) -> StillMeta {
+    let mut m = StillMeta { utc_offset_min, ..Default::default() };
     let Some(f) = frame else { return m };
     m.lat = f.lat;
     m.lon = f.lon;
@@ -159,10 +144,7 @@ pub enum ColorPlan {
 }
 
 fn squash(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase()
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase()
 }
 
 pub fn is_dlog_m(color_md: &str) -> bool {
@@ -177,9 +159,7 @@ pub fn is_hlg(color_md: &str) -> bool {
 /// when it came from `--lut` (applied even when the colour mode is unknown).
 pub fn plan_color(color_md: Option<&str>, lut: Option<&Path>, explicit: bool) -> ColorPlan {
     match color_md.map(str::trim).filter(|c| !c.is_empty()) {
-        Some(c) if is_dlog_m(c) => lut
-            .map(|p| ColorPlan::Apply(p.to_path_buf()))
-            .unwrap_or(ColorPlan::DlogMNoLut),
+        Some(c) if is_dlog_m(c) => lut.map(|p| ColorPlan::Apply(p.to_path_buf())).unwrap_or(ColorPlan::DlogMNoLut),
         Some(c) if is_hlg(c) => ColorPlan::Hlg,
         Some(c) if squash(c).starts_with("dlog") => ColorPlan::DlogOther,
         Some(_) => ColorPlan::Standard,
@@ -201,17 +181,8 @@ pub(crate) fn filter_quote(path: &Path) -> String {
 /// decodes up to the frame), the first video stream only, one frame, JPEG
 /// quality 2 at full resolution.
 pub fn ffmpeg_args(clip: &Path, t: f64, out: &Path, lut: Option<&Path>) -> Vec<String> {
-    let mut a: Vec<String> = [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-y",
-        "-ss",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
+    let mut a: Vec<String> =
+        ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss"].iter().map(|s| s.to_string()).collect();
     a.push(format!("{t:.3}"));
     a.push("-i".into());
     a.push(clip.to_string_lossy().into_owned());
@@ -244,12 +215,7 @@ pub fn exif_args(m: &StillMeta, file: &Path) -> Vec<String> {
 /// As [`exif_args`]. `neutral` (for stills that go to a client) writes only
 /// standard EXIF/GPS tags: no maker XMP namespace and no software name.
 /// `description` goes into ImageDescription (where the frame came from).
-pub fn exif_args_with(
-    m: &StillMeta,
-    file: &Path,
-    neutral: bool,
-    description: Option<&str>,
-) -> Vec<String> {
+pub fn exif_args_with(m: &StillMeta, file: &Path, neutral: bool, description: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut tag = |k: &str, v: String| a.push(format!("-{k}={v}"));
     if let (Some(lat), Some(lon)) = (m.lat, m.lon) {
@@ -267,10 +233,7 @@ pub fn exif_args_with(
         tag("XMP-drone-dji:RelativeAltitude", format!("{rel:.3}"));
     }
     if let Some(t) = m.local_time {
-        tag(
-            "DateTimeOriginal",
-            t.format("%Y:%m:%d %H:%M:%S").to_string(),
-        );
+        tag("DateTimeOriginal", t.format("%Y:%m:%d %H:%M:%S").to_string());
         tag("CreateDate", t.format("%Y:%m:%d %H:%M:%S").to_string());
         tag("SubSecTimeOriginal", t.format("%3f").to_string());
         tag("OffsetTimeOriginal", signed_offset(m.utc_offset_min));
@@ -278,19 +241,13 @@ pub fn exif_args_with(
     if let Some(h) = m.camera_heading {
         tag("GPSImgDirection", format!("{:.1}", h.rem_euclid(360.0)));
         tag("GPSImgDirectionRef", "T".into());
-        tag(
-            "XMP-drone-dji:GimbalYawDegree",
-            format!("{:.1}", wrap180(h)),
-        );
+        tag("XMP-drone-dji:GimbalYawDegree", format!("{:.1}", wrap180(h)));
     }
     if let Some(p) = m.gimbal_pitch {
         tag("XMP-drone-dji:GimbalPitchDegree", format!("{p:.1}"));
     }
     if let Some(y) = m.flight_yaw {
-        tag(
-            "XMP-drone-dji:FlightYawDegree",
-            format!("{:.1}", wrap180(y)),
-        );
+        tag("XMP-drone-dji:FlightYawDegree", format!("{:.1}", wrap180(y)));
     }
     if neutral {
         a.retain(|x| !x.starts_with("-XMP-drone-dji:"));
@@ -313,10 +270,7 @@ pub fn exif_args_with(
 
 /// `<clipstem>_t0012.4.jpg`.
 pub fn still_name(clip: &Path, t: f64) -> String {
-    let stem = clip
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "clip".into());
+    let stem = clip.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "clip".into());
     format!("{stem}_t{t:06.1}.jpg")
 }
 
@@ -328,9 +282,7 @@ pub fn find_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 /// `ffmpeg`/`exiftool` on `PATH`, then Homebrew's two prefixes (launchd and
 /// menu-bar processes have a short `PATH`).
 pub fn find_tool(name: &str) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
     find_in(name, &dirs)
 }
@@ -377,21 +329,13 @@ pub fn run_with(o: &Opts, cfg: &Config, done: &mut dyn FnMut(&Path, &str)) -> Re
     if frames.is_empty() {
         eprintln!("note: no .SRT next to the clip, so there is no GPS, time or colour mode to use");
     }
-    let secs = video::probe(&o.clip)
-        .secs
-        .or_else(|| frames.last().map(|f| f.end_ms as f64 / 1000.0));
-    let logs = LogLookup::open(
-        &crate::logs::Paths::from_config(cfg).decoded_dir(),
-        cfg.log_utc_offset_minutes,
-    );
+    let secs = video::probe(&o.clip).secs.or_else(|| frames.last().map(|f| f.end_ms as f64 / 1000.0));
+    let logs = LogLookup::open(&crate::logs::Paths::from_config(cfg).decoded_dir(), cfg.log_utc_offset_minutes);
     let logs = (!logs.is_empty()).then_some(logs);
 
     // The LUT: --lut wins over the `dlogm-lut` setting.
     let explicit = o.lut.is_some();
-    let lut_path = o
-        .lut
-        .clone()
-        .or_else(|| (!cfg.dlogm_lut.is_empty()).then(|| PathBuf::from(&cfg.dlogm_lut)));
+    let lut_path = o.lut.clone().or_else(|| (!cfg.dlogm_lut.is_empty()).then(|| PathBuf::from(&cfg.dlogm_lut)));
     let lut = lut_path.as_deref().filter(|p| {
         let ok = p.is_file();
         if !ok {
@@ -400,12 +344,7 @@ pub fn run_with(o: &Opts, cfg: &Config, done: &mut dyn FnMut(&Path, &str)) -> Re
         ok
     });
 
-    let out_dir = o.out.clone().unwrap_or_else(|| {
-        o.clip
-            .parent()
-            .map(|p| p.join("Stills"))
-            .unwrap_or_else(|| PathBuf::from("Stills"))
-    });
+    let out_dir = o.out.clone().unwrap_or_else(|| o.clip.parent().map(|p| p.join("Stills")).unwrap_or_else(|| PathBuf::from("Stills")));
     std::fs::create_dir_all(&out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
 
     let mut failed = 0;
@@ -422,9 +361,7 @@ pub fn run_with(o: &Opts, cfg: &Config, done: &mut dyn FnMut(&Path, &str)) -> Re
         if frame.is_none() && !frames.is_empty() {
             eprintln!("note: no telemetry for {t:.1} s");
         }
-        let color_md = frame
-            .and_then(|f| f.color_md.as_deref())
-            .or_else(|| frames.iter().find_map(|f| f.color_md.as_deref()));
+        let color_md = frame.and_then(|f| f.color_md.as_deref()).or_else(|| frames.iter().find_map(|f| f.color_md.as_deref()));
         let plan = plan_color(color_md, lut, explicit);
         if !warned_colour {
             warned_colour = true;
@@ -433,32 +370,17 @@ pub fn run_with(o: &Opts, cfg: &Config, done: &mut dyn FnMut(&Path, &str)) -> Re
                     "warning: this clip is D-Log M, so stills come out flat. Download DJI's official D-Log M to Rec.709 .cube \
                      and set it with `dji-offload set dlogm-lut /path/to/file.cube` (or pass --lut)."
                 ),
-                ColorPlan::DlogOther => eprintln!(
-                    "warning: this clip is D-Log (not D-Log M); the D-Log M LUT does not fit, so stills are exported flat"
-                ),
-                ColorPlan::Hlg => eprintln!(
-                    "warning: this clip is HLG; stills are exported as-is and will look flat or wrong on a normal screen"
-                ),
-                ColorPlan::Standard if explicit => eprintln!(
-                    "note: --lut ignored; the clip's colour mode is {}",
-                    color_md.unwrap_or("standard")
-                ),
+                ColorPlan::DlogOther => eprintln!("warning: this clip is D-Log (not D-Log M); the D-Log M LUT does not fit, so stills are exported flat"),
+                ColorPlan::Hlg => eprintln!("warning: this clip is HLG; stills are exported as-is and will look flat or wrong on a normal screen"),
+                ColorPlan::Standard if explicit => eprintln!("note: --lut ignored; the clip's colour mode is {}", color_md.unwrap_or("standard")),
                 ColorPlan::Unknown if frames.is_empty() || color_md.is_none() => {
-                    eprintln!(
-                        "note: the colour mode is unknown (no color_md in the SRT); exported as-is"
-                    )
+                    eprintln!("note: the colour mode is unknown (no color_md in the SRT); exported as-is")
                 }
                 _ => {}
             }
         }
-        if let Some(s) = frame
-            .and_then(|f| f.shutter_s)
-            .filter(|s| *s > SOFT_SHUTTER_S)
-        {
-            eprintln!(
-                "note: {t:.1} s was shot at 1/{:.0} s; a moving subject may be soft",
-                1.0 / s
-            );
+        if let Some(s) = frame.and_then(|f| f.shutter_s).filter(|s| *s > SOFT_SHUTTER_S) {
+            eprintln!("note: {t:.1} s was shot at 1/{:.0} s; a moving subject may be soft", 1.0 / s);
         }
         let applied = match &plan {
             ColorPlan::Apply(p) => Some(p.as_path()),
@@ -466,10 +388,7 @@ pub fn run_with(o: &Opts, cfg: &Config, done: &mut dyn FnMut(&Path, &str)) -> Re
         };
 
         let out = out_dir.join(still_name(&o.clip, t));
-        let res = Command::new(&ffmpeg)
-            .args(ffmpeg_args(&o.clip, t, &out, applied))
-            .output()
-            .context("running ffmpeg")?;
+        let res = Command::new(&ffmpeg).args(ffmpeg_args(&o.clip, t, &out, applied)).output().context("running ffmpeg")?;
         if !res.status.success() || !out.is_file() {
             eprintln!("failed {t:.1} s: ffmpeg: {}", tail(&res.stderr));
             failed += 1;
@@ -491,19 +410,12 @@ pub fn run_with(o: &Opts, cfg: &Config, done: &mut dyn FnMut(&Path, &str)) -> Re
             notes.push("no GPS".into());
         }
         if meta.camera_heading.is_none() {
-            notes.push(
-                "no heading/gimbal (no matching decoded flight log; run `dji-offload logs run`)"
-                    .into(),
-            );
+            notes.push("no heading/gimbal (no matching decoded flight log; run `dji-offload logs run`)".into());
         }
         if applied.is_some() {
             notes.push("D-Log M LUT applied".into());
         }
-        let extra = if notes.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", notes.join(", "))
-        };
+        let extra = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
         done(&out, &extra);
         written.push(out);
     }
@@ -550,20 +462,11 @@ mod tests {
         assert_eq!(parse_time(" 1:02:03.5 ").unwrap(), 3723.5);
         assert_eq!(parse_time("0").unwrap(), 0.0);
         assert_eq!(parse_time("75:00").unwrap(), 4500.0);
-        for bad in [
-            "", "abc", "-1", "1:75", "1:2:3:4", "1:-5", "+3", "1::2", "nan", "inf", "1:75:00",
-            "1:2:3x",
-        ] {
+        for bad in ["", "abc", "-1", "1:75", "1:2:3:4", "1:-5", "+3", "1::2", "nan", "inf", "1:75:00", "1:2:3x"] {
             assert!(parse_time(bad).is_err(), "{bad}");
         }
-        assert_eq!(
-            parse_times(&["0:12.4,1:03".into()]).unwrap(),
-            vec![12.4, 63.0]
-        );
-        assert_eq!(
-            parse_times(&["5".into(), "6,7".into()]).unwrap(),
-            vec![5.0, 6.0, 7.0]
-        );
+        assert_eq!(parse_times(&["0:12.4,1:03".into()]).unwrap(), vec![12.4, 63.0]);
+        assert_eq!(parse_times(&["5".into(), "6,7".into()]).unwrap(), vec![5.0, 6.0, 7.0]);
         assert!(parse_times(&["5,".into()]).is_err());
         assert!(parse_times(&[]).is_err());
     }
@@ -585,18 +488,13 @@ mod tests {
 
     #[test]
     fn srt_text_fields_and_odd_forms() {
-        let b =
-            "x\n[color_md : D-Log M] [shutter: 1/50] [fnum: 280] [gb_yaw: 10.0 gb_pitch: -30.5]\n";
-        let f =
-            video::parse_srt_frames(&format!("1\n00:00:00,000 --> 00:00:00,033\n{b}"))[0].clone();
+        let b = "x\n[color_md : D-Log M] [shutter: 1/50] [fnum: 280] [gb_yaw: 10.0 gb_pitch: -30.5]\n";
+        let f = video::parse_srt_frames(&format!("1\n00:00:00,000 --> 00:00:00,033\n{b}"))[0].clone();
         assert_eq!(f.color_md.as_deref(), Some("D-Log M"));
         assert_eq!(f.shutter_s, Some(0.02));
         assert_eq!(f.fnum, Some(2.8));
         assert_eq!((f.gimbal_yaw, f.gimbal_pitch), (Some(10.0), Some(-30.5)));
-        assert_eq!(
-            video::srt_text("[color_md: dlog_m focal_len: 24]", "color_md").as_deref(),
-            Some("dlog_m")
-        );
+        assert_eq!(video::srt_text("[color_md: dlog_m focal_len: 24]", "color_md").as_deref(), Some("dlog_m"));
         assert_eq!(video::srt_text("[xcolor_md: a]", "color_md"), None);
     }
 
@@ -622,23 +520,9 @@ mod tests {
         let frames = srt();
         let f = frame_at(&frames, 0.5).unwrap();
         // flight log covering the clip: 2026-11-28 15:41:32 local = 22:41:32 UTC
-        let utc0 = NaiveDateTime::parse_from_str("2026-11-28 22:41:30", "%Y-%m-%d %H:%M:%S")
-            .unwrap()
-            .and_utc()
-            .timestamp() as f64;
-        let rows: Vec<String> = (0..80)
-            .map(|i| {
-                format!(
-                    "{:.1},31.91,-110.01,10,1,90,0,0,0,0,{:.2},-35.0,270.0,265.0",
-                    i as f64 / 10.0,
-                    utc0 + i as f64 / 10.0
-                )
-            })
-            .collect();
-        let csv = format!(
-            "t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n{}\n",
-            rows.join("\n")
-        );
+        let utc0 = NaiveDateTime::parse_from_str("2026-11-28 22:41:30", "%Y-%m-%d %H:%M:%S").unwrap().and_utc().timestamp() as f64;
+        let rows: Vec<String> = (0..80).map(|i| format!("{:.1},31.91,-110.01,10,1,90,0,0,0,0,{:.2},-35.0,270.0,265.0", i as f64 / 10.0, utc0 + i as f64 / 10.0)).collect();
+        let csv = format!("t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n{}\n", rows.join("\n"));
         let logs = LogLookup::from_tracks(vec![LogTrack::from_csv(&csv).unwrap()], -420);
         let m = meta_for(Some(f), Some(&logs), -420);
         assert_eq!((m.lat, m.lon), (Some(31.91), Some(-110.01)));
@@ -654,60 +538,29 @@ mod tests {
         g.gimbal_pitch = Some(-10.0);
         g.gimbal_yaw = Some(45.0);
         let m = meta_for(Some(&g), Some(&logs), -420);
-        assert_eq!(
-            (m.gimbal_pitch, m.camera_heading),
-            (Some(-10.0), Some(45.0))
-        );
-        assert_eq!(
-            meta_for(None, Some(&logs), -420),
-            StillMeta {
-                utc_offset_min: -420,
-                ..Default::default()
-            }
-        );
+        assert_eq!((m.gimbal_pitch, m.camera_heading), (Some(-10.0), Some(45.0)));
+        assert_eq!(meta_for(None, Some(&logs), -420), StillMeta { utc_offset_min: -420, ..Default::default() });
     }
 
     #[test]
     fn color_decisions() {
         let lut = Path::new("/luts/dlogm.cube");
         for md in ["dlog_m", "D-Log M", "d-log m", "DLOGM", "D_Log_M"] {
-            assert_eq!(
-                plan_color(Some(md), Some(lut), false),
-                ColorPlan::Apply(lut.into()),
-                "{md}"
-            );
-            assert_eq!(
-                plan_color(Some(md), None, false),
-                ColorPlan::DlogMNoLut,
-                "{md}"
-            );
+            assert_eq!(plan_color(Some(md), Some(lut), false), ColorPlan::Apply(lut.into()), "{md}");
+            assert_eq!(plan_color(Some(md), None, false), ColorPlan::DlogMNoLut, "{md}");
         }
         assert_eq!(plan_color(Some("hlg"), Some(lut), true), ColorPlan::Hlg);
         assert_eq!(plan_color(Some("HLG"), None, false), ColorPlan::Hlg);
-        assert_eq!(
-            plan_color(Some("d_log"), Some(lut), false),
-            ColorPlan::DlogOther
-        );
-        assert_eq!(
-            plan_color(Some("default"), Some(lut), true),
-            ColorPlan::Standard
-        );
-        assert_eq!(
-            plan_color(None, Some(lut), true),
-            ColorPlan::Apply(lut.into())
-        );
+        assert_eq!(plan_color(Some("d_log"), Some(lut), false), ColorPlan::DlogOther);
+        assert_eq!(plan_color(Some("default"), Some(lut), true), ColorPlan::Standard);
+        assert_eq!(plan_color(None, Some(lut), true), ColorPlan::Apply(lut.into()));
         assert_eq!(plan_color(None, Some(lut), false), ColorPlan::Unknown);
         assert_eq!(plan_color(Some(" "), None, false), ColorPlan::Unknown);
     }
 
     #[test]
     fn ffmpeg_command_line() {
-        let a = ffmpeg_args(
-            Path::new("/clips/DJI_0001.MP4"),
-            12.4,
-            Path::new("/out/a.jpg"),
-            None,
-        );
+        let a = ffmpeg_args(Path::new("/clips/DJI_0001.MP4"), 12.4, Path::new("/out/a.jpg"), None);
         let at = |k: &str| a.iter().position(|x| x == k).unwrap();
         // -ss comes before -i (fast seek that stays frame accurate when decoding)
         assert!(at("-ss") < at("-i"));
@@ -717,12 +570,7 @@ mod tests {
         assert_eq!(a[at("-q:v") + 1], "2");
         assert_eq!(a.last().unwrap(), "/out/a.jpg");
         assert!(!a.contains(&"-vf".to_string()));
-        let a = ffmpeg_args(
-            Path::new("c.MP4"),
-            0.0,
-            Path::new("o.jpg"),
-            Some(Path::new("/my luts/D-Log M's.cube")),
-        );
+        let a = ffmpeg_args(Path::new("c.MP4"), 0.0, Path::new("o.jpg"), Some(Path::new("/my luts/D-Log M's.cube")));
         let vf = &a[a.iter().position(|x| x == "-vf").unwrap() + 1];
         assert_eq!(vf, "lut3d=file='/my luts/D-Log M'\\''s.cube'");
     }
@@ -734,11 +582,7 @@ mod tests {
             lon: Some(-110.01),
             abs_alt_m: Some(1559.013),
             rel_alt_m: Some(119.855),
-            local_time: NaiveDateTime::parse_from_str(
-                "2026-11-28 15:41:32.743",
-                "%Y-%m-%d %H:%M:%S%.f",
-            )
-            .ok(),
+            local_time: NaiveDateTime::parse_from_str("2026-11-28 15:41:32.743", "%Y-%m-%d %H:%M:%S%.f").ok(),
             utc_offset_min: -420,
             camera_heading: Some(270.0),
             gimbal_pitch: Some(-35.0),
@@ -765,75 +609,29 @@ mod tests {
             assert!(a.contains(&want.to_string()), "missing {want} in {a:?}");
         }
         assert_eq!(a.last().unwrap(), "/out/a.jpg");
-        assert!(
-            !a.iter().any(|x| x.contains("Make") || x.contains("Model")),
-            "{a:?}"
-        );
+        assert!(!a.iter().any(|x| x.contains("Make") || x.contains("Model")), "{a:?}");
         // nothing known: nothing to write
         assert!(exif_args(&StillMeta::default(), Path::new("a.jpg")).is_empty());
         // southern/eastern hemispheres and below sea level
-        let s = StillMeta {
-            lat: Some(-33.5),
-            lon: Some(151.2),
-            abs_alt_m: Some(-3.0),
-            ..Default::default()
-        };
+        let s = StillMeta { lat: Some(-33.5), lon: Some(151.2), abs_alt_m: Some(-3.0), ..Default::default() };
         let a = exif_args(&s, Path::new("a.jpg"));
-        assert!(
-            a.contains(&"-GPSLatitudeRef=S".to_string())
-                && a.contains(&"-GPSLongitudeRef=E".to_string())
-        );
-        assert!(
-            a.contains(&"-GPSAltitudeRef=1".to_string())
-                && a.contains(&"-GPSAltitude=3.000".to_string())
-        );
+        assert!(a.contains(&"-GPSLatitudeRef=S".to_string()) && a.contains(&"-GPSLongitudeRef=E".to_string()));
+        assert!(a.contains(&"-GPSAltitudeRef=1".to_string()) && a.contains(&"-GPSAltitude=3.000".to_string()));
         assert_eq!(signed_offset(330), "+05:30");
         // for a client: standard tags only, plus where the frame came from
-        let a = exif_args_with(
-            &m,
-            Path::new("/out/a.jpg"),
-            true,
-            Some("Frame 4346 of video 0143 at 01:12.43"),
-        );
-        assert!(
-            a.contains(&"-GPSImgDirection=270.0".to_string())
-                && a.contains(&"-GPSLatitude=31.9100000".to_string())
-        );
+        let a = exif_args_with(&m, Path::new("/out/a.jpg"), true, Some("Frame 4346 of video 0143 at 01:12.43"));
+        assert!(a.contains(&"-GPSImgDirection=270.0".to_string()) && a.contains(&"-GPSLatitude=31.9100000".to_string()));
         assert!(a.contains(&"-ImageDescription=Frame 4346 of video 0143 at 01:12.43".to_string()));
-        assert!(
-            !a.iter().any(|x| x.to_lowercase().contains("dji")
-                || x.contains("Make")
-                || x.contains("Model")
-                || x.contains("Software")),
-            "{a:?}"
-        );
+        assert!(!a.iter().any(|x| x.to_lowercase().contains("dji") || x.contains("Make") || x.contains("Model") || x.contains("Software")), "{a:?}");
         // a description alone is still written
-        let a = exif_args_with(
-            &StillMeta::default(),
-            Path::new("a.jpg"),
-            true,
-            Some("Frame 1"),
-        );
-        assert_eq!(
-            a,
-            vec![
-                "-overwrite_original",
-                "-q",
-                "-ImageDescription=Frame 1",
-                "a.jpg"
-            ]
-        );
-        assert!(
-            exif_args_with(&StillMeta::default(), Path::new("a.jpg"), true, Some(" ")).is_empty()
-        );
+        let a = exif_args_with(&StillMeta::default(), Path::new("a.jpg"), true, Some("Frame 1"));
+        assert_eq!(a, vec!["-overwrite_original", "-q", "-ImageDescription=Frame 1", "a.jpg"]);
+        assert!(exif_args_with(&StillMeta::default(), Path::new("a.jpg"), true, Some(" ")).is_empty());
     }
 
     #[test]
     fn names_and_tool_lookup() {
-        assert_eq!(
-            still_name(Path::new("/c/DJI_20261128154132_0001_D.MP4"), 12.4),
-            "DJI_20261128154132_0001_D_t0012.4.jpg"
-        );
+        assert_eq!(still_name(Path::new("/c/DJI_20261128154132_0001_D.MP4"), 12.4), "DJI_20261128154132_0001_D_t0012.4.jpg");
         assert_eq!(still_name(Path::new("a.MP4"), 63.0), "a_t0063.0.jpg");
         let d = tempfile::tempdir().unwrap();
         let e = tempfile::tempdir().unwrap();

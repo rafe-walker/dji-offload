@@ -16,8 +16,7 @@ use serde_json::Value;
 /// Cochise County Assessor parcels (tax info layer), updated by the county.
 pub const PARCELS_URL: &str = "https://services6.arcgis.com/Yxem0VOcqSy8T6TE/arcgis/rest/services/Cad_Parcel_TaxInfo/FeatureServer/0";
 /// Arizona incorporated city/town boundaries (AZ Dept. of Revenue via ADEQ).
-pub const CITIES_URL: &str =
-    "https://services.arcgis.com/SzoH1oFM2apCSkx3/ArcGIS/rest/services/CITIES_AGOL/FeatureServer/0";
+pub const CITIES_URL: &str = "https://services.arcgis.com/SzoH1oFM2apCSkx3/ArcGIS/rest/services/CITIES_AGOL/FeatureServer/0";
 
 pub(crate) const PAGE: usize = 2000;
 
@@ -62,11 +61,7 @@ impl Place {
 /// Cochise APNs come back as `99912345A`; the county writes them `999-12-345A`.
 pub fn format_apn(raw: &str) -> String {
     let s = raw.trim();
-    if s.len() < 6
-        || !s
-            .get(..5)
-            .is_some_and(|h| h.chars().all(|c| c.is_ascii_digit()))
-    {
+    if s.len() < 6 || !s.get(..5).is_some_and(|h| h.chars().all(|c| c.is_ascii_digit())) {
         return s.to_string();
     }
     format!("{}-{}-{}", &s[..3], &s[3..5], &s[5..])
@@ -108,17 +103,10 @@ pub(crate) fn rings_of(geom: &Value) -> Vec<Ring> {
     };
     let coords = &geom["coordinates"];
     match geom["type"].as_str() {
-        Some("Polygon") => coords
-            .as_array()
-            .map(|rs| rs.iter().map(ring).collect())
-            .unwrap_or_default(),
+        Some("Polygon") => coords.as_array().map(|rs| rs.iter().map(ring).collect()).unwrap_or_default(),
         Some("MultiPolygon") => coords
             .as_array()
-            .map(|ps| {
-                ps.iter()
-                    .flat_map(|p| p.as_array().into_iter().flatten().map(ring))
-                    .collect()
-            })
+            .map(|ps| ps.iter().flat_map(|p| p.as_array().into_iter().flatten().map(ring)).collect())
             .unwrap_or_default(),
         _ => vec![],
     }
@@ -140,13 +128,8 @@ pub(crate) fn encode(rings: &[Ring]) -> Vec<u8> {
 /// Rings back from [`encode`]. A truncated or corrupt blob gives the rings
 /// that were complete, never a panic or a huge allocation.
 pub(crate) fn decode(b: &[u8]) -> Vec<Ring> {
-    let u32_at =
-        |i: usize| Some(u32::from_le_bytes(b.get(i..i.checked_add(4)?)?.try_into().ok()?) as usize);
-    let f64_at = |i: usize| {
-        Some(f64::from_le_bytes(
-            b.get(i..i.checked_add(8)?)?.try_into().ok()?,
-        ))
-    };
+    let u32_at = |i: usize| Some(u32::from_le_bytes(b.get(i..i.checked_add(4)?)?.try_into().ok()?) as usize);
+    let f64_at = |i: usize| Some(f64::from_le_bytes(b.get(i..i.checked_add(8)?)?.try_into().ok()?));
     let mut out = Vec::new();
     let Some(n) = u32_at(0) else { return out };
     let mut i = 4;
@@ -159,9 +142,7 @@ pub(crate) fn decode(b: &[u8]) -> Vec<Ring> {
         }
         let mut r = Vec::with_capacity(m);
         for _ in 0..m {
-            let (Some(x), Some(y)) = (f64_at(i), f64_at(i + 8)) else {
-                return out;
-            };
+            let (Some(x), Some(y)) = (f64_at(i), f64_at(i + 8)) else { return out };
             r.push((x, y));
             i += 16;
         }
@@ -173,9 +154,7 @@ pub(crate) fn decode(b: &[u8]) -> Vec<Ring> {
 pub(crate) fn bbox(rings: &[Ring]) -> Option<(f64, f64, f64, f64)> {
     let mut it = rings.iter().flatten();
     let &(x0, y0) = it.next()?;
-    Some(it.fold((x0, x0, y0, y0), |(a, b, c, d), &(x, y)| {
-        (a.min(x), b.max(x), c.min(y), d.max(y))
-    }))
+    Some(it.fold((x0, x0, y0, y0), |(a, b, c, d), &(x, y)| (a.min(x), b.max(x), c.min(y), d.max(y))))
 }
 
 /// Even-odd point-in-polygon across all rings: handles holes and multi-part parcels.
@@ -224,27 +203,15 @@ pub fn insert_parcels(db: &Connection, page: &Value) -> Result<usize> {
     let tx = db.unchecked_transaction()?;
     for f in page["features"].as_array().into_iter().flatten() {
         let p = &f["properties"];
-        let Some(apn) = p["apn"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
-            continue;
-        };
+        let Some(apn) = p["apn"].as_str().map(str::trim).filter(|s| !s.is_empty()) else { continue };
         let rings = rings_of(&f["geometry"]);
-        let Some((minx, maxx, miny, maxy)) = bbox(&rings) else {
-            continue;
-        };
+        let Some((minx, maxx, miny, maxy)) = bbox(&rings) else { continue };
         tx.execute(
             "INSERT INTO parcels(apn, situs, acres, geom) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                apn,
-                p["situs_address"].as_str().and_then(clean),
-                p["acres"].as_f64(),
-                encode(&rings)
-            ],
+            params![apn, p["situs_address"].as_str().and_then(clean), p["acres"].as_f64(), encode(&rings)],
         )?;
         let id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO parcels_rt VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, minx, maxx, miny, maxy],
-        )?;
+        tx.execute("INSERT INTO parcels_rt VALUES (?1, ?2, ?3, ?4, ?5)", params![id, minx, maxx, miny, maxy])?;
         n += 1;
     }
     tx.commit()?;
@@ -255,22 +222,12 @@ pub fn insert_cities(db: &Connection, page: &Value) -> Result<usize> {
     let mut n = 0;
     let tx = db.unchecked_transaction()?;
     for f in page["features"].as_array().into_iter().flatten() {
-        let Some(name) = f["properties"]["NAME"].as_str().and_then(clean) else {
-            continue;
-        };
+        let Some(name) = f["properties"]["NAME"].as_str().and_then(clean) else { continue };
         let rings = rings_of(&f["geometry"]);
-        let Some((minx, maxx, miny, maxy)) = bbox(&rings) else {
-            continue;
-        };
-        tx.execute(
-            "INSERT INTO cities(name, geom) VALUES (?1, ?2)",
-            params![title_case(&name), encode(&rings)],
-        )?;
+        let Some((minx, maxx, miny, maxy)) = bbox(&rings) else { continue };
+        tx.execute("INSERT INTO cities(name, geom) VALUES (?1, ?2)", params![title_case(&name), encode(&rings)])?;
         let id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO cities_rt VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, minx, maxx, miny, maxy],
-        )?;
+        tx.execute("INSERT INTO cities_rt VALUES (?1, ?2, ?3, ?4, ?5)", params![id, minx, maxx, miny, maxy])?;
         n += 1;
     }
     tx.commit()?;
@@ -311,10 +268,7 @@ pub(crate) fn fetch_all(
     progress: &mut dyn FnMut(usize),
 ) -> Result<usize> {
     const WORKERS: usize = 4;
-    let count = get_json(
-        agent,
-        &format!("{base}/query?where=1%3D1{extra}&returnCountOnly=true&f=json"),
-    )?["count"]
+    let count = get_json(agent, &format!("{base}/query?where=1%3D1{extra}&returnCountOnly=true&f=json"))?["count"]
         .as_u64()
         .context("no feature count")? as usize;
     let pages: Vec<usize> = (0..count).step_by(PAGE).collect();
@@ -363,24 +317,10 @@ pub fn update(db_path: &Path, progress: &mut dyn FnMut(&str, usize)) -> Result<(
         .timeout_global(Some(Duration::from_secs(180)))
         .build()
         .into();
-    let parcels = fetch_all(
-        &agent,
-        PARCELS_URL,
-        "apn,situs_address,acres",
-        "",
-        "geojson",
-        |p| insert_parcels(&db, p),
-        &mut |n| progress("parcels", n),
-    )?;
-    let cities = fetch_all(
-        &agent,
-        CITIES_URL,
-        "NAME",
-        "",
-        "geojson",
-        |p| insert_cities(&db, p),
-        &mut |n| progress("cities", n),
-    )?;
+    let parcels = fetch_all(&agent, PARCELS_URL, "apn,situs_address,acres", "", "geojson", |p| insert_parcels(&db, p), &mut |n| {
+        progress("parcels", n)
+    })?;
+    let cities = fetch_all(&agent, CITIES_URL, "NAME", "", "geojson", |p| insert_cities(&db, p), &mut |n| progress("cities", n))?;
     if parcels < 1000 {
         bail!("only {parcels} parcels downloaded; keeping the previous copy");
     }
@@ -390,14 +330,8 @@ pub fn update(db_path: &Path, progress: &mut dyn FnMut(&str, usize)) -> Result<(
     crate::land::download(&agent, &db, old, &mut |what, n| progress(what, n));
     let now = chrono::Local::now().to_rfc3339();
     db.execute("INSERT OR REPLACE INTO meta VALUES ('updated', ?1)", [&now])?;
-    db.execute(
-        "INSERT OR REPLACE INTO meta VALUES ('parcels', ?1)",
-        [parcels.to_string()],
-    )?;
-    db.execute(
-        "INSERT OR REPLACE INTO meta VALUES ('cities', ?1)",
-        [cities.to_string()],
-    )?;
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('parcels', ?1)", [parcels.to_string()])?;
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('cities', ?1)", [cities.to_string()])?;
     drop(db);
     std::fs::rename(&tmp, db_path)?;
     Ok((parcels, cities))
@@ -418,9 +352,7 @@ impl Lookup {
 
     /// When the local copy was last refreshed (RFC 3339).
     pub fn updated(&self) -> Option<String> {
-        self.db
-            .query_row("SELECT v FROM meta WHERE k='updated'", [], |r| r.get(0))
-            .ok()
+        self.db.query_row("SELECT v FROM meta WHERE k='updated'", [], |r| r.get(0)).ok()
     }
 
     pub fn parcel(&self, lat: f64, lon: f64) -> Result<Option<Parcel>> {
@@ -433,11 +365,7 @@ impl Lookup {
             let geom: Vec<u8> = r.get(3)?;
             if contains(&decode(&geom), lon, lat) {
                 let apn: String = r.get(0)?;
-                return Ok(Some(Parcel {
-                    apn: format_apn(&apn),
-                    situs: r.get(1)?,
-                    acres: r.get(2)?,
-                }));
+                return Ok(Some(Parcel { apn: format_apn(&apn), situs: r.get(1)?, acres: r.get(2)? }));
             }
         }
         Ok(None)
@@ -446,18 +374,13 @@ impl Lookup {
     /// Outline of a parcel by APN, raw (`99912345A`) or formatted (`999-12-345A`).
     /// Rings from every feature carrying that APN are returned together.
     pub fn geometry(&self, apn: &str) -> Result<Option<Vec<Ring>>> {
-        let key: String = apn
-            .trim()
-            .chars()
-            .filter(|c| *c != '-')
-            .collect::<String>()
-            .to_uppercase();
+        let key: String = apn.trim().chars().filter(|c| *c != '-').collect::<String>().to_uppercase();
         if key.is_empty() {
             return Ok(None);
         }
-        let mut st = self.db.prepare_cached(
-            "SELECT geom FROM parcels WHERE UPPER(REPLACE(TRIM(apn), '-', '')) = ?1",
-        )?;
+        let mut st = self
+            .db
+            .prepare_cached("SELECT geom FROM parcels WHERE UPPER(REPLACE(TRIM(apn), '-', '')) = ?1")?;
         let mut rows = st.query(params![key])?;
         let mut rings = Vec::new();
         let mut found = false;
@@ -506,14 +429,7 @@ impl Lookup {
             Some((lat, lon)) => self.plss_at(lat, lon)?,
             None => None,
         };
-        Ok(Place {
-            parcels,
-            city,
-            centre,
-            geotagged: fixes.len(),
-            land: crate::land::dominant(land),
-            plss,
-        })
+        Ok(Place { parcels, city, centre, geotagged: fixes.len(), land: crate::land::dominant(land), plss })
     }
 }
 
@@ -550,9 +466,7 @@ pub fn centre(fixes: &[(f64, f64)]) -> Option<(f64, f64)> {
         return None;
     }
     let n = fixes.len() as f64;
-    let (a, b) = fixes
-        .iter()
-        .fold((0.0, 0.0), |(a, b), (x, y)| (a + x, b + y));
+    let (a, b) = fixes.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + x, b + y));
     Some((a / n, b / n))
 }
 
@@ -562,13 +476,7 @@ mod tests {
     use serde_json::json;
 
     fn square(x0: f64, y0: f64, d: f64) -> Value {
-        json!([[
-            [x0, y0],
-            [x0 + d, y0],
-            [x0 + d, y0 + d],
-            [x0, y0 + d],
-            [x0, y0]
-        ]])
+        json!([[[x0, y0], [x0 + d, y0], [x0 + d, y0 + d], [x0, y0 + d], [x0, y0]]])
     }
 
     #[test]
@@ -614,17 +522,8 @@ mod tests {
         assert_eq!(p.situs.as_deref(), Some("100 EXAMPLE RD"));
         assert_eq!(l.parcel(31.912, -110.009).unwrap().unwrap().situs, None);
         assert_eq!(l.parcel(31.0, -109.0).unwrap(), None);
-        assert_eq!(
-            l.city(31.55, -110.28).unwrap().as_deref(),
-            Some("Sierra Vista")
-        );
-        let place = l
-            .place(&[
-                (31.9123, -110.0123),
-                (31.9120, -110.0121),
-                (31.9121, -110.0091),
-            ])
-            .unwrap();
+        assert_eq!(l.city(31.55, -110.28).unwrap().as_deref(), Some("Sierra Vista"));
+        let place = l.place(&[(31.9123, -110.0123), (31.9120, -110.0121), (31.9121, -110.0091)]).unwrap();
         assert_eq!(place.main().unwrap().apn, "999-12-345A");
         assert_eq!(place.parcels.len(), 2);
         assert_eq!(place.city_label(), "Unincorporated Cochise County");
