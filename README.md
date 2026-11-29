@@ -202,6 +202,8 @@ back, `uninstall` removes both.
 | `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |
 | `dji-offload share FLIGHT\|FILES [--clips] [--caption-file F] [--keep-gps] [--out DIR]` | A public-safe free set in `Share/<date>/`: 1600 and 2400 px sRGB JPEGs with all EXIF/XMP/IPTC removed and only credit, CC BY 4.0 licence and caption written (no GPS unless `--keep-gps`), optional short silent 1080p clips with posters, `manifest.json` (sizes, sha256, review status) and `CREDIT.txt`; faces, people and possible plates (Apple Vision on macOS) are flagged "needs review", never auto-approved |
 
+| `dji-offload cut PLAN.json [-o FILE]` / `cut --picks FILE\|--auto FLIGHT --preset gbp30\|yt60\|vertical15 [--4k] [--plan-only]` | Render an edit list (plan.json) with ffmpeg: trims, speed, D-Log M LUT, crossfades, gold title/end cards, optional music, tall 9:16 pan-crop; presets gbp30 (30 s, 75 MB), yt60, vertical15; H.264, no camera metadata; output in `<flight>/Cuts/` |
+
 Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.
 How it works, operations and troubleshooting: [docs/RUNBOOK.md](docs/RUNBOOK.md).
