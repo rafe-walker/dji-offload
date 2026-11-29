@@ -2,7 +2,7 @@ name: fuzz
 
 # Not on every PR: a weekly run (and on demand) of each cargo-fuzz target for
 # 60 seconds on nightly. A PR that touches fuzz/ (or this file) only gets a
-# 5 second run per target, to prove the targets still build and start. The targets are in fuzz/ and cover the parsers that
+# 10 second run per target, to prove the targets still build and start. The targets are in fuzz/ and cover the parsers that
 # take outside input (SRT, MP4 header, parcel geometry, flight-log CSV, config,
 # KML, flight grouping).
 on:
@@ -44,7 +44,7 @@ jobs:
       - name: Keep fuzz/Cargo.toml in step with the app's dependencies
         run: python3 fuzz/sync_deps.py
       - name: Fuzz ${{ matrix.target }}
-        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ inputs.seconds || (github.event_name == 'pull_request' && '5' || '60') }} -rss_limit_mb=2048
+        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=${{ inputs.seconds || (github.event_name == 'pull_request' && '10' || '60') }} -rss_limit_mb=2048
       - name: Keep the crashing input
         if: failure()
         uses: actions/upload-artifact@v4
