@@ -29,7 +29,7 @@ jobs:
         # Fails when a CLI subcommand or tray menu item has no page in
         # docs/help, a page names something that is gone, or a page lacks a
         # required section. See CONTRIBUTING.md.
-        run: cargo test --locked help::
+        run: "cargo test --locked help::"
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 
