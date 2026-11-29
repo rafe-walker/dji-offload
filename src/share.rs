@@ -24,6 +24,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::config::state_dir;
+use crate::geo::Place;
 use crate::imaging;
 use crate::jobs::Job;
 use crate::stills::{FFMPEG_HINT, find_tool};
@@ -840,11 +841,31 @@ pub struct Opts {
     pub to: Option<String>,
     /// Build a set from a client's flight anyway.
     pub client_ok: bool,
+    /// Build a set from a flight kept for the paid library (catalog) anyway.
+    pub library_ok: bool,
+    /// Town or area name for `public.json` instead of the one from the parcel data.
+    pub place: Option<String>,
+    /// Short title for every picture in `public.json` instead of one from the caption.
+    pub title: Option<String>,
 }
 
 impl Opts {
     pub fn new(targets: Vec<PathBuf>) -> Opts {
-        Opts { targets, out: None, clips: false, clip_start: None, clip_secs: 12.0, caption_file: None, keep_gps: false, set: SetKind::Open, to: None, client_ok: false }
+        Opts {
+            targets,
+            out: None,
+            clips: false,
+            clip_start: None,
+            clip_secs: 12.0,
+            caption_file: None,
+            keep_gps: false,
+            set: SetKind::Open,
+            to: None,
+            client_ok: false,
+            library_ok: false,
+            place: None,
+            title: None,
+        }
     }
 }
 
@@ -854,17 +875,264 @@ pub struct Env<'a> {
     pub exiftool: Option<PathBuf>,
     pub ffmpeg: Option<PathBuf>,
     pub detector: &'a dyn Detector,
-    /// The flight's job when already known (tests); `None` looks it up in the ledger.
+    /// The flight's job when already known (tests); `None` looks the job and
+    /// the place up in the ledger.
     pub job: Option<Job>,
+    /// The flight's place when already known (used only when `job` is given).
+    pub place: Option<Place>,
+    /// The give-away log (CSV) to append to; `None` = no log.
+    pub log: Option<PathBuf>,
 }
 
-/// The job the ledger has for a flight folder (`<date>/<Flight-N_HHMM>`).
-pub fn flight_job(flight: &Path) -> Option<Job> {
+/// The job and place the ledger has for a flight folder (`<date>/<Flight-N_HHMM>`).
+pub fn flight_record(flight: &Path) -> Option<(Option<Job>, Place)> {
     let ledger = crate::ledger::Ledger::open(&state_dir().ok()?.join("ledger.db")).ok()?;
     let want = flight.file_name()?.to_string_lossy().to_string();
     let date_hint = flight.parent().and_then(|p| p.file_name()).and_then(|n| n.to_string_lossy().parse::<chrono::NaiveDate>().ok());
-    let (f, _) = ledger.all_flights().ok()?.into_iter().find(|(f, _)| f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date))?;
-    ledger.job(f.date, f.num).ok().flatten()
+    let (f, place) = ledger.all_flights().ok()?.into_iter().find(|(f, _)| f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date))?;
+    Some((ledger.job(f.date, f.num).ok().flatten(), place))
+}
+
+// ---------------------------------------------------------------------------
+// Place and title for public.json
+// ---------------------------------------------------------------------------
+
+const MAX_PLACE: usize = 60;
+const MAX_TITLE: usize = 70;
+
+/// The public place name of a flight: the town if it was inside one, else the
+/// county when the flight fell on a county parcel. Never a street address,
+/// parcel number or position.
+pub fn public_place(p: &Place) -> Option<String> {
+    if p.geotagged == 0 && p.centre.is_none() {
+        return None;
+    }
+    match &p.city {
+        Some(c) if !c.trim().is_empty() => Some(format!("{}, Arizona", c.trim())),
+        _ if !p.parcels.is_empty() => Some(DEFAULT_AREA.to_string()),
+        _ => None,
+    }
+}
+
+fn mentions_maker(s: &str) -> bool {
+    MAKER_WORDS.iter().any(|w| contains_ci(s.as_bytes(), w))
+}
+
+/// Check a `--place`: a town or area name only (no house numbers or parcel numbers).
+pub fn valid_place(s: &str) -> Result<String> {
+    let raw_control = s.chars().any(char::is_control);
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() || s.chars().count() > MAX_PLACE || raw_control {
+        bail!("--place must be a short town or area name ({MAX_PLACE} letters at most, one line)");
+    }
+    if s.chars().any(|c| c.is_ascii_digit()) {
+        bail!("--place must be a town or area name only, like \"Sierra Vista, Arizona\", never a street address or parcel number (it has a digit)");
+    }
+    if mentions_maker(&s) {
+        bail!("--place must not name the aircraft maker");
+    }
+    Ok(s)
+}
+
+/// Check a `--title`: one short line.
+pub fn valid_title(s: &str) -> Result<String> {
+    let raw_control = s.chars().any(char::is_control);
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() || s.chars().count() > MAX_TITLE || raw_control {
+        bail!("--title must be one short line ({MAX_TITLE} letters at most)");
+    }
+    if mentions_maker(&s) {
+        bail!("--title must not name the aircraft maker");
+    }
+    Ok(s)
+}
+
+/// A short title from a caption: its first sentence, cut at a word to fit.
+pub fn title_from_caption(caption: &str) -> Option<String> {
+    let one = caption.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first = one.split_inclusive(". ").next().unwrap_or(&one).trim().trim_end_matches('.').trim();
+    if first.is_empty() || mentions_maker(first) {
+        return None;
+    }
+    if first.chars().count() <= MAX_TITLE {
+        return Some(first.to_string());
+    }
+    let mut out = String::new();
+    for w in first.split(' ') {
+        if out.chars().count() + w.chars().count() + 1 > MAX_TITLE {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    let out = out.trim_end_matches([',', ';', ':', '-']).trim().to_string();
+    (!out.is_empty()).then_some(out)
+}
+
+/// The title of one picture: `--title`, else from its caption, else a plain
+/// "Aerial view" (with the place when known).
+fn picture_title(given: Option<&str>, caption: Option<&str>, place: Option<&str>) -> String {
+    if let Some(t) = given {
+        return t.to_string();
+    }
+    if let Some(t) = caption.and_then(title_from_caption) {
+        return t;
+    }
+    match place {
+        Some(p) => format!("Aerial view near {p}"),
+        None => "Aerial view".to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Give-away log
+// ---------------------------------------------------------------------------
+
+pub const LOG_FILE: &str = "share-log.csv";
+const LOG_HEADER: &str = "date,flight,set,recipient,files,output";
+
+fn csv_field(s: &str) -> String {
+    let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if s.contains([',', '"']) || s.starts_with(' ') || s.ends_with(' ') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+}
+
+/// One CSV line for the give-away log (no line ending).
+pub fn log_line(date: &str, flight: &str, set: SetKind, recipient: Option<&str>, files: usize, out_dir: &Path) -> String {
+    let set = match set {
+        SetKind::Open => "open",
+        SetKind::Partner => "partner",
+        SetKind::Area => "area",
+    };
+    [date, flight, set, recipient.unwrap_or("anyone"), &files.to_string(), &out_dir.display().to_string()].iter().map(|f| csv_field(f)).collect::<Vec<_>>().join(",")
+}
+
+/// Append a line to the log, writing the header first when the log is new.
+pub fn append_log(path: &Path, line: &str) -> Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let new = fs::metadata(path).map(|m| m.len() == 0).unwrap_or(true);
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut text = String::new();
+    if new {
+        text.push_str(LOG_HEADER);
+        text.push('\n');
+    }
+    text.push_str(line);
+    text.push('\n');
+    f.write_all(text.as_bytes()).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The log's text for `share --log`.
+pub fn log_text(path: &Path) -> Result<String> {
+    match fs::read_to_string(path) {
+        Ok(s) if !s.trim().is_empty() => Ok(s),
+        Ok(_) => Ok(format!("No free sets given away yet (log: {}).\n", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(format!("No free sets given away yet (log: {}).\n", path.display())),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+pub fn log_path() -> Result<PathBuf> {
+    Ok(state_dir()?.join(LOG_FILE))
+}
+
+// ---------------------------------------------------------------------------
+// Live credit check
+// ---------------------------------------------------------------------------
+
+pub const LIVE_TIMEOUT: Duration = Duration::from_secs(20);
+const LIVE_MAX_BYTES: u64 = 5 << 20;
+
+/// What `share --check-live` found on a page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveCheck {
+    pub url: String,
+    /// The credit name is shown in the page text.
+    pub credit: bool,
+    /// The page links (or at least points) to the free-aerials page.
+    pub link: bool,
+}
+
+impl LiveCheck {
+    pub fn ok(&self) -> bool {
+        self.credit && self.link
+    }
+}
+
+/// `example.com/post` -> `https://example.com/post`; only http and https.
+pub fn live_url(s: &str) -> Result<String> {
+    let s = s.trim();
+    if s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        bail!("--check-live needs one web address, like example.com/news/our-post");
+    }
+    let lower = s.to_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Ok(s.to_string());
+    }
+    if s.contains("://") {
+        bail!("--check-live only fetches http and https pages");
+    }
+    Ok(format!("https://{s}"))
+}
+
+/// The free-aerials page without its scheme, lower case, as it appears in a link.
+fn page_needle() -> String {
+    PAGE_URL.split_once("://").map_or(PAGE_URL, |(_, r)| r).trim_end_matches('/').to_lowercase()
+}
+
+/// Does a page's HTML show the credit name, and link to the free-aerials page?
+pub fn page_shows_credit(html: &str) -> (bool, bool) {
+    let lower = html.to_lowercase();
+    let unescaped = lower.replace("\\/", "/").replace("&#x2f;", "/").replace("&#47;", "/").replace("&amp;", "&");
+    let link = unescaped.contains(&page_needle());
+    // Page text: tags dropped, common entities decoded, white space collapsed.
+    let mut text = String::with_capacity(unescaped.len());
+    let mut in_tag = false;
+    for c in unescaped.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    let text = text.replace("&nbsp;", " ").replace("&#160;", " ");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let credit = text.contains(&CREDIT_NAME.to_lowercase()) || unescaped.contains(&CREDIT_NAME.to_lowercase());
+    (credit, link)
+}
+
+/// Fetch `url` once (no retries) and look for the credit and the link back.
+pub fn check_live(url: &str, timeout: Duration) -> Result<LiveCheck> {
+    let url = live_url(url)?;
+    let host = url.split_once("://").map_or("", |(_, r)| r).split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    let local = host.starts_with("127.0.0.1") || host.starts_with("localhost") || host.starts_with("[::1]");
+    let mut b = ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).max_redirects(5);
+    if local {
+        b = b.proxy(None);
+    }
+    let agent: ureq::Agent = b.build().into();
+    let mut resp = agent
+        .get(&url)
+        .header("user-agent", &format!("dji-offload credit check (+{PAGE_URL})"))
+        .header("accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5")
+        .call()
+        .map_err(|e| anyhow::anyhow!("could not fetch {url}: {e}"))?;
+    let status = resp.status().as_u16();
+    if status / 100 != 2 {
+        bail!("{url} answered HTTP {status}, so the credit could not be checked");
+    }
+    let mut bytes = Vec::new();
+    resp.body_mut().as_reader().take(LIVE_MAX_BYTES).read_to_end(&mut bytes).with_context(|| format!("reading {url}"))?;
+    let (credit, link) = page_shows_credit(&String::from_utf8_lossy(&bytes));
+    Ok(LiveCheck { url, credit, link })
 }
 
 #[derive(Debug, Serialize)]
@@ -873,6 +1141,8 @@ pub struct Item {
     pub slug: String,
     pub variant: String,
     pub alt: Option<String>,
+    /// Short human title (from `--title` or the caption).
+    pub title: String,
     pub kind: &'static str,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -895,6 +1165,8 @@ pub struct Manifest {
     pub licence_url: String,
     pub set: SetKind,
     pub to: Option<String>,
+    /// Town or area name (never an address or parcel number), when known.
+    pub place: Option<String>,
     pub page: String,
     pub gps_kept: bool,
     pub detector: String,
@@ -976,12 +1248,19 @@ pub fn licence_text(l: &Licence, date: &str) -> String {
 pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
     let inp = resolve_inputs(&o.targets)?;
     let licence = Licence::new(o.set, o.to.as_deref())?;
-    if !o.client_ok {
-        let job = env.job.clone().or_else(|| flight_job(&inp.flight));
-        if job.is_some_and(|j| j.client.is_some()) {
-            bail!("this flight is a client job, and client deliverables belong to the client, so it is not turned into a free set. If the client agreed, run it again with --client-ok");
-        }
+    let given_place = o.place.as_deref().map(valid_place).transpose()?;
+    let given_title = o.title.as_deref().map(valid_title).transpose()?;
+    let (job, ledger_place) = match &env.job {
+        Some(j) => (Some(j.clone()), env.place.clone()),
+        None => flight_record(&inp.flight).map(|(j, p)| (j, Some(p))).unwrap_or((None, None)),
+    };
+    if !o.client_ok && job.as_ref().is_some_and(|j| j.client.is_some()) {
+        bail!("this flight is a client job, and client deliverables belong to the client, so it is not turned into a free set. If the client agreed, run it again with --client-ok");
     }
+    if !o.library_ok && job.as_ref().is_some_and(|j| j.library) {
+        bail!("this flight is kept for the paid library (the catalog of already-flown footage), so it is not turned into a free set. If you mean to give it away anyway, run it again with --library-ok");
+    }
+    let place = given_place.or_else(|| ledger_place.as_ref().and_then(public_place));
     let out_dir = o.out.clone().unwrap_or_else(|| inp.flight.join("Share").join(&env.date));
     let captions = Captions::load(o.caption_file.as_deref(), &inp.flight)?;
     if o.clips && env.ffmpeg.is_none() {
@@ -1011,6 +1290,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
         let gps = if o.keep_gps { read_gps(src) } else { None };
         let meta = Meta::licensed(env.year, caption.as_deref(), gps, &licence);
         let alt = Some(caption.clone().unwrap_or_else(|| format!("Aerial photograph by {CREDIT_NAME}")));
+        let title = picture_title(given_title.as_deref(), caption.as_deref(), place.as_deref());
         let full = imaging::load_rgb(src, *SIZES.last().unwrap()).with_context(|| format!("reading {}", src.display()))?;
         let long = full.width().max(full.height());
         let mut sizes: Vec<u32> = SIZES.iter().copied().filter(|s| *s <= long).collect();
@@ -1035,6 +1315,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
                 slug: slug.clone(),
                 variant: w.max(h).to_string(),
                 alt: alt.clone(),
+                title: title.clone(),
                 kind: "still",
                 width: Some(w),
                 height: Some(h),
@@ -1061,6 +1342,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
                 slug: slug.clone(),
                 variant: name.to_string(),
                 alt: alt.clone(),
+                title: title.clone(),
                 kind: "social",
                 width: Some(w),
                 height: Some(h),
@@ -1082,6 +1364,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
         let ffmpeg = env.ffmpeg.clone().context(FFMPEG_HINT)?;
         let clips_dir = out_dir.join("clips");
         fs::create_dir_all(&clips_dir)?;
+        let clip_title = picture_title(given_title.as_deref(), None, place.as_deref());
         for (n, job) in clip_jobs(o, &inp, note).iter().enumerate() {
             let slug = format!("clip-{:02}", n + 1);
             let dst = clips_dir.join(format!("{slug}.mp4"));
@@ -1113,6 +1396,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
                 slug: slug.clone(),
                 variant: "clip".into(),
                 alt: None,
+                title: clip_title.clone(),
                 kind: "clip",
                 width: probe.width,
                 height: probe.height,
@@ -1140,6 +1424,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
                     slug: slug.clone(),
                     variant: "poster".into(),
                     alt: None,
+                    title: clip_title.clone(),
                     kind: "poster",
                     width: Some(w),
                     height: Some(h),
@@ -1193,6 +1478,7 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
         licence_url: licence.url.clone(),
         set: licence.kind,
         to: licence.to.clone(),
+        place,
         page: PAGE_URL.into(),
         gps_kept: o.keep_gps,
         detector: env.detector.name(),
@@ -1211,6 +1497,13 @@ pub fn run(o: &Opts, env: &Env, note: &dyn Fn(&str)) -> Result<Report> {
     if fs::create_dir_all(&priv_dir).is_ok() {
         let map: BTreeMap<String, String> = private.into_iter().collect();
         let _ = fs::write(priv_dir.join(format!("share-{}.json", env.date)), serde_json::to_vec_pretty(&map)?);
+    }
+    if let Some(log) = &env.log {
+        let flight = inp.flight.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let line = log_line(&env.date, &flight, licence.kind, licence.to.as_deref(), manifest.items.len(), &out_dir);
+        if let Err(e) = append_log(log, &line) {
+            note(&format!("the set is made, but the give-away log could not be written: {e:#}"));
+        }
     }
     Ok(Report { out_dir, manifest })
 }
@@ -1263,6 +1556,10 @@ pub struct PublicFile {
 #[derive(Debug, Serialize)]
 pub struct PublicImage {
     pub slug: String,
+    /// Short human title.
+    pub title: String,
+    /// Town or area name only (never a street address or parcel number).
+    pub place: Option<String>,
     pub caption: Option<String>,
     pub alt: String,
     pub credit: String,
@@ -1294,6 +1591,8 @@ pub fn public_index(m: &Manifest) -> PublicIndex {
             Some(p) => p.files.push(f),
             None => images.push(PublicImage {
                 slug: it.slug.clone(),
+                title: it.title.clone(),
+                place: m.place.clone(),
                 caption: it.caption.clone(),
                 alt: it.alt.clone().unwrap_or_else(|| format!("Aerial photograph by {CREDIT_NAME}")),
                 credit: it.credit.clone(),
@@ -1384,7 +1683,7 @@ pub fn check_credits(dir: &Path) -> Result<Vec<String>> {
 
 pub fn env_for_machine(detector: &dyn Detector) -> Env<'_> {
     let now = chrono::Local::now();
-    Env { year: chrono::Datelike::year(&now), date: now.format("%Y-%m-%d").to_string(), exiftool: find_tool("exiftool"), ffmpeg: find_tool("ffmpeg"), detector, job: None }
+    Env { year: chrono::Datelike::year(&now), date: now.format("%Y-%m-%d").to_string(), exiftool: find_tool("exiftool"), ffmpeg: find_tool("ffmpeg"), detector, job: None, place: None, log: log_path().ok() }
 }
 
 #[cfg(test)]
@@ -1439,7 +1738,7 @@ mod tests {
     }
 
     fn env<'a>(d: &'a dyn Detector, exiftool: Option<PathBuf>, ffmpeg: Option<PathBuf>) -> Env<'a> {
-        Env { year: 2026, date: "2026-11-28".into(), exiftool, ffmpeg, detector: d, job: Some(Job::default()) }
+        Env { year: 2026, date: "2026-11-28".into(), exiftool, ffmpeg, detector: d, job: Some(Job::default()), place: None, log: None }
     }
 
     fn opts(targets: Vec<PathBuf>) -> Opts {
@@ -1926,9 +2225,228 @@ mod tests {
         let mut o = opts(vec![flight.clone()]);
         o.client_ok = true;
         assert!(run(&o, &e, &|_| {}).is_ok());
-        // library and promo flights are fine
-        e.job = Some(Job { promo: true, library: true, ..Job::default() });
+        // promo flights are fine
+        e.job = Some(Job { promo: true, ..Job::default() });
         assert!(run(&opts(vec![flight]), &e, &|_| {}).is_ok());
+    }
+
+    #[test]
+    fn library_flights_are_refused_without_library_ok() {
+        let d = tempfile::tempdir().unwrap();
+        let flight = big_flight(d.path());
+        let det = Fake(BTreeMap::new(), false);
+        let mut e = env(&det, None, None);
+        e.job = Some(Job { library: true, promo: true, ..Job::default() });
+        let err = run(&opts(vec![flight.clone()]), &e, &|_| {}).unwrap_err().to_string();
+        assert!(err.contains("library") && err.contains("--library-ok"), "{err}");
+        assert!(!flight.join("Share").exists());
+        // --client-ok does not unlock a library flight
+        let mut o = opts(vec![flight.clone()]);
+        o.client_ok = true;
+        assert!(run(&o, &e, &|_| {}).is_err());
+        o.library_ok = true;
+        assert!(run(&o, &e, &|_| {}).is_ok());
+        // a library flight for a client needs both
+        e.job = Some(Job { library: true, client: Some("Example Client".into()), ..Job::default() });
+        let mut o = opts(vec![flight]);
+        o.library_ok = true;
+        assert!(run(&o, &e, &|_| {}).unwrap_err().to_string().contains("--client-ok"));
+        o.client_ok = true;
+        assert!(run(&o, &e, &|_| {}).is_ok());
+    }
+
+    fn place_in(city: Option<&str>) -> Place {
+        Place {
+            parcels: vec![(crate::geo::Parcel { apn: "999-12-345A".into(), situs: Some("100 Example Rd".into()), acres: Some(4.0) }, 3)],
+            city: city.map(String::from),
+            centre: Some((31.91, -110.01)),
+            geotagged: 3,
+            ..Place::default()
+        }
+    }
+
+    #[test]
+    fn public_place_is_a_town_or_county_only() {
+        assert_eq!(public_place(&place_in(Some("Sierra Vista"))).as_deref(), Some("Sierra Vista, Arizona"));
+        assert_eq!(public_place(&place_in(None)).as_deref(), Some(DEFAULT_AREA));
+        assert_eq!(public_place(&Place::default()), None);
+        // no parcel and no town: nothing is claimed
+        assert_eq!(public_place(&Place { centre: Some((31.91, -110.01)), geotagged: 1, ..Place::default() }), None);
+        assert_eq!(valid_place("  Bisbee,   Arizona ").unwrap(), "Bisbee, Arizona");
+        for bad in ["100 Example Rd", "999-12-345A", "", "a\nb", "DJI country"] {
+            assert!(valid_place(bad).is_err(), "{bad:?}");
+        }
+        assert!(valid_place(&"x".repeat(MAX_PLACE + 1)).is_err());
+    }
+
+    #[test]
+    fn titles_come_from_the_caption_or_title() {
+        assert_eq!(title_from_caption("Barn at dusk. Dust over the field.").as_deref(), Some("Barn at dusk"));
+        assert_eq!(title_from_caption("  Barn at dusk  ").as_deref(), Some("Barn at dusk"));
+        let long = "A very long caption about the old red barn, the windmill, the dry wash and the hills beyond it all";
+        let t = title_from_caption(long).unwrap();
+        assert!(t.chars().count() <= MAX_TITLE && long.starts_with(&t) && !t.ends_with(','), "{t}");
+        assert_eq!(title_from_caption("   "), None);
+        assert_eq!(picture_title(Some("Given"), Some("Barn"), Some("Bisbee, Arizona")), "Given");
+        assert_eq!(picture_title(None, None, Some("Bisbee, Arizona")), "Aerial view near Bisbee, Arizona");
+        assert_eq!(picture_title(None, None, None), "Aerial view");
+        assert!(valid_title("one\ntwo").is_err() && valid_title(&"x".repeat(MAX_TITLE + 1)).is_err() && valid_title("Mavic view").is_err());
+    }
+
+    #[test]
+    fn public_json_has_place_and_title_but_no_address() {
+        let d = tempfile::tempdir().unwrap();
+        let flight = big_flight(d.path());
+        leaky_source(&flight.join("DJI_0002.jpg"), 2600, 1800);
+        fs::write(flight.join("cap.json"), r#"{"DJI_0001.jpg": "Barn at dusk. Taken from the east."}"#).unwrap();
+        let mut det = BTreeMap::new();
+        det.insert("aerial-01-1600.jpg".to_string(), Detection::default());
+        det.insert("aerial-02-1600.jpg".to_string(), Detection::default());
+        let det = Fake(det, false);
+        let mut e = env(&det, None, None);
+        e.place = Some(place_in(Some("Sierra Vista")));
+        let mut o = opts(vec![flight.clone()]);
+        o.caption_file = Some(flight.join("cap.json"));
+        let r = run(&o, &e, &|_| {}).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(r.out_dir.join("public.json")).unwrap()).unwrap();
+        // the old fields are all still there
+        assert_eq!(v["schema"], "free-set-public/1");
+        let imgs = v["images"].as_array().unwrap();
+        assert_eq!(imgs.len(), 2);
+        assert_eq!(imgs[0]["title"], "Barn at dusk");
+        assert_eq!(imgs[0]["caption"], "Barn at dusk. Taken from the east.");
+        assert_eq!(imgs[1]["title"], "Aerial view near Sierra Vista, Arizona");
+        for i in imgs {
+            assert_eq!(i["place"], "Sierra Vista, Arizona");
+            for k in ["slug", "alt", "credit", "licence", "files"] {
+                assert!(!i[k].is_null(), "{k}");
+            }
+        }
+        let all = fs::read_to_string(r.out_dir.join("public.json")).unwrap() + &fs::read_to_string(r.out_dir.join("manifest.json")).unwrap();
+        assert!(!all.contains("999-12-345A") && !all.contains("Example Rd") && !all.contains("31.91"), "{all}");
+        // --place and --title win
+        o.place = Some("Bisbee, Arizona".into());
+        o.title = Some("Old barn from above".into());
+        o.out = Some(d.path().join("out2"));
+        let r = run(&o, &e, &|_| {}).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(r.out_dir.join("public.json")).unwrap()).unwrap();
+        assert!(v["images"].as_array().unwrap().iter().all(|i| i["place"] == "Bisbee, Arizona" && i["title"] == "Old barn from above"));
+        // a bad --place stops before anything is written
+        o.place = Some("100 Example Rd".into());
+        o.out = Some(d.path().join("out3"));
+        assert!(run(&o, &e, &|_| {}).is_err());
+        assert!(!d.path().join("out3").exists());
+        // no place known: null, and the title falls back to plain words
+        e.place = None;
+        let mut o = opts(vec![flight]);
+        o.out = Some(d.path().join("out4"));
+        let r = run(&o, &e, &|_| {}).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(r.out_dir.join("public.json")).unwrap()).unwrap();
+        assert!(v["images"][0]["place"].is_null());
+        assert_eq!(v["images"][0]["title"], "Aerial view");
+    }
+
+    #[test]
+    fn every_set_is_logged() {
+        let d = tempfile::tempdir().unwrap();
+        let flight = big_flight(d.path());
+        let det = Fake(BTreeMap::new(), false);
+        let log = d.path().join("state").join(LOG_FILE);
+        assert!(log_text(&log).unwrap().contains("No free sets"));
+        let mut e = env(&det, None, None);
+        e.log = Some(log.clone());
+        let r1 = run(&opts(vec![flight.clone()]), &e, &|_| {}).unwrap();
+        let mut o = opts(vec![flight.clone()]);
+        o.set = SetKind::Partner;
+        o.to = Some("Example Ranch, Co \"East\"".into());
+        o.out = Some(d.path().join("partner"));
+        let r2 = run(&o, &e, &|_| {}).unwrap();
+        // a refused set is not logged
+        e.job = Some(Job { library: true, ..Job::default() });
+        assert!(run(&opts(vec![flight]), &e, &|_| {}).is_err());
+        let text = log_text(&log).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines[0], LOG_HEADER);
+        assert_eq!(lines[1], format!("2026-11-28,Flight-1_1541,open,anyone,{},{}", r1.manifest.items.len(), r1.out_dir.display()));
+        assert!(lines[2].starts_with("2026-11-28,Flight-1_1541,partner,\"Example Ranch, Co \"\"East\"\"\","), "{}", lines[2]);
+        assert!(lines[2].ends_with(&format!(",{},{}", r2.manifest.items.len(), r2.out_dir.display())));
+        // an unwritable log is a note, not a failure
+        let blocker = d.path().join("file");
+        fs::write(&blocker, "x").unwrap();
+        e.job = Some(Job::default());
+        e.log = Some(blocker.join("share-log.csv"));
+        let notes = std::cell::RefCell::new(Vec::new());
+        let mut o = opts(vec![big_flight(&d.path().join("again"))]);
+        o.out = Some(d.path().join("again-out"));
+        assert!(run(&o, &e, &|n| notes.borrow_mut().push(n.to_string())).is_ok());
+        assert!(notes.borrow().iter().any(|n| n.contains("give-away log")));
+    }
+
+    /// A one-shot local web server; returns its base URL and the request it saw.
+    fn page_server(status: u16, body: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Ok((mut c, _)) = l.accept() else { return };
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = c.read(&mut tmp).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            let _ = tx.send(String::from_utf8_lossy(&buf).to_string());
+            let out = format!("HTTP/1.1 {status} X\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            let _ = c.write_all(out.as_bytes());
+        });
+        (base, rx)
+    }
+
+    #[test]
+    fn credit_is_found_in_page_html() {
+        let good = "<p>Aerial photo by <a href=\"https://www.strongholdprecisionaerials.com/free-aerials/\"><b>Stronghold</b>\n Precision&nbsp;Aerials</a>, CC BY 4.0</p>";
+        assert_eq!(page_shows_credit(good), (true, true));
+        assert_eq!(page_shows_credit("<p>Photo: Stronghold Precision Aerials</p>"), (true, false));
+        assert_eq!(page_shows_credit("{\"u\":\"https:\\/\\/strongholdprecisionaerials.com\\/free-aerials\"}"), (false, true));
+        assert_eq!(page_shows_credit("<p>Nice barn</p><a href=\"https://strongholdprecisionaerials.com/\">us</a>"), (false, false));
+        assert_eq!(live_url("example.com/news/barn").unwrap(), "https://example.com/news/barn");
+        assert_eq!(live_url("http://example.com").unwrap(), "http://example.com");
+        assert!(live_url("ftp://example.com").is_err() && live_url("").is_err() && live_url("a b").is_err());
+    }
+
+    #[test]
+    fn check_live_fetches_once_and_says_yes_or_no() {
+        let (base, seen) = page_server(200, "<html><body><img src=\"a.jpg\"><p>Photo: Stronghold Precision Aerials (<a href=\"https://strongholdprecisionaerials.com/free-aerials\">free aerials</a>)</p></body></html>");
+        let c = check_live(&format!("{base}/news/barn"), Duration::from_secs(5)).unwrap();
+        assert!(c.ok() && c.credit && c.link);
+        let req = seen.recv().unwrap();
+        assert!(req.starts_with("GET /news/barn "), "{req}");
+        assert!(req.to_lowercase().contains("user-agent: dji-offload credit check"), "{req}");
+
+        let (base, _) = page_server(200, "<p>Great barn photo!</p>");
+        let c = check_live(&base, Duration::from_secs(5)).unwrap();
+        assert!(!c.ok() && !c.credit && !c.link);
+
+        let (base, _) = page_server(404, "gone");
+        assert!(check_live(&base, Duration::from_secs(5)).unwrap_err().to_string().contains("404"));
+
+        // a server that never answers times out
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let hold = std::thread::spawn(move || {
+            let c = l.accept();
+            std::thread::sleep(Duration::from_secs(2));
+            drop(c);
+        });
+        let t = Instant::now();
+        assert!(check_live(&format!("http://{addr}/"), Duration::from_millis(300)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(2));
+        let _ = hold.join();
     }
 
     #[test]

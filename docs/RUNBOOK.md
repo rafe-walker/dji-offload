@@ -1051,8 +1051,31 @@ votes), `src/gui/morning.rs` (the window), `macos.rs` (the LaunchAgent).
 - **`public.json`** (`free-set-public/1`): the auto-approved stills and social
   copies only, grouped by picture (slug, caption, alt text, credit, licence,
   files with variant, size, bytes, sha256). Clips and posters are not listed.
-- **Client guard.** The flight's job comes from the ledger (matched by folder
-  name and date). A flight with a client is refused unless `--client-ok`.
+- **Client and library guards.** The flight's job comes from the ledger
+  (matched by folder name and date). A flight with a client is refused unless
+  `--client-ok`; a flight tagged `library` (the paid pre-flown catalog) is
+  refused unless `--library-ok`. A library flight for a client needs both.
+  `promo` flights are fine.
+- **`title` and `place` in `public.json`** (added fields, schema unchanged at
+  `free-set-public/1`; `manifest.json` gains `place` and per-item `title`).
+  `title` is `--title`, else the caption's first sentence cut to 70 characters
+  at a word, else "Aerial view near PLACE" / "Aerial view". `place` is
+  `--place`, else from the ledger's place for the flight: "TOWN, Arizona" when
+  the centre is in an incorporated town, "Cochise County, Arizona" when it fell
+  on a county parcel, else null. It is never the situs address, APN or
+  position; `--place` with a digit is refused, and titles or places naming the
+  maker are refused.
+- **Give-away log.** Each finished set appends
+  `date,flight,set,recipient,files,output` to `share-log.csv` in the state dir
+  (header on first write, CSV-quoted; recipient is `anyone` for open sets).
+  A write failure is a note, not an error. `share --log` prints it.
+- **`share --check-live URL`.** One GET (no retries, 20 s overall timeout, up to
+  5 redirects, body capped at 5 MB, a `dji-offload credit check` user agent);
+  a scheme-less URL gets `https://`. Yes/no for the credit name in the page
+  text (tags stripped, entities and white space normalised) and for a link to
+  the free-aerials page (any scheme, `www.` or JSON-escaped slashes). Non-2xx,
+  or either check missing, exits non-zero. Pages rendered by JavaScript or
+  behind a login read as missing.
 - **`share --check-credits DIR`.** Every JPEG under DIR must still have the
   credit (Artist), a copyright line, XMP UsageTerms and WebStatement, and no
   maker word, unexpected EXIF tag or GPS; `LICENSE.txt` and `CREDIT.txt` must
