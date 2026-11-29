@@ -212,6 +212,7 @@ back, `uninstall` removes both.
 | `dji-offload ai pick FLIGHT [--model M] [--dry-run] [--heuristic] [--batch]` | Claude looks at the `see` sheets and shot table and writes `.dji-offload/picks.json` (shots, stills, captions); heuristic fallback with no key or over budget. Frames, never GPS/parcels, are sent |
 | `dji-offload ai batch-status FLIGHT` / `batch-collect FLIGHT` | Check and fetch a half-price Batch API pick |
 | `dji-offload see CLIP\|FLIGHT --ask "question"` | Send the sheet(s) to Claude and print the answer |
+| `dji-offload mcp [--print-config] [--root DIR]` | A Model Context Protocol server on stdio so Claude (Desktop, Code, or on this Mac) can work on the footage: list_flights, index_flight, find_shots, see (image), grab_still, render_cut, pick_shots, share_set, plan_mission (dry run), firmware_status. Renders, shares and paid AI picks need `confirm: true`; paths must stay inside the destination. `--print-config` prints the Claude Desktop JSON and the `claude mcp add` command |
 
 Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.

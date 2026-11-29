@@ -29,6 +29,7 @@ mod land;
 mod ledger;
 mod logs;
 mod macos;
+mod mcp;
 mod media;
 mod menu_ids;
 mod mission;
@@ -415,6 +416,17 @@ enum Cmd {
     Ai {
         #[command(subcommand)]
         cmd: AiCmd,
+    },
+    /// Let Claude work on your drone footage: runs a Model Context Protocol
+    /// server on stdin/stdout (see `how mcp`). `mcp --print-config` prints the
+    /// settings to paste into Claude Desktop and the `claude mcp add` command.
+    Mcp {
+        /// Print ready-to-paste setup for Claude Desktop and Claude Code, then exit.
+        #[arg(long)]
+        print_config: bool,
+        /// Another folder the tools may read and write in (besides the destination). Repeatable.
+        #[arg(long = "root")]
+        roots: Vec<PathBuf>,
     },
 }
 
@@ -1013,6 +1025,7 @@ fn main() -> Result<()> {
             AiCmd::BatchStatus { flight } => ai::cmd::run_batch_status(&flight),
             AiCmd::BatchCollect { flight } => ai::cmd::run_batch_collect(&flight),
         },
+        Cmd::Mcp { print_config, roots } => mcp::run_cmd(print_config, roots),
     }
 }
 
