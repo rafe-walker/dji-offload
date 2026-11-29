@@ -41,7 +41,6 @@ Claude can only open folders **inside your drone destination folder** (the one i
 - **share_set**: makes the public-safe picture set for your website and posts, with camera details removed. Pictures with people, faces or plates are marked "needs review". Without confirm it lists the pictures it would use (the camera's photos and the grabbed stills). A file that is not there, or a flight with no pictures, is an error.
 - **plan_mission**: plans a waypoint mission and shows the route as a picture. It is a **dry run**: it never writes a mission file and never touches the controller.
 - **morning_drafts**: what the overnight `nightly` job made: the newest morning review (draft videos with their length, stills, captions) with file paths, and whether each night worked. It checks the review against the folder: drafts or stills made later, files that are gone, and a `picks.json` redone since are listed under "stale". Empty captions say "none generated". Look only; it changes nothing.
-- **firmware_status**: whether the drone, controller or app needs an update, from the last check.
 
 ## The safety covers
 

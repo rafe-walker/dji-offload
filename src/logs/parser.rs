@@ -56,12 +56,6 @@ impl OpenLog for Opened {
             if out.battery_serial.is_none() {
                 out.battery_serial = f.serial.battery1.clone();
             }
-            if let Some(v) = f.firmware.aircraft.clone().filter(|v| !v.is_empty()) {
-                out.aircraft_firmware = Some(v);
-            }
-            if let Some(v) = f.firmware.remote_controller.clone().filter(|v| !v.is_empty()) {
-                out.rc_firmware = Some(v);
-            }
             let rth = matches!(f.osd.go_home_status, Some(s) if !matches!(s, GoHomeStatus::Standby))
                 || matches!(
                     f.osd.flight_action,

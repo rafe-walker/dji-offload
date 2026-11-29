@@ -875,39 +875,6 @@ free-aerials page, Google Business Profile and social posts.
 - Captions: `--caption-file` (file name or stem -> text), else the matching
   `stills[].reason` in `picks.json`, else its single `alt_text`.
 
-### Firmware check (`dji-offload firmware`, `set firmware-check weekly|off`, `set firmware-notes-url URL|off`)
-
-Tells you when the aircraft, the RC 2 or DJI Fly is behind.
-
-- **Installed versions.** Aircraft and controller firmware come from the newest
-  decoded flight log (dji-log-parser's firmware record; needs the log's cached
-  keychain), the DJI Fly version from the log header. If the log has no controller
-  version, the `Device version:` line of `mtp-detect` is used when it looks like a
-  firmware number. The photo EXIF `Software` tag (for example `10.00.12.21`) is
-  shown but never compared: it is not confirmed to be the aircraft firmware.
-- **Latest versions.** DJI's Mavic 4 Pro release-notes PDF (aircraft, RC Pro 2,
-  RC 2, DJI Fly per dated release). DJI has no feed or public JSON API, and the
-  downloads page is drawn by script (and region-gated). Sources, in order:
-  1. `firmware-notes-url` (https, spaces encoded): when set it is the only source,
-     re-read on every weekly check and right away after the setting changes.
-  2. Dated release-notes PDF links on the downloads page, on `*.djicdn.com` or
-     `*.dji.com`, including escaped links in script data (`https:\/\/...`).
-  3. HEAD probes of the old date-named address
-     (`.../mavic-4-pro/YYYYMMDDUM/DJI_Mavic_4_Pro_Release_Notes_en_YYYYMMDD.pdf`;
-     403/404 = not there), newest day first, stopping at the first hit. Never more
-     than 8 per check (the days since the last look, ending tomorrow). As of
-     2026-11 notes after 2026-04-30 are not at this address (they sit on
-     `terra-1-g.djicdn.com` under an unguessable folder), so for them use the setting.
-  The `firmware` answer names the source ("Found through ..."). Each PDF lists all
-  earlier releases, so the newest one is enough. The text is pulled from the PDF's
-  plain `Tj`/`TJ` strings; any other layout is reported as unreadable.
-- **When.** At most once a week (cached in `firmware.json` in the state folder);
-  a failed try waits a day; `--refresh` forces. After an offload the menu-bar app
-  runs it on its background thread and shows one notification plus one panel log
-  line per new version. Notes older than about 200 days add a caveat.
-- **Versions.** `v01.00.0900` (notes) equals `1.0.9.0` (log): a four-digit last part
-  is read as two numbers. Fly versions are plain dotted numbers.
-
 ## 8. Waypoint missions (`dji-offload mission`)
 
 `mission plan` writes a DJI Fly waypoint mission (KMZ with `wpmz/template.kml`
@@ -973,7 +940,7 @@ in `src/mission/mod.rs`) needs the controller plugged in and is not built.
   `list_flights`, `index_flight`, `find_shots`, `see` (JPEG image content,
   longest edge 1568, at most 900 KB, base64), `grab_still` (path + image),
   `render_cut`, `pick_shots`, `get_picks` (read-only `picks.json`), `share_set`,
-  `plan_mission`, `morning_drafts`, `firmware_status`. `see` and `grab_still`
+  `plan_mission`, `morning_drafts`. `see` and `grab_still`
   take a clip file name or stem, a 4-digit clip number or a shot id
   (`0005-03`; `grab_still` then defaults to the middle of the shot).
   `grab_still` refuses a time past the clip's end and never overwrites: a
@@ -992,7 +959,7 @@ in `src/mission/mod.rs`) needs the controller plugged in and is not built.
   lists its files; zero pictures is an error. `plan_mission` is
   dry-run only (summary, safety verdict, preview picture; no KMZ, nothing to the
   controller; the preview PNG goes to `<state dir>/mcp-previews/`).
-  `firmware_status` only contacts DJI with `refresh: true`. An existing
+  An existing
   `picks.json` or output video is never replaced silently (`overwrite: true`
   for picks; renders refuse an existing `out`). Shared sets never keep GPS.
 - Paths: `..` is refused; the path (or, for a file that does not exist yet, its

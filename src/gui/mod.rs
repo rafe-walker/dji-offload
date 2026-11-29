@@ -738,17 +738,6 @@ impl App {
                     ui.emit(Event::Log { line: l.clone() });
                     macos::notify("Ready to edit", &l);
                 }
-            }            // Weekly firmware look (a no-op between weeks or when switched off):
-            // one notification and one panel line per new update.
-            if error.is_none()
-                && !demo
-                && let Ok(cfg) = Config::load()
-            {
-                let lines = crate::firmware::after_offload(&cfg);
-                for l in lines.iter().filter(|l| l.starts_with("Firmware update available")) {
-                    ui.emit(Event::Log { line: l.clone() });
-                    macos::notify("Firmware update", l.trim_start_matches("Firmware update available. "));
-                }
             }
         });
         if let Err(e) = spawned {
