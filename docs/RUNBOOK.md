@@ -823,6 +823,37 @@ and records signed build provenance.
 
 Test fixtures use fictional APNs, addresses and coordinates only.
 
+### A free set to give away (`dji-offload share`)
+
+`dji-offload share FLIGHT|FILES` writes `<flight>/Share/<date>/` for the SPA
+free-aerials page, Google Business Profile and social posts.
+
+- Stills: decoded, converted to sRGB, re-encoded (drops all metadata), 1600 and
+  2400 px long edge at quality 85 (a size larger than the source is skipped).
+  Then only Artist, Copyright (`© <year> Stronghold Precision Aerials. CC BY 4.0`),
+  optional ImageDescription and XMP (dc:creator/rights/title/description,
+  xmpRights:UsageTerms and WebStatement, cc:license) are written: by exiftool
+  when installed (also IPTC), otherwise by a built-in EXIF/XMP writer. GPS only
+  with `--keep-gps`.
+- Fail closed: the written bytes are read back; a maker word (dji, mavic,
+  hasselblad), any EXIF tag outside the allowed set, or unrequested GPS aborts
+  that picture.
+- Output names are `aerial-NN-<size>.jpg`; the source-name mapping goes to
+  `.dji-offload/share-<date>.json`, not into the shareable folder.
+- `--clips`: at most 16 s, 1080p H.264, CRF 23 capped at 6 Mbps, no audio, no
+  data/subtitle streams, `-map_metadata -1`, handler name `Video`, plus a poster.
+  A flight folder uses `picks.json` picks (up to 3, from the colour-fixed copy
+  when one exists); clip files take `--clip-start/--clip-secs`.
+- Faces, people and possible number plates: a Swift script (Vision face and
+  human rectangles, plus letter+digit strings from text recognition) run
+  through `/usr/bin/swift` or `xcrun swift`, 180 s timeout, only on macOS.
+  Detected images, images the detector skipped, everything when Vision is
+  unavailable, and every clip are `needs_review` and absent from
+  `auto_approved` in `manifest.json`. A helper, not a guarantee; nothing is
+  blurred.
+- Captions: `--caption-file` (file name or stem -> text), else the matching
+  `stills[].reason` in `picks.json`, else its single `alt_text`.
+
 ### Firmware check (`dji-offload firmware`, `set firmware-check weekly|off`)
 
 Tells you when the aircraft, the RC 2 or DJI Fly is behind.
