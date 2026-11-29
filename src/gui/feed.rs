@@ -201,8 +201,13 @@ mod tests {
         for n in 501..=510 {
             tx.send(Item::Ev(Stamped::now(Msg::Ev { e: file(n) }))).unwrap();
         }
-        std::thread::sleep(Duration::from_millis(120)); // the tail goes out on its own
-        assert_eq!(batches.lock().unwrap().iter().map(Vec::len).sum::<usize>(), 510);
+        // The tail goes out on its own (after 40 ms); wait for it, however slow the machine.
+        let total = || batches.lock().unwrap().iter().map(Vec::len).sum::<usize>();
+        let give_up = Instant::now() + Duration::from_secs(10);
+        while total() < 510 && Instant::now() < give_up {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(total(), 510);
         tx.send(Item::Ev(Stamped::now(Msg::Ev { e: Event::Finished { safe_to_unplug: true } }))).unwrap();
         drop(tx);
         t.join().unwrap();
