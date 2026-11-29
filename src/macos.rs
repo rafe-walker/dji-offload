@@ -13,6 +13,8 @@ use crate::bundle;
 pub const LABEL: &str = "io.github.rafe-walker.dji-offload";
 /// The menu-bar app (`dji-offload menubar`), started at login.
 pub const MENUBAR_LABEL: &str = "io.github.rafe-walker.dji-offload.menubar";
+/// The overnight drafts job (`dji-offload nightly`), run on a schedule.
+pub const NIGHTLY_LABEL: &str = "io.github.rafe-walker.dji-offload.nightly";
 
 /// Escape text for use inside an AppleScript string literal.
 pub fn applescript_escape(s: &str) -> String {
@@ -201,6 +203,7 @@ pub fn install_menubar(state: &Path, start: bool) -> Result<PathBuf> {
 
 /// Remove both agents (a running menu-bar app quits) and the app bundle.
 pub fn uninstall() -> Result<()> {
+    remove_agent(NIGHTLY_LABEL, true)?;
     remove_agent(LABEL, true)?;
     remove_agent(MENUBAR_LABEL, !running_as(MENUBAR_LABEL))?;
     let home = dirs::home_dir().context("no home")?;
@@ -210,6 +213,70 @@ pub fn uninstall() -> Result<()> {
         Err(e) => eprintln!("warning: {e:#}"),
     }
     Ok(())
+}
+
+/// `02:30` -> (2, 30).
+pub fn parse_at(s: &str) -> Result<(u32, u32)> {
+    let bad = || anyhow::anyhow!("--at takes a time like 02:30 (24-hour)");
+    let (h, m) = s.trim().split_once(':').ok_or_else(bad)?;
+    let (h, m): (u32, u32) = (h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?);
+    if h > 23 || m > 59 {
+        return Err(bad());
+    }
+    Ok((h, m))
+}
+
+fn nightly_log_path() -> Result<PathBuf> {
+    Ok(dirs::home_dir().context("no home")?.join("Library/Logs/dji-offload-nightly.log"))
+}
+
+/// The nightly agent's plist: `dji-offload nightly` every day at `hour:minute`
+/// (launchd runs a missed time when the Mac wakes), at low priority.
+pub fn nightly_plist_text(bin: &Path, hour: u32, minute: u32, log: &Path) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{NIGHTLY_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{bin}</string>
+    <string>nightly</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key><integer>{hour}</integer>
+    <key>Minute</key><integer>{minute}</integer>
+  </dict>
+  <key>RunAtLoad</key><false/>
+  <key>Nice</key><integer>10</integer>
+  <key>LowPriorityIO</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict>
+</plist>
+"#,
+        bin = bin.display(),
+        log = log.display()
+    )
+}
+
+/// Install the nightly agent (the other agents are left as they are).
+pub fn install_nightly(state: &Path, at: &str) -> Result<PathBuf> {
+    let (h, m) = parse_at(at)?;
+    let bin = install_binary(state)?;
+    write_agent(NIGHTLY_LABEL, &nightly_plist_text(&bin, h, m, &nightly_log_path()?), true)
+}
+
+/// Remove only the nightly agent.
+pub fn uninstall_nightly() -> Result<()> {
+    remove_agent(NIGHTLY_LABEL, true)
+}
+
+pub fn nightly_installed() -> bool {
+    plist_for(NIGHTLY_LABEL).map(|p| p.exists()).unwrap_or(false)
 }
 
 /// The `StartOnMount` agent (`run --auto` on every mount) is installed.
@@ -288,5 +355,50 @@ mod agent_tests {
         assert!(mb.contains(&format!("<string>{MENUBAR_LABEL}</string>")) && mb.contains("<string>menubar</string>"));
         assert!(!mb.contains("StartOnMount"));
         assert_ne!(plist_for(LABEL).unwrap(), plist_for(MENUBAR_LABEL).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod nightly_tests {
+    use super::*;
+
+    #[test]
+    fn nightly_plist_is_stable() {
+        let text = nightly_plist_text(Path::new("/Users/x/Library/Application Support/dji-offload/bin/dji-offload"), 2, 30, Path::new("/Users/x/Library/Logs/dji-offload-nightly.log"));
+        let want = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.github.rafe-walker.dji-offload.nightly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/x/Library/Application Support/dji-offload/bin/dji-offload</string>
+    <string>nightly</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key><integer>2</integer>
+    <key>Minute</key><integer>30</integer>
+  </dict>
+  <key>RunAtLoad</key><false/>
+  <key>Nice</key><integer>10</integer>
+  <key>LowPriorityIO</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>/Users/x/Library/Logs/dji-offload-nightly.log</string>
+  <key>StandardErrorPath</key><string>/Users/x/Library/Logs/dji-offload-nightly.log</string>
+</dict>
+</plist>
+"#;
+        assert_eq!(text, want);
+    }
+
+    #[test]
+    fn at_times_are_checked() {
+        assert_eq!(parse_at("02:30").unwrap(), (2, 30));
+        assert_eq!(parse_at(" 23:59 ").unwrap(), (23, 59));
+        assert_eq!(parse_at("0:05").unwrap(), (0, 5));
+        for bad in ["24:00", "2:60", "2", "ab:cd", "", "02:30:00", "-1:00"] {
+            assert!(parse_at(bad).is_err(), "{bad}");
+        }
     }
 }

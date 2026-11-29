@@ -10,6 +10,8 @@ pub const SHOW_MAP: &str = "show_map";
 /// Grab stills… in the tray menu, and the same item in the app menu.
 pub const GRAB: &str = "grab";
 pub const GRAB_APP: &str = "grab_app";
+/// Morning drafts… in the tray menu: the review of the overnight job.
+pub const MORNING: &str = "morning";
 pub const OPEN_FOLDER: &str = "open_folder";
 pub const BACKUP_NOW: &str = "backup_now";
 pub const LOGS_PULL: &str = "logs_pull";
@@ -42,6 +44,7 @@ pub const MENU_IDS: &[&str] = &[
     SHOW_MAP,
     GRAB,
     GRAB_APP,
+    MORNING,
     OPEN_FOLDER,
     BACKUP_NOW,
     LOGS_PULL,
