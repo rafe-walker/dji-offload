@@ -13,7 +13,7 @@ const dj = (() => {
     started: null, found: null, nothingNew: null,
     flights: [], dests: [], totalFiles: 0, totalBytes: 0,
     doneFiles: 0, doneBytes: 0, perFlight: [], perFlightDest: [],
-    last: null, samples: [], failed: [], copyDone: null,
+    last: null, prog: null, savedBytes: 0, samples: [], failed: [], copyDone: null,
     wipeQ: null, wipeAnswered: false, wipe: null, wipeDone: null,
     jobsQ: null, jobsAnswered: false, lastJobsQ: null, chosen: null, fileSeen: new Map(), filesChecked: 0, ejected: null, backups: [],
     warnings: [], errors: [], finished: null, end: null, log: [],
@@ -91,8 +91,18 @@ const dj = (() => {
     const f = api.S.flights[i];
     return f && files(f) ? Math.min(1, api.S.perFlight[i] / (files(f) * ndest())) : 0;
   };
-  const frac = () => (api.S.totalBytes ? Math.min(1, api.S.doneBytes / api.S.totalBytes) : api.S.copyDone ? 1 : 0);
-  // Bytes per second over the last few seconds.
+  // Work is counted in bytes, twice per file: once for the copy pass, once
+  // for the check pass (re-reading the copy). That keeps the bar moving
+  // inside a 4 GB clip and never parks at 100% while the last file is checked.
+  const liveCopy = () => { const p = api.S.prog; return p ? (p.phase === 'check' ? p.fileBytes : p.passDone) : 0; };
+  const workDone = () => {
+    const S = api.S, p = S.prog;
+    return S.doneBytes * 2 + (p ? (p.phase === 'check' ? p.fileBytes + p.passDone : p.passDone) : 0);
+  };
+  const frac = () => (api.S.totalBytes ? Math.min(1, workDone() / (api.S.totalBytes * 2)) : api.S.copyDone ? 1 : 0);
+  // Bytes saved so far, each file once (live inside the current file).
+  const doneGB = () => gb((api.S.doneBytes + liveCopy()) / ndest());
+  // Bytes per second (copy or check, whichever is running) over the last few seconds.
   const speed = () => {
     const s = api.S.samples;
     if (s.length < 2) return 0;
@@ -101,7 +111,15 @@ const dj = (() => {
   };
   const left = () => {
     const v = speed();
-    return v > 0 ? (api.S.totalBytes - api.S.doneBytes) / v : null;
+    return v > 0 ? (api.S.totalBytes * 2 - workDone()) / v : null;
+  };
+  // What the run saved: each file once, however many drives it went to.
+  // Prefers the engine's own count; older senders get it worked out here.
+  const saved = () => {
+    const S = api.S, cd = S.copyDone, drv = ndest();
+    if (cd && cd.unique_files > 0) return { files: cd.unique_files, bytes: cd.unique_bytes, drives: cd.drives || drv };
+    if (S.filesChecked > 0) return { files: S.filesChecked, bytes: S.savedBytes, drives: drv };
+    return { files: cd ? Math.round(cd.copied / drv) : 0, bytes: cd ? cd.bytes / drv : 0, drives: drv };
   };
 
   // ---- folding messages into the state ----
@@ -149,26 +167,36 @@ const dj = (() => {
           pd[e.dest] = (pd[e.dest] || 0) + 1;
         }
         S.last = { ...e, at };
-        S.samples.push([at, e.done_bytes]);
+        S.prog = null;
+        S.samples.push([at, workDone()]);
         while (S.samples.length > 2 && at - S.samples[0][0] > 4000) S.samples.shift();
         // One line per file: later copies of the same file add their drive to it.
         const key = `${e.flight}/${e.name}`;
         let seen = S.fileSeen.get(key);
         if (!seen) { seen = { dests: [], entry: null }; S.fileSeen.set(key, seen); }
         if (!seen.dests.includes(e.dest)) seen.dests.push(e.dest);
-        if (seen.dests.length === ndest()) S.filesChecked++;
+        if (seen.dests.length === ndest() && !seen.counted) { seen.counted = true; S.filesChecked++; S.savedBytes += e.bytes; }
         const to = S.dests.length > 1 ? ` · ${seen.dests.map(destLabel).join(' + ')}` : '';
         const text = `${kindWord(e.kind)} ${fileNo(e.name)} checked${to}`;
         if (seen.entry && S.log.includes(seen.entry)) { seen.entry.text = text; seen.entry.rev++; } else seen.entry = log(at, text, e.flight);
         break;
       }
+      case 'copy_progress':
+        S.prog = { dest: e.dest, flight: e.flight, name: e.name, phase: e.phase, passDone: e.pass_done, passTotal: e.pass_total, fileBytes: e.file_bytes, at };
+        S.doneBytes = e.done_bytes;
+        S.samples.push([at, workDone()]);
+        while (S.samples.length > 2 && at - S.samples[0][0] > 4000) S.samples.shift();
+        break;
       case 'file_failed':
         S.failed.push(e);
+        S.prog = null;
         log(at, `FAILED ${fileNo(e.name)} (${destLabel(e.dest)}): ${e.error}`);
         break;
       case 'copy_done':
         S.copyDone = { ...e, at };
-        log(at, `copy done · ${num(e.copied)} copied, ${num(e.already_there)} already there, ${num(e.failed)} failed`);
+        S.prog = null;
+        const sv = saved();
+        log(at, `copy done · ${num(sv.files)} file${sv.files === 1 ? '' : 's'} saved${sv.drives > 1 ? `, each on ${sv.drives} drives` : ''}, ${num(e.already_there)} already there, ${num(e.failed)} failed`);
         break;
       case 'wipe_progress':
         S.wipe = e;
@@ -311,7 +339,7 @@ const dj = (() => {
       api.svg('rect', { x: 58, y: 24, width: 22, height: 22, rx: 2, fill: '#3b4a37' })),
     api.h('span', null, name ? fileNo(name) : ''));
 
-  Object.assign(api, { gb, clock, clockSec, day, hm12, dur, mmss, num, fileNo, compass, kindWord, uniqTotal, jobWords, files, counts, place, title, destLabel, ndest, flightDone, flightState, flightFrac, frac, speed, left });
+  Object.assign(api, { gb, clock, clockSec, day, hm12, dur, mmss, num, fileNo, compass, kindWord, uniqTotal, jobWords, files, counts, place, title, destLabel, ndest, flightDone, flightState, flightFrac, frac, speed, left, saved, doneGB, liveCopy });
   return api;
 })();
 

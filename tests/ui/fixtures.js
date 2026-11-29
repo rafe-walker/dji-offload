@@ -57,11 +57,17 @@ function copies(order) {
   });
 }
 
-const copyDone = (o = {}) => ev({ type: 'copy_done', copied: 3, bytes: 3_000_000_000, already_there: 0, failed: 0, seconds: 95, ...o });
+const copyDone = (o = {}) => ev({ type: 'copy_done', copied: 6, bytes: 6_000_000_000, already_there: 0, failed: 0, seconds: 95, unique_files: 3, unique_bytes: 3_000_000_000, drives: 2, ...o });
+
+// In-file progress, as src/offload.rs sends it (done_bytes = finished files so far).
+const progress = (o = {}) => ev({
+  type: 'copy_progress', dest: 0, flight: 0, name: 'DJI_0003.MP4', phase: 'copy',
+  pass_done: 1_000_000_000, pass_total: 2_000_000_000, file_bytes: 2_000_000_000, done_bytes: 0, ...o,
+}, 250);
 
 const wipeQ = (o = {}) => ({
   files: 3, bytes: 3_000_000_000, photos: 2, videos: 1, flights: 1,
   checked: [['Mac', 3, 3], ['Backup1', 3, 3]], kept: [], ...o,
 });
 
-module.exports = { T0, at, reset, ev, flight, dests, fileDone, twoDestRunStart, copies, copyDone, wipeQ, FILES };
+module.exports = { T0, at, reset, ev, flight, dests, fileDone, twoDestRunStart, copies, copyDone, progress, wipeQ, FILES };

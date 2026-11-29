@@ -63,7 +63,7 @@ pub enum Item<T> {
 }
 
 /// Forward items until every sender is gone: the frequent events
-/// (`file_done`, `log`, `wipe_progress`) are held for up to `every` and sent
+/// (`file_done`, `copy_progress`, `log`, `wipe_progress`) are held for up to `every` and sent
 /// together; anything else flushes the batch and goes straight through, so
 /// order is kept.
 pub fn pump<T>(rx: Receiver<Item<T>>, every: Duration, mut batch_out: impl FnMut(Vec<Stamped>), mut other_out: impl FnMut(T)) {
@@ -83,7 +83,7 @@ pub fn pump<T>(rx: Receiver<Item<T>>, every: Duration, mut batch_out: impl FnMut
         };
         match got {
             Ok(Item::Ev(s)) => {
-                let file = matches!(s.msg, Msg::Ev { e: Event::FileDone { .. } | Event::Log { .. } | Event::WipeProgress { .. } });
+                let file = matches!(s.msg, Msg::Ev { e: Event::FileDone { .. } | Event::CopyProgress { .. } | Event::Log { .. } | Event::WipeProgress { .. } });
                 if batch.is_empty() {
                     since = Instant::now();
                 }

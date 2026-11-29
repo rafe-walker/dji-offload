@@ -76,13 +76,17 @@ impl Ui for TermUi {
             }
             Event::FileDone { .. } => {}
             Event::FileFailed { name, error, .. } => eprintln!("error: {name}: {error}"),
-            Event::CopyDone { copied, bytes, failed, .. } => {
+            Event::CopyProgress { .. } => {}
+            Event::CopyDone { copied, bytes, failed, unique_files, unique_bytes, drives, .. } => {
                 if failed == 0 && copied > 0 {
                     let st = self.state.lock().unwrap();
-                    let where_to = if st.destinations > 1 { format!(" to {} places", st.destinations) } else { String::new() };
+                    // Each file once, however many drives it is on (older senders: count copies).
+                    let (files, gb_bytes) = if unique_files > 0 { (unique_files, unique_bytes) } else { (copied, bytes) };
+                    let places = drives.max(st.destinations);
+                    let where_to = if places > 1 { format!(", each saved on {places} drives") } else { String::new() };
                     let msg = format!(
-                        "{copied} files ({:.1} GB) copied and verified{where_to}. {}",
-                        bytes as f64 / 1e9,
+                        "{files} files ({:.1} GB) copied and verified{where_to}. {}",
+                        gb_bytes as f64 / 1e9,
                         st.folders.join(", ")
                     );
                     drop(st);

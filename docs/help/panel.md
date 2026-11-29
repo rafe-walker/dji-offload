@@ -18,12 +18,12 @@ Close it with the X. It stays closed until the next copy, or until you ask for i
 
 ## What you'll see
 
-- A ring and a percentage for the whole copy, plus speed and time left.
+- A ring and a percentage for the whole copy, counted in bytes, so it moves steadily even inside one big video. Under it: the file being copied right now ("Copying 2.1 of 4.6 GB", then "Checking ..." while the copy is read back), the speed, and a rough time left.
 - Each flight, with its address and parcel number (APN).
 - A question after the copy: "Clear the drone?" (see "Clear the drone"), then "Who is each flight for?" (see "Who a flight is for").
-- A closing summary and, when it is safe, a green check.
+- A closing summary and, when it is safe, a green check. The tiles count each file once ("11 files saved, 10.3 GB"); when you copy to two drives it adds "each saved on 2 drives" instead of doubling the numbers.
 
-If you close the panel while a question is waiting, the app picks the safe answer: it keeps everything on the drone and decides the flights later.
+If you close the panel while a question is waiting, the app picks the safe answer for the drone: it keeps everything on it. For "Who a flight is for", it saves the choices you already made and leaves the flights you did not touch as "decide later".
 
 ## If something goes wrong
 

@@ -63,6 +63,16 @@ pub enum Kind {
     Other,
 }
 
+/// What a [`Event::CopyProgress`] is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyPhase {
+    /// Reading the drone and writing the copy.
+    Copy,
+    /// Reading the copy back to compare it.
+    Check,
+}
+
 /// Everything the engine reports, in order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -93,8 +103,39 @@ pub enum Event {
         alt_m: Option<f64>,
     },
     FileFailed { dest: usize, name: String, error: String },
-    /// All destinations done.
-    CopyDone { copied: usize, bytes: u64, already_there: usize, failed: usize, seconds: f64 },
+    /// Live progress inside one file (at most ~4 per second), so a large
+    /// video does not look stuck. Sent between `CopyStart` and `FileDone`.
+    CopyProgress {
+        dest: usize,
+        flight: usize,
+        name: String,
+        phase: CopyPhase,
+        /// Bytes of this file done in this pass, and the pass's size.
+        pass_done: u64,
+        pass_total: u64,
+        /// The file's size.
+        file_bytes: u64,
+        /// Running total of finished files across destinations (as in `FileDone`).
+        done_bytes: u64,
+    },
+    /// All destinations done. `copied`/`bytes` count every copy (one per
+    /// destination); the `unique_*` fields count each file once.
+    CopyDone {
+        copied: usize,
+        bytes: u64,
+        already_there: usize,
+        failed: usize,
+        seconds: f64,
+        /// Different files saved (a file on two drives counts once); 0 from older senders.
+        #[serde(default)]
+        unique_files: usize,
+        /// Size of those files, each counted once.
+        #[serde(default)]
+        unique_bytes: u64,
+        /// Destinations the run copied to.
+        #[serde(default)]
+        drives: usize,
+    },
     /// Clearing the drone (only files checked on every destination).
     WipeProgress { deleted: usize, total: usize },
     WipeDone { deleted: usize, bytes: u64, kept: usize, errors: Vec<String> },

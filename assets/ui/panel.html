@@ -217,7 +217,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
       stats = [
         h('div', null, h('span', { class: 'big' }, dj.num(S.filesChecked)), h('span', { class: 'muted' }, ` of ${dj.num(dj.uniqTotal())} files`)),
         multi ? h('div', { class: 'l' }, `each saved on ${S.dests.length} drives`) : null,
-        h('div', { class: 'l' }, `${dj.gb(S.doneBytes / dj.ndest())} of ${dj.gb(S.totalBytes / dj.ndest())} GB`),
+        h('div', { class: 'l' }, `${dj.doneGB()} of ${dj.gb(S.totalBytes / dj.ndest())} GB`),
         S.copyDone ? null : h('div', { class: 'l' }, v ? `${Math.round(v / 1e6)} MB/s` : '– MB/s',
           left != null ? [' · ', h('span', { class: 'gold' }, `about ${dj.dur(left)} left`)] : null),
         h('div', { class: 'row', style: `gap:6px;font-size:12px;color:var(${problems ? '--red' : '--green2'})` },
@@ -231,7 +231,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
       ring(112, 46, 9, parts, { big: pct, small: clearing ? 'CLEARED' : 'COPIED', aria: `${pct} ${clearing ? 'cleared' : 'copied'}` }),
       h('div', { class: 'stats' }, stats))];
 
-    const L = S.last;
+    const L = S.prog && !S.copyDone ? { ...(S.last && S.last.name === S.prog.name ? S.last : {}), name: S.prog.name, flight: S.prog.flight, dest: S.prog.dest } : S.last;
     if (L && !S.copyDone) {
       const f = S.flights[L.flight];
       const nth = (S.perFlightDest[L.flight] || [])[L.dest] || 0;
@@ -239,10 +239,15 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
       if (L.alt_m != null) bits.push(`${Math.round(L.alt_m)} m up`);
       if (L.yaw != null) bits.push(`facing ${dj.compass(L.yaw)}`);
       if (multi) bits.push(`to ${dj.destLabel(L.dest)}`);
+      const P = S.prog;
+      const kind = L.kind || (/\.(mp4|mov|lrf)$/i.test(L.name) ? 'video' : /\.(jpe?g|dng|png)$/i.test(L.name) ? 'photo' : 'file');
+      // Live position inside the current file: "Copying 2.1 of 4.6 GB" / "Checking ...".
+      const live = P ? h('div', { class: 'gold', style: 'font-weight:500' }, `${P.phase === 'check' ? 'Checking' : 'Copying'} ${dj.gb(P.passDone)} of ${dj.gb(P.passTotal)} GB`) : null;
       out.push(h('div', { class: 'now' }, dj.thumb(L.name),
         h('div', { class: 'grow' },
-          h('div', { class: 'muted' }, 'Now copying'),
-          h('div', { style: 'font-weight:500' }, f ? `Flight ${f.num} · ${dj.kindWord(L.kind)} ${nth} of ${dj.files(f)}` : `${dj.kindWord(L.kind)} ${dj.fileNo(L.name)}`),
+          h('div', { class: 'muted' }, P ? (P.phase === 'check' ? 'Now checking' : 'Now copying') : 'Now copying'),
+          h('div', { style: 'font-weight:500' }, P ? L.name : f ? `Flight ${f.num} · ${dj.kindWord(kind)} ${nth} of ${dj.files(f)}` : `${dj.kindWord(kind)} ${dj.fileNo(L.name)}`),
+          live,
           bits.length ? h('div', { class: 'muted' }, bits.join(' · ')) : null)));
     }
     if (S.flights.length) {
@@ -291,17 +296,20 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     const endAt = (S.finished && S.finished.at) || (S.end && S.end.at) || Date.now();
     const tile = (b, s) => h('div', { class: 'card tile' }, h('b', null, b), h('span', null, s));
     const wd = S.wipeDone;
+    const sv = dj.saved();
     // Nothing new was copied, the drone was only cleared: say what was cleared.
     const out = [!cd && wd
       ? h('div', { class: 'tiles' },
         tile(dj.num(wd.deleted), 'files cleared'), tile(dj.gb(wd.bytes), 'GB freed'),
         tile(dj.num(wd.kept), 'kept on drone'), tile(dj.mmss((endAt - S.started) / 1000), 'total time'))
       : h('div', { class: 'tiles' },
-        tile(dj.num(cd ? cd.copied : 0), 'files saved'), tile(dj.gb(cd ? cd.bytes : 0), 'GB'),
+        tile(dj.num(sv.files), 'files saved'), tile(dj.gb(sv.bytes), 'GB'),
         tile(String(S.flights.length), S.flights.length === 1 ? 'flight' : 'flights'), tile(dj.mmss((endAt - S.started) / 1000), 'total time'))];
+    if (!(!cd && wd) && sv.drives > 1) out.push(h('div', { class: 'muted tilesub', style: 'font-size:12px;margin-top:-6px' }, `each saved on ${sv.drives} drives`));
     if (wd && wd.errors && wd.errors.length) out.push(h('div', { class: 'notice warn' }, `${wd.errors.length} file${wd.errors.length === 1 ? '' : 's'} could not be deleted and stay on the drone.`));
+    if (S.jobsAnswered && !S.jobsQ && S.chosen) out.push(h('div', { class: 'notice ok saved' }, savedLine(S)));
     if (!S.jobsQ && S.flights.length) {
-      out.push(h('div', { class: 'flights' }, h('div', { class: 'cap' }, S.jobsAnswered ? 'SAVED · BUILDING DELIVERIES' : 'FLIGHTS'),
+      out.push(h('div', { class: 'flights' }, h('div', { class: 'cap' }, 'FLIGHTS'),
         S.flights.map((f, i) => flightCard(S, f, i))));
     }
     if (S.end && S.end.error && !S.wipeDone) out.push(h('div', { class: 'notice warn' }, 'Nothing was deleted from the drone.'));
@@ -327,11 +335,12 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     const list = h('datalist', { id: 'recent' }, (qs[0] ? qs[0].recent_clients : []).map((c) => h('option', { value: c })));
     return [h('div', { class: 'cap', style: 'margin-top:2px' }, 'WHAT WERE THESE FLIGHTS FOR?'), list, qs.map((q, i) => {
       const f = q.flight, p = picks[i];
-      const input = h('input', { type: 'text', list: 'recent', placeholder: 'Client name', 'aria-label': `Client for flight ${f.num}`, value: p.client, hidden: !p.useClient, oninput: (e) => { p.client = e.target.value; } });
+      const input = h('input', { type: 'text', list: 'recent', placeholder: 'Client name', 'aria-label': `Client for flight ${f.num}`, value: p.client, hidden: !p.useClient, oninput: (e) => { p.client = e.target.value; picksChanged(); } });
       const toggle = (key, label) => {
         const b = h('button', { 'aria-pressed': String(key === 'client' ? p.useClient : p[key]) }, label);
         b.addEventListener('click', () => {
           if (key === 'client') { p.useClient = !p.useClient; input.hidden = !p.useClient; if (p.useClient) input.focus(); b.setAttribute('aria-pressed', String(p.useClient)); } else { p[key] = !p[key]; b.setAttribute('aria-pressed', String(p[key])); }
+          picksChanged();
         });
         return b;
       };
@@ -342,13 +351,52 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     })];
   }
 
+  // What the flights would be saved as right now (null = decide later).
+  const currentChoices = () => picks.map((p) => {
+    const client = p.useClient && p.client.trim() ? p.client.trim() : null;
+    return client || p.library || p.promo ? { client, library: p.library, promo: p.promo, overlay: p.overlay } : null;
+  });
+  // Button label and note follow the picks: only a Client flight builds anything.
+  const anyClient = () => currentChoices().some((c) => c && c.client);
+  const anyPick = () => currentChoices().some(Boolean);
+  let submitBtn = null, submitNote = null;
+  function refreshSubmit() {
+    if (!submitBtn) return;
+    const client = anyClient();
+    submitBtn.textContent = client ? 'Save and build client report' : anyPick() ? 'Save' : 'Decide later';
+    submitNote.textContent = client
+      ? 'Client flights get a branded report and a delivery folder. Other flights are just tagged.'
+      : 'Promo, library and parcel lines only tag the flight and add its spreadsheet row. Nothing is built.';
+  }
+  // Every change is sent to Rust, so closing the panel saves the picks instead of dropping them.
+  function picksChanged() {
+    refreshSubmit();
+    dj.post({ t: 'picks', choices: currentChoices() });
+  }
+
   function submitJobs() {
-    const choices = picks.map((p) => {
-      const client = p.useClient && p.client.trim() ? p.client.trim() : null;
-      return client || p.library || p.promo ? { client, library: p.library, promo: p.promo, overlay: p.overlay } : null;
-    });
+    const choices = currentChoices();
     for (const b of document.querySelectorAll('#foot button')) b.disabled = true;
     dj.post({ t: 'jobs', choices });
+  }
+
+  // "Saved: 3 flights tagged Promo" (and what is being built for clients).
+  function savedLine(S) {
+    const ch = Object.values(S.chosen || {}).filter(Boolean);
+    if (!ch.length) return 'Nothing tagged. All flights stay undecided.';
+    const n = (k) => ch.filter(k).length;
+    const parts = [];
+    const clients = ch.filter((c) => c.client);
+    if (clients.length) parts.push(`${clients.length === 1 ? '1 flight' : `${clients.length} flights`} for ${[...new Set(clients.map((c) => c.client))].join(', ')}`);
+    const tags = [];
+    const lib = n((c) => !c.client && c.library), pro = n((c) => !c.client && c.promo);
+    if (lib) tags.push(`${lib} flight${lib === 1 ? '' : 's'} tagged Library`);
+    if (pro) tags.push(`${pro} flight${pro === 1 ? '' : 's'} tagged Promo`);
+    const extra = n((c) => c.client && (c.library || c.promo));
+    let line = `Saved: ${[...tags, ...parts].join(', ') || `${ch.length} flight${ch.length === 1 ? '' : 's'} tagged`}`;
+    if (extra) line += ` (${extra} also tagged Library or Promo)`;
+    if (clients.length) line += '. Building the client report.';
+    return line;
   }
 
   // ---- footer ----
@@ -362,9 +410,13 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     if (v === 'copy') return h('div', { class: 'row' }, h('div', { class: 'grow', style: 'font-size:11.5px;color:var(--muted);line-height:1.4' },
       clearing ? 'Clearing only files checked on every drive. Keep the drone plugged in.' : 'Every file is checked after copying. The drone stays untouched until you say so.'), map);
     if (v === 'done' && S.jobsQ) {
-      return [h('div', { class: 'btns' }, open, h('button', { class: 'primary', onclick: submitJobs }, 'Build deliveries')),
-        h('div', { class: 'note' }, 'Skip any flight to decide later. This panel stays until you close it.')];
+      submitBtn = h('button', { class: 'primary', onclick: submitJobs }, 'Decide later');
+      submitNote = h('div', { class: 'note' });
+      refreshSubmit();
+      return [h('div', { class: 'btns' }, open, submitBtn), submitNote,
+        h('div', { class: 'note' }, 'Closing the panel saves what you picked. Flights with no pick stay undecided.')];
     }
+    submitBtn = submitNote = null;
     // Videos in this run: offer the Still Grabber.
     const vids = S.flights.reduce((a, f) => a + (f.videos || 0), 0);
     const grab = v === 'done' && vids && !S.jobsQ

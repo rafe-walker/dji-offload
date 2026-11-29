@@ -164,7 +164,7 @@ pub fn run(ui: &dyn Ui) {
             ui.emit(Event::Warning { message: "T7 Mirror will have 41 GB free after this copy.".into() });
         }
     }
-    ui.emit(Event::CopyDone { copied: files, bytes: new_bytes, already_there: 0, failed: 0, seconds: 42.0 });
+    ui.emit(Event::CopyDone { copied: files, bytes: new_bytes, already_there: 0, failed: 0, seconds: 42.0, unique_files: files, unique_bytes: new_bytes, drives: 1 });
     pause(600);
 
     let photos = shots.iter().filter(|s| s.kind == Kind::Photo).count();
