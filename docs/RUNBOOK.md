@@ -854,6 +854,30 @@ free-aerials page, Google Business Profile and social posts.
 - Captions: `--caption-file` (file name or stem -> text), else the matching
   `stills[].reason` in `picks.json`, else its single `alt_text`.
 
+### Firmware check (`dji-offload firmware`, `set firmware-check weekly|off`)
+
+Tells you when the aircraft, the RC 2 or DJI Fly is behind.
+
+- **Installed versions.** Aircraft and controller firmware come from the newest
+  decoded flight log (dji-log-parser's firmware record; needs the log's cached
+  keychain), the DJI Fly version from the log header. If the log has no controller
+  version, the `Device version:` line of `mtp-detect` is used when it looks like a
+  firmware number. The photo EXIF `Software` tag (for example `10.00.12.21`) is
+  shown but never compared: it is not confirmed to be the aircraft firmware.
+- **Latest versions.** DJI's Mavic 4 Pro release-notes PDF (aircraft, RC Pro 2,
+  RC 2, DJI Fly per dated release). It lives in a date-named folder
+  (`.../mavic-4-pro/YYYYMMDDUM/DJI_Mavic_4_Pro_Release_Notes_en_YYYYMMDD.pdf`) and the
+  downloads page is drawn by script, so the check scans the page for links and then
+  probes day by day (HEAD; 403/404 = not there) from the last probed day. Each PDF
+  lists all earlier releases, so the newest one is enough. The text is pulled from
+  the PDF's plain `Tj`/`TJ` strings; any other layout is reported as unreadable.
+- **When.** At most once a week (cached in `firmware.json` in the state folder);
+  a failed try waits a day; `--refresh` forces. After an offload the menu-bar app
+  runs it on its background thread and shows one notification plus one panel log
+  line per new version. Notes older than about 200 days add a caveat.
+- **Versions.** `v01.00.0900` (notes) equals `1.0.9.0` (log): a four-digit last part
+  is read as two numbers. Fly versions are plain dotted numbers.
+
 ## 8. Waypoint missions (`dji-offload mission`)
 
 `mission plan` writes a DJI Fly waypoint mission (KMZ with `wpmz/template.kml`
