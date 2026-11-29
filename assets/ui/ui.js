@@ -119,7 +119,7 @@ const dj = (() => {
     const S = api.S, cd = S.copyDone, drv = ndest();
     if (cd && cd.unique_files > 0) return { files: cd.unique_files, bytes: cd.unique_bytes, drives: cd.drives || drv };
     if (S.filesChecked > 0) return { files: S.filesChecked, bytes: S.savedBytes, drives: drv };
-    return { files: cd ? Math.round(cd.copied / drv) : 0, bytes: cd ? cd.bytes / nd : 0, drives: nd };
+    return { files: cd ? Math.round(cd.copied / drv) : 0, bytes: cd ? cd.bytes / drv : 0, drives: drv };
   };
 
   // ---- folding messages into the state ----
