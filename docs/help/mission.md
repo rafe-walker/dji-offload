@@ -40,7 +40,7 @@ The target is the parcel centre unless you pass `--target "lat,lon"`, or `--flig
 4. Open the mission in DJI Fly again. Check the route on the map, then the height, heading and camera tilt on a few points.
 5. Walk the site first. Set Obstacle Avoidance to Bypass or Brake. Keep your hand ready on the controller.
 
-**Copy the header from DJI Fly.** The file must say which aircraft and camera it is for. We do not guess that: we copy it from a mission DJI Fly wrote. Pass one with `--template THAT.kmz`, or put the copied waypoint folder in `rc-waypoint` in the tool's data folder and the newest mission there is used.
+**Matches a real DJI Fly mission.** The file now has the same layout as a mission DJI Fly itself wrote on an RC 2 with a Mavic 4 Pro (confirmed on a Mavic 4 Pro, DJI Fly as of November 2026): same file names, tags, order and number style, and the aircraft written as DJI Fly writes it. You do not need a template any more. If you want to copy a different aircraft or camera, pass a mission DJI Fly wrote with `--template THAT.kmz` (or put the copied waypoint folder in `rc-waypoint` in the tool's data folder and the newest mission there is used); its aircraft, camera and format version replace the defaults.
 
 Look at missions you already have:
 
@@ -67,10 +67,12 @@ The tool refuses to write anything when:
 
 Always remember: **DJI Fly waypoint flights have no promise of avoiding trees, poles or wires.** Heights are measured from the take-off point, not the ground, so take off from the middle and highest spot. This tool does not check airspace or flight restrictions; do that yourself before you fly.
 
-What is certain and what is not, from our research:
+What is certain and what is not:
 
-- Certain: DJI Fly runs missions from these KMZ files; it does one action per point (so camera tilt is a per-point setting and each point has at most one photo or record action); it ignores timed or distance-based photo and video from a file; a broken heading number stops it loading.
-- Not certain: the exact aircraft and camera numbers for the Mavic 4 Pro (so they are copied, never guessed); the exact list of tags DJI Fly accepts; whether a DJI Fly update will stop the file swap from working.
+- Certain (from a real DJI Fly file, Mavic 4 Pro): the layout of the file, the aircraft numbers (68/0), no camera block, heights from the take-off point, the camera tilt set by actions (tilt at the first point, then a smooth tilt along each leg), headings as numbers per point, stop-at-each-point turns.
+- Certain (from our research): DJI Fly ignores timed or distance-based photo and video from a file; a broken heading number stops it loading.
+- Not certain, because the real file did not use them: the exact photo and record actions (we write them the same way as the tilt actions, one per point), "face the target" heading mode (`--poi-heading`), smooth curved turns for video routes, a heading set on every middle point (DJI Fly set it on the first and last), and several actions on one point (the real file had two at the first point; we write up to three). If DJI Fly drops an action or refuses a route, tell us which; `--poi-heading` or the other way round is the first thing to try.
+- Whether a DJI Fly update will stop the file swap from working.
 - Not tried yet: pushing the file to the controller by USB. That comes later and will back up the old file first.
 - Video routes (orbit, perimeter, reveal) start recording at the first point and stop at the last; turn that off with `--no-record`. The end action is Hover while you are testing; use `--finish rth` once you trust it.
 
@@ -78,7 +80,6 @@ What is certain and what is not, from our research:
 
 - **"REFUSED".** Read the reasons. Shrink the route, lower the height, slow down, or fix the target. `--i-understand` is the last resort.
 - **"no parcel ... in the offline database".** Run `dji-offload parcels update`, or give a KML or GeoJSON file instead of the number.
-- **Warning: UNVERIFIED FILE HEADER.** No template was found, so DJI Fly may refuse the file. Make a mission in DJI Fly, copy it off the controller, and pass it with `--template`.
 - **DJI Fly says it cannot load the waypoints.** Check that the file name is exactly the old one, reopen the mission, and try `--poi-heading` or the other way round. A heading of exactly 0 is written as 1 on purpose.
 - **The mission list still shows the old name or picture.** DJI Fly keeps the placeholder's title. Open it: the real points are inside.
 - **The route looks bent on the controller after you edit it.** Straight-line missions can be drawn wrongly after on-screen edits yet fly correctly. Do not edit; replan.

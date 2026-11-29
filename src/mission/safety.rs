@@ -92,7 +92,7 @@ pub fn estimate(m: &Mission, area: &Area) -> Estimate {
 }
 
 /// Run every check. `understood` only changes wording (overridden vs refused).
-pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool, have_template: bool) -> Report {
+pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool) -> Report {
     let mut r = Report::default();
     let n = m.wps.len();
     if n < 2 {
@@ -200,9 +200,6 @@ pub fn check(m: &Mission, area: &Area, lim: &Limits, finish_is_hover: bool, have
     if finish_is_hover && m.wps.iter().any(|w| w.action == Some(Action::StopRecord)) {
         r.warns.push("The finish action is Hover: the drone waits at the last point until you take over. Use --finish rth once you trust the route.".into());
     }
-    if !have_template {
-        r.warns.push("UNVERIFIED FILE HEADER: no template KMZ from DJI Fly was given, so the aircraft and camera identifiers are left out and DJI Fly may refuse the file. Pass --template with a mission DJI Fly wrote on your controller.".into());
-    }
     r
 }
 
@@ -238,7 +235,7 @@ mod tests {
     #[test]
     fn a_normal_orbit_passes_with_only_warnings() {
         let (a, m) = setup(200.0, 8.0);
-        let r = check(&m, &a, &lim(), true, true);
+        let r = check(&m, &a, &lim(), true);
         assert!(r.hard.is_empty() && r.blocks.is_empty(), "{:?}", r);
         assert!(r.warns.iter().any(|w| w.contains("NO obstacle-avoidance guarantee")));
     }
@@ -246,30 +243,30 @@ mod tests {
     #[test]
     fn refuses_over_400_ft() {
         let (a, m) = setup(401.0, 8.0);
-        let r = check(&m, &a, &lim(), true, true);
+        let r = check(&m, &a, &lim(), true);
         assert!(r.blocks.iter().any(|b| b.contains("400 ft")), "{:?}", r.blocks);
         let (a, m) = setup(400.0, 8.0);
-        assert!(check(&m, &a, &lim(), true, true).blocks.iter().all(|b| !b.contains("400 ft")), "exactly 400 ft is allowed");
+        assert!(check(&m, &a, &lim(), true).blocks.iter().all(|b| !b.contains("400 ft")), "exactly 400 ft is allowed");
     }
 
     #[test]
     fn refuses_too_low() {
         let (a, m) = setup(5.0, 8.0);
-        assert!(check(&m, &a, &lim(), true, true).blocks.iter().any(|b| b.contains("too close to the ground")));
+        assert!(check(&m, &a, &lim(), true).blocks.iter().any(|b| b.contains("too close to the ground")));
     }
 
     #[test]
     fn refuses_points_outside_the_parcel_unless_allowed() {
         let (a, mut m) = setup(200.0, 8.0);
         m.wps[5].lat += 0.01; // a kilometre north
-        let r = check(&m, &a, &lim(), true, true);
+        let r = check(&m, &a, &lim(), true);
         assert!(r.blocks.iter().any(|b| b.contains("leave the parcel")), "{:?}", r.blocks);
         let allowed = Limits { allow_outside: true, ..lim() };
-        let r = check(&m, &a, &allowed, true, true);
+        let r = check(&m, &a, &allowed, true);
         assert!(r.blocks.iter().all(|b| !b.contains("leave the parcel")));
         assert!(r.warns.iter().any(|w| w.contains("--allow-outside")));
         let roomy = Limits { buffer_m: 5_000.0, ..lim() };
-        assert!(check(&m, &a, &roomy, true, true).blocks.iter().all(|b| !b.contains("leave the parcel")), "a big enough buffer accepts it");
+        assert!(check(&m, &a, &roomy, true).blocks.iter().all(|b| !b.contains("leave the parcel")), "a big enough buffer accepts it");
     }
 
     #[test]
@@ -286,24 +283,24 @@ mod tests {
         let (w1, w2) = (at(150.0, 40.0), at(40.0, 150.0)); // one in each arm of the L
         m.wps = vec![w1, w2];
         assert!(m.wps.iter().all(|w| a.inside(a.xy(w.lat, w.lon))), "both ends are inside");
-        let r = check(&m, &a, &lim(), true, true);
+        let r = check(&m, &a, &lim(), true);
         assert!(r.blocks.iter().any(|b| b.contains("1 leg(s)")), "the leg across the notch is caught: {:?}", r.blocks);
     }
 
     #[test]
     fn refuses_fast_and_impossible_speeds() {
         let (a, m) = setup(200.0, 30.0);
-        assert!(check(&m, &a, &lim(), true, true).blocks.iter().any(|b| b.contains("mph")));
+        assert!(check(&m, &a, &lim(), true).blocks.iter().any(|b| b.contains("mph")));
         let (a, m) = setup(200.0, 40.0); // 17.9 m/s, past what DJI Fly accepts
-        assert!(!check(&m, &a, &lim(), true, true).hard.is_empty());
+        assert!(!check(&m, &a, &lim(), true).hard.is_empty());
         let (a, m) = setup(200.0, 0.0);
-        assert!(!check(&m, &a, &lim(), true, true).hard.is_empty());
+        assert!(!check(&m, &a, &lim(), true).hard.is_empty());
     }
 
     #[test]
     fn refuses_a_mission_longer_than_the_battery_allows() {
         let (a, m) = setup(200.0, 1.0); // 1 mph: a very long time
-        let r = check(&m, &a, &lim(), true, true);
+        let r = check(&m, &a, &lim(), true);
         assert!(r.blocks.iter().any(|b| b.contains("battery")), "{:?}", r.blocks);
         let e = estimate(&m, &a);
         assert!(e.total_s > e.route_s, "transit and margin are added");
@@ -313,22 +310,15 @@ mod tests {
     fn hard_limits_cannot_be_ignored() {
         let (a, mut m) = setup(200.0, 8.0);
         m.wps[2].heading = f64::NAN;
-        assert!(!check(&m, &a, &lim(), true, true).hard.is_empty());
+        assert!(!check(&m, &a, &lim(), true).hard.is_empty());
         let (a, mut m) = setup(200.0, 8.0);
         m.wps.truncate(1);
-        assert!(!check(&m, &a, &lim(), true, true).hard.is_empty());
+        assert!(!check(&m, &a, &lim(), true).hard.is_empty());
         let (a, m) = setup(200.0, 8.0);
         let mut big = m.clone();
         while big.wps.len() <= MAX_WAYPOINTS {
             big.wps.push(m.wps[0].clone());
         }
-        assert!(check(&big, &a, &lim(), true, true).hard.iter().any(|h| h.contains("200")));
-    }
-
-    #[test]
-    fn warns_when_the_header_is_unverified() {
-        let (a, m) = setup(200.0, 8.0);
-        assert!(check(&m, &a, &lim(), true, false).warns.iter().any(|w| w.contains("UNVERIFIED")));
-        assert!(check(&m, &a, &lim(), true, true).warns.iter().all(|w| !w.contains("UNVERIFIED")));
+        assert!(check(&big, &a, &lim(), true).hard.iter().any(|h| h.contains("200")));
     }
 }

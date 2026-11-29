@@ -23,8 +23,8 @@ pub fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |c, &b| t[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8))
 }
 
-// 2026-01-01 00:00, fixed so the same mission always gives the same bytes.
-const DOS_DATE: u16 = ((2026 - 1980) << 9) | (1 << 5) | 1;
+// 1980-01-01 00:00 like DJI Fly's own KMZ, and fixed so the same mission always gives the same bytes.
+const DOS_DATE: u16 = (1 << 5) | 1;
 const DOS_TIME: u16 = 0;
 
 /// Build a ZIP archive from `(name, bytes)` entries, in order.
