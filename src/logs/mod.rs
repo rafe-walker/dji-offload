@@ -323,6 +323,13 @@ fn run_all(cfg: &Config, ledger: &Ledger, store: &Store, paths: &Paths) -> Resul
     do_decode(store, paths, false)?;
     do_match(cfg, ledger, store)?;
     do_export(cfg, ledger)?;
+    // Never lets a cloud problem break the pull.
+    if let Some(r) = crate::cloud::auto_sync(cfg) {
+        match r {
+            Ok(line) => say!("{line}"),
+            Err(e) => warn_say!("warning: cloud sync skipped: {e}"),
+        }
+    }
     if pulled.is_some() {
         clear_hint(store, paths, &mtp::Tools::default());
     }

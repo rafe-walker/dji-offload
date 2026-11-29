@@ -128,6 +128,10 @@ pub struct Config {
     /// Where `nightly` writes the morning review and its drafts. Empty = a
     /// `Drafts` folder inside `destination` (`~/Drone/Drafts` by default).
     pub drafts_dir: String,
+    /// Cloudflare account id (32 hex characters; not a secret). Empty = cloud sync off.
+    pub cloudflare_account: String,
+    /// Cloudflare D1 database id (a UUID; not a secret).
+    pub cloudflare_d1: String,
 }
 
 impl Default for Config {
@@ -166,6 +170,8 @@ impl Default for Config {
             ai_per_run_budget: 2.0,
             firmware_check: "weekly".into(),
             drafts_dir: String::new(),
+            cloudflare_account: String::new(),
+            cloudflare_d1: String::new(),
         }
     }
 }
@@ -403,7 +409,27 @@ impl Config {
                     format!("Drafts go to {}", self.drafts_dir)
                 }
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget or drafts-dir"),
+            "cloudflare-account" => {
+                let v = value.trim();
+                if v.is_empty() || v.eq_ignore_ascii_case("off") {
+                    self.cloudflare_account = String::new();
+                    "Cloudflare account cleared; cloud sync is off".to_string()
+                } else {
+                    self.cloudflare_account = crate::cloud::valid_account(v)?;
+                    "Cloudflare account saved (see `dji-offload cloud status`)".to_string()
+                }
+            }
+            "cloudflare-d1" => {
+                let v = value.trim();
+                if v.is_empty() || v.eq_ignore_ascii_case("off") {
+                    self.cloudflare_d1 = String::new();
+                    "Cloudflare D1 database cleared; cloud sync is off".to_string()
+                } else {
+                    self.cloudflare_d1 = crate::cloud::valid_database(v)?;
+                    "Cloudflare D1 database saved (see `dji-offload cloud status`)".to_string()
+                }
+            }
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies, destination, firmware-check, ai, ai-model-fast, ai-model-smart, ai-monthly-budget, ai-per-run-budget, drafts-dir, cloudflare-account, cloudflare-d1 or cloudflare-token"),
         };
         self.save()?;
         Ok(msg)

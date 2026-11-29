@@ -31,6 +31,7 @@ The common ones:
 - `ai` (on, off, auto), `ai-model-fast`, `ai-model-smart`, `ai-monthly-budget` (dollars), `ai-per-run-budget` (dollars): see `dji-offload how ai`. The API key itself is not a setting: `dji-offload set anthropic-key`.
 - `firmware-check` (weekly, off): look for drone, controller and DJI Fly updates after offloads.
 - `drafts-dir` (a folder, or `default`): where the overnight drafts and the morning review go. Default: a `Drafts` folder inside your Drone folder. See `dji-offload how nightly`.
+- `cloudflare-account`, `cloudflare-d1` (ids, or `off`): where `cloud sync` copies your flight log. The API token is not a setting: `dji-offload set cloudflare-token`. See `dji-offload how cloud-sync`.
 
 In the menu, **Open settings file** opens the full file in a text editor.
 
