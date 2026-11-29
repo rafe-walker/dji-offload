@@ -723,6 +723,12 @@ pub fn report(rows: &[Row], c: &Cache, inst: &Installed, today: NaiveDate) -> St
 
 /// `dji-offload firmware [--refresh]`.
 pub fn command(cfg: &Config, force: bool) -> String {
+    command_with(cfg, force, true)
+}
+
+/// `command`, but with `network` false it only reads what was saved last time
+/// and never contacts DJI (used by the MCP server's default).
+pub fn command_with(cfg: &Config, force: bool, network: bool) -> String {
     let (path, mut cache) = match cache_path() {
         Ok(p) => {
             let c = load_cache(&p);
@@ -733,7 +739,7 @@ pub fn command(cfg: &Config, force: bool) -> String {
     let now = chrono::Utc::now().timestamp();
     let today = Local::now().date_naive();
     let mut out = String::new();
-    if due(&cache, now, force) {
+    if network && due(&cache, now, force) {
         match refresh(&mut cache, &Http::new(), today, now) {
             Ok(()) => {}
             Err(e) => out.push_str(&format!("Couldn't reach or read DJI's release notes ({e:#}).\n")),

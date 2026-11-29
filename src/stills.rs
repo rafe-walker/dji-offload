@@ -303,6 +303,14 @@ fn tail(stderr: &[u8]) -> String {
 }
 
 pub fn run(o: &Opts, cfg: &Config) -> Result<()> {
+    run_with(o, cfg, &mut |p, extra| println!("{}{extra}", p.display())).map(|_| ())
+}
+
+/// Like `run`, but each exported still is handed to `done` (path, note text)
+/// instead of being printed, so a caller that owns stdout (the MCP server) can
+/// collect them. Returns the paths written.
+pub fn run_with(o: &Opts, cfg: &Config, done: &mut dyn FnMut(&Path, &str)) -> Result<Vec<PathBuf>> {
+    let mut written: Vec<PathBuf> = Vec::new();
     if !o.clip.is_file() {
         bail!("{} is not a file", o.clip.display());
     }
@@ -408,12 +416,13 @@ pub fn run(o: &Opts, cfg: &Config) -> Result<()> {
             notes.push("D-Log M LUT applied".into());
         }
         let extra = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
-        println!("{}{extra}", out.display());
+        done(&out, &extra);
+        written.push(out);
     }
     if failed > 0 {
         bail!("{failed} still(s) not exported");
     }
-    Ok(())
+    Ok(written)
 }
 
 #[cfg(test)]

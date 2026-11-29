@@ -926,6 +926,46 @@ in `src/mission/mod.rs`) needs the controller plugged in and is not built.
   maker/model); `h264_videotoolbox` on a Mac when available, else libx264
   crf 18; run under `nice`. Default `<flight>/Cuts/<preset>_<timestamp>.mp4`.
 
+### Claude over MCP (`dji-offload mcp`)
+- A Model Context Protocol server (src/mcp/): JSON-RPC 2.0, newline-delimited,
+  on stdin/stdout, written by hand on serde_json (no SDK). Stdout carries
+  protocol messages only; all logs go to stderr. Speaks protocol 2025-11-25
+  and also answers clients that ask for 2025-06-18, 2025-03-26 or 2024-11-05;
+  any other request gets the latest version back. Capabilities: `tools` only.
+  Methods: `initialize`, `ping`, `tools/list`, `tools/call`; notifications
+  (`notifications/initialized`, `cancelled`, anything else) are ignored.
+  Batches are refused (`-32600`). Calls before `initialize` get `-32002`.
+- Error split: unknown tool, missing `name`, non-object `arguments` are JSON-RPC
+  `-32602`. Bad tool arguments (checked against the tool's own `inputSchema`:
+  required, unknown, type, enum, bounds) and failures while working are
+  tool results with `isError: true`, so the model can read them and retry.
+- Tools are thin wrappers over library functions, never a shell-out:
+  `list_flights`, `index_flight`, `find_shots`, `see` (JPEG image content,
+  longest edge 1568, at most 900 KB, base64), `grab_still` (path + image),
+  `render_cut`, `pick_shots`, `share_set`, `plan_mission`, `firmware_status`.
+- Gating: `render_cut`, `share_set` and an AI `pick_shots` need `confirm: true`;
+  without it they return what would happen (the AI pick returns the request
+  size and estimated cost via the `ai pick --dry-run` path). `plan_mission` is
+  dry-run only (summary, safety verdict, preview picture; no KMZ, nothing to the
+  controller; the preview PNG goes to `<state dir>/mcp-previews/`).
+  `firmware_status` only contacts DJI with `refresh: true`. An existing
+  `picks.json` or output video is never replaced silently (`overwrite: true`
+  for picks; renders refuse an existing `out`). Shared sets never keep GPS.
+- Paths: `..` is refused; the path (or, for a file that does not exist yet, its
+  nearest existing folder) is resolved through symlinks and must lie inside
+  `destination` or a `--root` folder. This covers flights, plan clip and audio
+  sources, `out`, share targets and parcel files.
+- Progress: when the call carries `_meta.progressToken`, long tools (index,
+  see, render, share, AI pick) send `notifications/progress` ("started", "still
+  working (N s)" every 3 s, "done") with increasing `progress`; the reply
+  follows. The work itself blocks the connection (one request at a time).
+- Setup: `dji-offload mcp --print-config` prints the `claude_desktop_config.json`
+  entry and the `claude mcp add dji-offload -- <exe> mcp` command with the
+  installed binary's path; `--root DIR` (repeatable) is echoed into both.
+- Tests (src/mcp/tests.rs) drive the server through in-memory buffers on
+  fixture flights: handshake and version negotiation, schema validity, error
+  codes, notification handling, every tool's happy path, confirm gating, path
+  traversal and symlink rejection, progress. No network.
 ## 9. Overnight drafts (`dji-offload nightly`)
 
 Code: `src/nightly/` (`mod.rs` the job, `review.rs` the page, `taste.rs` the
