@@ -266,7 +266,7 @@ body { display: flex; flex-direction: column; }
     const fr = dj.frac(), left = dj.left();
     return [h('div', { class: 'row', style: 'justify-content:space-between;align-items:baseline' }, h('span', { class: 'cap' }, 'OVERALL'), h('span', { class: 'pct' }, `${Math.floor(fr * 100)}%`)),
       h('div', { class: 'bar' }, h('i', { style: `width:${(fr * 100).toFixed(1)}%` })),
-      h('div', { class: 'l' }, h('span', null, `${dj.num(S.doneFiles)} / ${dj.num(S.totalFiles)} ${S.dests.length > 1 ? 'copies' : 'files'} · ${dj.gb(S.doneBytes)} / ${dj.gb(S.totalBytes)} GB`),
+      h('div', { class: 'l' }, h('span', null, `${dj.num(S.filesChecked)} / ${dj.num(dj.uniqTotal())} files${S.dests.length > 1 ? ` on ${S.dests.length} drives` : ''} · ${dj.gb(S.doneBytes)} / ${dj.gb(S.totalBytes)} GB`),
         left != null && !S.copyDone ? h('span', { class: 'gold' }, `~${dj.dur(left)} left`) : null)];
   }
 
@@ -277,7 +277,7 @@ body { display: flex; flex-direction: column; }
       return S.flights.length ? h('div', { class: 'card nowcard' }, h('div', { class: 'cap ok' }, 'ALL FLIGHTS CHECKED'), h('div', { class: 't' }, `${S.flights.length} flight${S.flights.length === 1 ? '' : 's'} copied`)) : null;
     }
     const st = dj.flightState(i);
-    const kv = (k, v, mono) => h('div', null, h('div', { class: 'k' }, k), h('div', { class: mono ? 'mono' : null }, v));
+    const kv = (k, v, mono) => h('div', null, h('div', { class: 'k' }, k), h('div', { class: mono ? 'mono apn' : null }, v));
     const L = S.last && S.last.flight === i && !S.copyDone ? S.last : null;
     let file = null;
     if (L) {
@@ -315,10 +315,17 @@ body { display: flex; flex-direction: column; }
   function newLogLines(S) {
     const ol = $('log');
     for (const l of S.log) {
-      if (l.id <= logShown) continue;
+      if (l.id <= logShown) {
+        // A line already on screen that gained a drive since.
+        if (l.el && l.el._rev !== l.rev) { l.el._rev = l.rev; l.el._txt.textContent = l.text; }
+        continue;
+      }
       logShown = l.id;
       const f = l.flight != null && S.flights[l.flight] ? h('span', { class: 'fn' }, `F${S.flights[l.flight].num} `) : null;
-      ol.prepend(h('li', null, h('span', { class: 'ts' }, `${dj.clockSec(l.at)} `), f, l.text));
+      const txt = document.createTextNode(l.text);
+      const li = h('li', null, h('span', { class: 'ts' }, `${dj.clockSec(l.at)} `), f, txt);
+      li._txt = txt; li._rev = l.rev; l.el = li;
+      ol.prepend(li);
     }
     while (ol.children.length > 250) ol.lastChild.remove();
   }

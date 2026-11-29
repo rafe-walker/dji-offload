@@ -34,7 +34,12 @@ pub enum Msg {
     /// The engine asks what the flights were for.
     Jobs { qs: Vec<JobQuestion> },
     /// The question was answered (or the panel closed): "wipe" or "jobs".
-    Answered { which: String },
+    /// For "jobs", what was picked per flight (same order as the question).
+    Answered {
+        which: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jobs: Option<Vec<Option<JobChoice>>>,
+    },
     /// The run is over; `error` when it stopped early.
     RunEnd { error: Option<String> },
 }

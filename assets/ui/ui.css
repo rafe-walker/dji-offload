@@ -64,3 +64,4 @@ button.icon:hover { color: var(--text); border-color: var(--line2); }
 }
 .thumb svg { position: absolute; inset: 0; }
 .thumb span { position: absolute; left: 5px; bottom: 3px; font: 9px var(--mono); color: #cfcab9; }
+.apn { white-space: nowrap; }

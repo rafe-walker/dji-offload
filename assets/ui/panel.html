@@ -19,7 +19,10 @@ html, body { background: transparent; overflow: hidden; }
 #body::-webkit-scrollbar { width: 0; }
 #jobs:empty { display: none; }
 #jobs { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; min-height: 0; }
-body[data-view=done] #body:has(+ #jobs:not(:empty)) { flex: none; }
+/* While the flights question is up, it gets the room; the summary above shrinks. */
+body[data-jobs="1"] #body { flex: 0 1 auto; }
+body[data-jobs="1"] #jobs { flex: 1 1 auto; min-height: 160px; }
+.fl .job-pick { font-size: 11.5px; color: var(--accent); margin-top: 2px; }
 #jobs::-webkit-scrollbar { width: 0; }
 #foot { display: flex; flex-direction: column; gap: 10px; }
 #foot .btns { display: flex; gap: 10px; }
@@ -178,14 +181,15 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     else if (f.apn) where.push('No address', f.county || 'parcel');
     else where.push(f.centre ? 'No parcel match' : 'No position');
     const sub = h('div', { class: 'muted' }, where.join(' · '),
-      f.apn ? [' · ', h('span', { class: 'mono gold' }, f.apn)] : null,
+      f.apn ? [' · ', h('span', { class: 'mono gold apn' }, f.apn)] : null,
       f.acres != null ? ` · ${f.acres.toFixed(1)} ac` : null);
+    const picked = S.chosen && f.num in S.chosen ? h('div', { class: 'job-pick' }, `For: ${dj.jobWords(S.chosen[f.num])}`) : null;
     const status = st === 'done' ? h('span', { class: 'st ok' }, 'checked')
       : st === 'wait' ? h('span', { class: 'st muted' }, 'waiting')
       : h('span', { class: 'st gold' }, `${Math.floor(fr * 100)}%`);
     return h('div', { class: 'fl', 'data-s': st === 'part' ? 'now' : st }, icon,
       h('div', { class: 'grow' },
-        h('div', { class: 'n' }, `Flight ${f.num} · ${dj.hm12(f.start)} · ${dj.counts(f)}`), sub,
+        h('div', { class: 'n' }, `Flight ${f.num} · ${dj.hm12(f.start)} · ${dj.counts(f)}`), sub, picked,
         st === 'now' || st === 'part' ? h('div', { class: 'bar' }, h('i', { style: `width:${(fr * 100).toFixed(1)}%` })) : null),
       status);
   }
@@ -207,14 +211,14 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
       const left = dj.left(), v = dj.speed();
       const problems = S.failed.length;
       stats = [
-        h('div', null, h('span', { class: 'big' }, dj.num(S.doneFiles)), h('span', { class: 'muted' }, ` of ${dj.num(S.totalFiles)} ${multi ? 'copies' : 'files'}`)),
-        multi ? h('div', { class: 'l' }, `${dj.num(S.totalFiles / S.dests.length)} files × ${S.dests.length} places`) : null,
+        h('div', null, h('span', { class: 'big' }, dj.num(S.filesChecked)), h('span', { class: 'muted' }, ` of ${dj.num(dj.uniqTotal())} files`)),
+        multi ? h('div', { class: 'l' }, `each saved on ${S.dests.length} drives`) : null,
         h('div', { class: 'l' }, `${dj.gb(S.doneBytes)} of ${dj.gb(S.totalBytes)} GB`),
         S.copyDone ? null : h('div', { class: 'l' }, v ? `${Math.round(v / 1e6)} MB/s` : '– MB/s',
           left != null ? [' · ', h('span', { class: 'gold' }, `about ${dj.dur(left)} left`)] : null),
         h('div', { class: 'row', style: `gap:6px;font-size:12px;color:var(${problems ? '--red' : '--green2'})` },
           h('span', { class: 'dotmark', style: `background:var(${problems ? '--red' : '--green'})` }),
-          `${dj.num(S.doneFiles)} checked, ${problems} problem${problems === 1 ? '' : 's'}`),
+          `${dj.num(S.filesChecked)} checked${multi ? ' everywhere' : ''}, ${problems} problem${problems === 1 ? '' : 's'}`),
       ];
     }
     const parts = [{ color: 'var(--track)', w: 9 }, { color: clearing ? 'var(--amber)' : 'var(--accent)', w: 9, frac: fr, round: fr > 0 && fr < 1 }];
@@ -343,8 +347,9 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     const done = h('button', { class: 'primary', onclick: () => dj.post({ t: 'close' }) }, 'Close');
     if (v === 'idle') return h('div', { class: 'btns' }, map, done);
     if (v === 'wipe') return null;
+    const clearing = S.wipe && !S.wipeDone;
     if (v === 'copy') return h('div', { class: 'row' }, h('div', { class: 'grow', style: 'font-size:11.5px;color:var(--muted);line-height:1.4' },
-      'Every file is checked after copying. The drone stays untouched until you say so.'), map);
+      clearing ? 'Clearing only files checked on every drive. Keep the drone plugged in.' : 'Every file is checked after copying. The drone stays untouched until you say so.'), map);
     if (v === 'done' && S.jobsQ) {
       return [h('div', { class: 'btns' }, open, h('button', { class: 'primary', onclick: submitJobs }, 'Build deliveries')),
         h('div', { class: 'note' }, 'Skip any flight to decide later. This panel stays until you close it.')];
@@ -355,6 +360,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
   dj.render = () => {
     const S = dj.S, v = view(S);
     document.body.dataset.view = v;
+    document.body.dataset.jobs = v === 'done' && S.jobsQ ? '1' : '';
     // Header and footer hold buttons: rebuild them only when their text changes.
     const hk = v === 'done' ? JSON.stringify(doneState(S)) : v === 'wipe' ? `${S.wipeQ.files}` : v === 'copy' ? `${!!(S.wipe && !S.wipeDone)}${!!S.copyDone}${!!S.dests.length}` : '';
     dj.section($('head'), `${v}|${S.started}|${hk}`, () => head(S, v));
@@ -362,7 +368,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     if (v === 'wipe') dj.section($('body'), `wipe|${JSON.stringify(S.wipeQ)}`, () => body(S, v));
     else { $('body')._key = null; $('body').replaceChildren(...[body(S, v)].flat(Infinity).filter(Boolean)); }
     dj.section($('jobs'), v === 'done' && S.jobsQ ? `jobs|${JSON.stringify(S.jobsQ)}` : 'none', () => (v === 'done' && S.jobsQ ? jobsSection(S) : null));
-    dj.section($('foot'), `${v}|${!!S.jobsQ}`, () => foot(S, v));
+    dj.section($('foot'), `${v}|${!!S.jobsQ}|${!!(S.wipe && !S.wipeDone)}`, () => foot(S, v));
   };
   dj.onReset = () => { for (const id of ['head', 'body', 'jobs', 'foot']) $(id)._key = null; };
   dj.render();

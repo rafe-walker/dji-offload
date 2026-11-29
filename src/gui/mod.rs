@@ -571,7 +571,7 @@ impl App {
     fn answer_wipe(&mut self, a: WipeAnswer) {
         if let Some(tx) = self.pending_wipe.take() {
             let _ = tx.send(a);
-            self.record(vec![Stamped::now(Msg::Answered { which: "wipe".into() })]);
+            self.record(vec![Stamped::now(Msg::Answered { which: "wipe".into(), jobs: None })]);
         }
     }
 
@@ -586,8 +586,8 @@ impl App {
                 }
             }
             choices.resize(n, None);
-            let _ = tx.send(choices);
-            self.record(vec![Stamped::now(Msg::Answered { which: "jobs".into() })]);
+            let _ = tx.send(choices.clone());
+            self.record(vec![Stamped::now(Msg::Answered { which: "jobs".into(), jobs: Some(choices) })]);
         }
     }
 

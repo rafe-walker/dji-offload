@@ -15,7 +15,7 @@ const dj = (() => {
     doneFiles: 0, doneBytes: 0, perFlight: [], perFlightDest: [],
     last: null, samples: [], failed: [], copyDone: null,
     wipeQ: null, wipeAnswered: false, wipe: null, wipeDone: null,
-    jobsQ: null, jobsAnswered: false, ejected: null, backups: [],
+    jobsQ: null, jobsAnswered: false, lastJobsQ: null, chosen: null, fileSeen: new Map(), filesChecked: 0, ejected: null, backups: [],
     warnings: [], errors: [], finished: null, end: null, log: [],
   });
   api.S = fresh();
@@ -61,6 +61,16 @@ const dj = (() => {
   // Name a flight by where it was flown.
   const place = (f) => (f.address ? (f.city ? `${f.address}, ${f.city}` : f.address) : '');
   const title = (f) => place(f) || (f.apn ? `Parcel ${f.apn}` : `Flight ${f.num}`);
+  // Unique files (each is copied once per drive).
+  const uniqTotal = () => Math.round(api.S.totalFiles / ndest());
+  const jobWords = (c) => {
+    if (!c) return 'decide later';
+    const w = [];
+    if (c.client) w.push(`client ${c.client}`);
+    if (c.library) w.push('library');
+    if (c.promo) w.push('promo');
+    return w.join(' + ') || 'decide later';
+  };
   const destLabel = (i) => (api.S.dests[i] ? api.S.dests[i].label : '');
 
   // ---- derived numbers ----
@@ -96,8 +106,10 @@ const dj = (() => {
   // ---- folding messages into the state ----
   function log(at, text, flight) {
     const L = api.S.log;
-    L.push({ id: ++logId, at, text, flight });
+    const entry = { id: ++logId, at, text, flight, rev: 0 };
+    L.push(entry);
     if (L.length > 400) L.splice(0, L.length - 400);
+    return entry;
   }
 
   function ev(e, at) {
@@ -138,8 +150,15 @@ const dj = (() => {
         S.last = { ...e, at };
         S.samples.push([at, e.done_bytes]);
         while (S.samples.length > 2 && at - S.samples[0][0] > 4000) S.samples.shift();
-        const to = S.dests.length > 1 ? ` · ${destLabel(e.dest)}` : '';
-        log(at, `${kindWord(e.kind)} ${fileNo(e.name)} checked${to}`, e.flight);
+        // One line per file: later copies of the same file add their drive to it.
+        const key = `${e.flight}/${e.name}`;
+        let seen = S.fileSeen.get(key);
+        if (!seen) { seen = { dests: [], entry: null }; S.fileSeen.set(key, seen); }
+        if (!seen.dests.includes(e.dest)) seen.dests.push(e.dest);
+        if (seen.dests.length === ndest()) S.filesChecked++;
+        const to = S.dests.length > 1 ? ` · ${seen.dests.map(destLabel).join(' + ')}` : '';
+        const text = `${kindWord(e.kind)} ${fileNo(e.name)} checked${to}`;
+        if (seen.entry && S.log.includes(seen.entry)) { seen.entry.text = text; seen.entry.rev++; } else seen.entry = log(at, text, e.flight);
         break;
       }
       case 'file_failed':
@@ -194,9 +213,16 @@ const dj = (() => {
         break;
       case 'ev': ev(m.e, m.at); break;
       case 'wipe': S.wipeQ = m.q; break;
-      case 'jobs': S.jobsQ = m.qs; break;
+      case 'jobs': S.jobsQ = m.qs; S.lastJobsQ = m.qs; break;
       case 'answered':
-        if (m.which === 'wipe') { S.wipeQ = null; S.wipeAnswered = true; } else { S.jobsQ = null; S.jobsAnswered = true; }
+        if (m.which === 'wipe') { S.wipeQ = null; S.wipeAnswered = true; } else {
+          S.jobsQ = null; S.jobsAnswered = true;
+          // flight number -> what was picked (null = decide later)
+          if (m.jobs && S.lastJobsQ) {
+            S.chosen = {};
+            S.lastJobsQ.forEach((q, i) => { S.chosen[q.flight.num] = m.jobs[i] || null; });
+          }
+        }
         break;
       case 'run_end':
         S.end = { at: m.at, error: m.error };
@@ -284,7 +310,7 @@ const dj = (() => {
       api.svg('rect', { x: 58, y: 24, width: 22, height: 22, rx: 2, fill: '#3b4a37' })),
     api.h('span', null, name ? fileNo(name) : ''));
 
-  Object.assign(api, { gb, clock, clockSec, day, hm12, dur, mmss, num, fileNo, compass, kindWord, files, counts, place, title, destLabel, ndest, flightDone, flightState, flightFrac, frac, speed, left });
+  Object.assign(api, { gb, clock, clockSec, day, hm12, dur, mmss, num, fileNo, compass, kindWord, uniqTotal, jobWords, files, counts, place, title, destLabel, ndest, flightDone, flightState, flightFrac, frac, speed, left });
   return api;
 })();
 
