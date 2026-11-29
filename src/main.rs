@@ -24,6 +24,7 @@ mod media;
 mod naming;
 mod offload;
 mod outputs;
+mod overlay;
 #[allow(dead_code)] // a small general-purpose PDF toolkit; not every primitive is used yet
 mod pdfkit;
 mod pipeline;
@@ -131,6 +132,9 @@ enum Cmd {
         /// Mark for your own marketing.
         #[arg(long)]
         promo: bool,
+        /// Also write parcel-boundary copies of the client photos.
+        #[arg(long)]
+        overlay: bool,
         #[arg(long)]
         package: Option<String>,
         /// Remove all tags first.
@@ -148,7 +152,7 @@ enum Cmd {
     /// Show settings, destinations and parcel database age.
     Status,
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
-    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`,
+    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`,
     /// `set destination /Volumes/T7/Drone`.
     Set { key: String, value: String },
 }
@@ -299,7 +303,7 @@ fn main() -> Result<()> {
             println!("The menu-bar app is macOS-only. Use `dji-offload run` here.");
             Ok(())
         }
-        Cmd::Tag { folder, client, library, promo, package, clear, ask } => {
+        Cmd::Tag { folder, client, library, promo, overlay, package, clear, ask } => {
             let cfg = Config::load()?;
             let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
             let want = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -317,7 +321,7 @@ fn main() -> Result<()> {
                 1 => matches.into_iter().next().unwrap(),
                 _ => bail!("{want} exists on several dates; pass the full path"),
             };
-            let mut job = if clear { jobs::Job::default() } else { ledger.job(flight.date, flight.num)?.unwrap_or_default() };
+            let mut job = if clear { jobs::Job::default() } else { ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job { overlay: cfg.overlay, ..jobs::Job::default() }) };
             if ask {
                 let label = format!("Flight {} on {}", flight.num, flight.date);
                 job = jobs::ask(&label, &ledger.recent_clients(8)?, &job).context("cancelled")?;
@@ -327,6 +331,7 @@ fn main() -> Result<()> {
             }
             job.library |= library;
             job.promo |= promo;
+            job.overlay |= overlay;
             if package.is_some() {
                 job.package = package;
             }
@@ -368,6 +373,7 @@ fn main() -> Result<()> {
             println!("Flight gap:    {} min", cfg.flight_gap_minutes);
             println!("Flight split:  {}", if cfg.flight_split_meters == 0 { "off".into() } else { format!("{} m", cfg.flight_split_meters) });
             println!("Wipe drone:    {}", cfg.wipe_after_offload);
+            println!("Parcel lines:  {} by default", if cfg.overlay { "on" } else { "off" });
             match open_lookup(&cfg) {
                 Some(l) => println!("Parcels:       local copy from {}", l.updated().unwrap_or_default()),
                 None => println!("Parcels:       not downloaded (dji-offload parcels update)"),

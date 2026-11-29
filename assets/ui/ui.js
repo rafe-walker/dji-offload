@@ -69,6 +69,7 @@ const dj = (() => {
     if (c.client) w.push(`client ${c.client}`);
     if (c.library) w.push('library');
     if (c.promo) w.push('promo');
+    if (c.overlay && c.client) w.push('parcel lines');
     return w.join(' + ') || 'decide later';
   };
   const destLabel = (i) => (api.S.dests[i] ? api.S.dests[i].label : '');

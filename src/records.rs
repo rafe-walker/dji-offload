@@ -183,7 +183,7 @@ mod tests {
                 geotagged: 3,
                 ..Place::default()
             },
-            job: Job { client: Some("Example Realty, LLC".into()), library: true, promo: false, package: None },
+            job: Job { client: Some("Example Realty, LLC".into()), library: true, promo: false, overlay: false, package: None },
             dir: dir.clone(),
         };
         rebuild(d.path(), &[row]).unwrap();

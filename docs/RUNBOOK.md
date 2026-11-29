@@ -248,6 +248,30 @@ changes it later, and rebuilds that flight's outputs. `--ask` shows the
 dialog; `--clear` starts over. Outputs are only ever added; originals are
 never changed.
 
+### Parcel lines (`overlay on`)
+Optional, off by default. When a client flight has **Parcel lines** switched
+on (the fourth toggle next to Client / Library / Promo in the panel, or
+`tag --overlay`; `set overlay on` makes it the starting choice for every
+flight), the delivery also gets `Parcel lines/<photo name>_parcel.jpg`: the
+same web-size photo with the main parcel's outline drawn in the brand accent
+colour (`brand-accent`, default `#B08D57`) with a thin dark edge, and a small
+`APN 999-12-345A` label just inside the top of the visible outline.
+
+How it is drawn: a pinhole camera from the photo's own position, height above
+take-off, gimbal yaw / pitch / roll and focal length; the ground is a flat
+plane at take-off height. Each outline edge is clipped at the camera's near
+plane, projected, then clipped to the frame.
+
+- Straight-down shots are accurate. Angled shots are close but can drift a
+  few metres on sloping ground and with GPS error (1-3 m).
+- A photo is skipped (no `_parcel` copy) when it has no height, heading or
+  gimbal data, or when the parcel is not in frame. A flight with no parcel
+  outline on file gets none. The overlay never fails or delays the rest of
+  the delivery; the log line says how many photos got lines.
+- Only the client delivery gets them; originals and `Photos (web)/` are never
+  changed. Without `Parcel lines` on the flight nothing is written, and a
+  terminal `run` takes its answer from `overlay`.
+
 ### Client photo names and captions (`rename on`)
 Each delivered photo is described from its own position data, so names
 mean something to the client and never reveal the camera or aircraft:
@@ -434,6 +458,7 @@ watermark_text = "SAMPLE"
 library_sample_count = 6
 field_checks = true
 rename_delivery = true
+overlay = false                      # parcel lines on client photos (default per flight)
 report_photos = 24
 rc_cache_warn_gb = 1.5               # controller DJI Fly cache reminder, 0 = off
 

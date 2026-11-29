@@ -279,7 +279,7 @@ fn post_process(cfg: &Config, ledger: &ledger::Ledger, lookup: Option<&geo::Look
             && cfg.ask_job == "ask"
             && let Some(info) = sum.flight_infos.get(&(flight.date, flight.num))
         {
-            questions.push(JobQuestion { flight: info.clone(), preset: JobChoice::default(), recent_clients: recent.clone() });
+            questions.push(JobQuestion { flight: info.clone(), preset: JobChoice { overlay: cfg.overlay, ..JobChoice::default() }, recent_clients: recent.clone() });
             asked.push(n);
         }
         chosen.push(job);
@@ -291,7 +291,7 @@ fn post_process(cfg: &Config, ledger: &ledger::Ledger, lookup: Option<&geo::Look
             if c.is_later() {
                 continue;
             }
-            let job = jobs::Job { client: c.client.clone(), library: c.library, promo: c.promo, package: None };
+            let job = jobs::Job { client: c.client.clone(), library: c.library, promo: c.promo, overlay: c.overlay, package: None };
             let (flight, _, _) = &sum.touched[n];
             match ledger.set_job(flight.date, flight.num, &job) {
                 Ok(()) => chosen[n] = job,
@@ -689,7 +689,7 @@ mod tests {
         let rig = Rig::new();
         add_fixture(&rig);
         let ui = RecordingUi::default();
-        *ui.job_answer.lock().unwrap() = Some(JobChoice { client: Some("Example Realty".into()), library: true, promo: false });
+        *ui.job_answer.lock().unwrap() = Some(JobChoice { client: Some("Example Realty".into()), library: true, promo: false, overlay: false });
         rig.run(Config { ask_job: "ask".into(), ..rig.cfg() }, &ui).unwrap();
         let qs = ui.job_questions.lock().unwrap();
         assert_eq!(qs.len(), 1);

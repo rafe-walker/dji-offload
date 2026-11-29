@@ -73,7 +73,10 @@ for any DJI drone anywhere.
     - web-sized photos **renamed by what they show**, e.g.
       `100-Example-Rd_014_aerial-from-sw_looking-ne_golden-hour.jpg`, with
       camera file names and device/location metadata removed;
-    - `Photo index.csv` and a Google Earth map.
+    - `Photo index.csv` and a Google Earth map;
+    - optionally (**Parcel lines** toggle, `set overlay on`), `Parcel lines/`
+      copies with the parcel boundary and APN drawn on each photo that shows
+      it.
   - *Library* → `Library Sample/` watermarked previews for prospective buyers,
     plus a row in `Library/catalog.csv` (APN, address, acres, jurisdiction,
     date, counts).
@@ -147,8 +150,8 @@ back, `uninstall` removes both.
 | Command | What it does |
 | --- | --- |
 | `dji-offload run` | Offload any connected drone now (`--dry-run` to preview) |
-| `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
-| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `destination` |
+| `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--overlay] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
+| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `overlay` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `destination` |
 | `dji-offload status` | Settings, destinations, parcel data age, connected drones |
 | `dji-offload parcels update` | Refresh the offline parcel, city-limits and public-land (State Trust, BLM, PLSS) data |
 | `dji-offload parcels lookup LAT LON` | Look up the parcel, land manager and legal location at a point |
