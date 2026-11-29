@@ -420,7 +420,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     // Videos in this run: offer the Still Grabber.
     const vids = S.flights.reduce((a, f) => a + (f.videos || 0), 0);
     const grab = v === 'done' && vids && !S.jobsQ
-      ? h('button', { class: 'grabst', onclick: () => dj.post({ t: 'grab_stills' }) }, `Grab stills from ${vids} video${vids === 1 ? '' : 's'}`) : null;
+      ? h('button', { class: 'grabst', onclick: () => dj.post({ t: 'grab_stills' }) }, `Grab stills & clips from ${vids} video${vids === 1 ? '' : 's'}`) : null;
     return [grab, h('div', { class: 'btns' }, open, done), v === 'done' ? h('div', { class: 'note' }, 'This panel stays until you close it.') : null];
   }
 

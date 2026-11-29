@@ -83,7 +83,7 @@ test('panel: full copy to done shows tiles and finished flight', async () => {
   assert.match(p.text('#body .fl'), /checked/);
   // Videos in the run: the Still Grabber is offered; it posts on click.
   const grab = p.$('button.grabst');
-  assert.ok(grab && /Grab stills from 1 video/.test(grab.textContent));
+  assert.ok(grab && /Grab stills & clips from 1 video/.test(grab.textContent));
   grab.click();
   assert.deepEqual(p.posted.filter((m) => m.t === 'grab_stills').length, 1);
   noErrors(p);

@@ -154,7 +154,7 @@ copying, amber when it is waiting for you, and a green check when the drone
 is safe to unplug. **Show live map** draws each photo position as it lands,
 over the parcel outlines.
 
-**Grab stills…** (⇧⌘G, also a button on the panel when a run had video, and
+**Grab stills & clips…** (⇧⌘G, also a button on the panel when a run had video, and
 a click on any video on the live map) opens the Still Grabber: watch a clip,
 press **G**, and a full-resolution still with GPS, height and heading lands
 in the flight's delivery folder. G snaps to the sharpest, steadiest frame
@@ -162,8 +162,14 @@ within a quarter second; ⇧G takes the exact frame. Gold diamonds on the
 timeline mark suggested moments (`[` / `]`), ← / → step one real frame,
 Space plays a small preview copy (made once with ffmpeg and kept in a hidden
 `.dji-offload` folder beside the flight), ⌫ removes a still and ⌘Z undoes.
-Originals are never changed; removed stills go to `Stills/.removed`, never
-deleted. Needs `brew install ffmpeg` (and `exiftool` for GPS in the files).
+The same window cuts clips: **C** where a shot starts, **C** again where it
+ends (also while it plays), or **I** / **O** to set the ends and drag the gold
+band. The clip is cut frame for frame from the original at full size, with
+the LUT applied and no audio or camera metadata, into `Clips/` beside
+`Stills/` (H.264, or HEVC above 4K). **P** plays the marked clip, **X** lets
+go of it. Originals are never changed; removed stills and clips go to
+`.removed`, never deleted. Needs `brew install ffmpeg` (and `exiftool` for
+GPS in the stills).
 
 The menu also covers the everyday commands: open the Drone folder, back up
 now, clear-the-drone and eject settings, which external drive gets a copy

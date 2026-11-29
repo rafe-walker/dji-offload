@@ -6,7 +6,9 @@
 //!   proxy video, a filmstrip and per-frame sharpness, made with ffmpeg;
 //! - the exact preview frame and the full-resolution grab, from the original
 //!   clip (never modified), with the LUT and the clip's telemetry;
-//! - where stills are saved and how they are named.
+//! - where stills are saved and how they are named;
+//! - clips cut from the original between two frames, full size, LUT
+//!   applied, no camera metadata.
 
 pub mod ffmpeg;
 pub mod range;
@@ -117,6 +119,8 @@ pub struct ClipInfo {
     pub srt: bool,
     /// Stills of this clip already in the stills folder.
     pub grabbed: usize,
+    /// Clips of this clip already in the clips folder.
+    pub cut: usize,
 }
 
 /// A clip with its files, kept on the Rust side.
@@ -131,7 +135,7 @@ pub struct Clip {
 }
 
 /// Read a clip: container info, the SRT, the colour decision.
-pub fn load_clip(id: usize, flight: usize, src: &Path, cache_dir: &Path, lut: Option<&Path>, stills_dir: &Path) -> Clip {
+pub fn load_clip(id: usize, flight: usize, src: &Path, cache_dir: &Path, lut: Option<&Path>, stills_dir: &Path, clips_dir: &Path) -> Clip {
     let probe = video::probe(src);
     let mut srt: Vec<SrtFrame> = video::srt_path(src)
         .and_then(|p| fs::read(p).ok())
@@ -160,6 +164,7 @@ pub fn load_clip(id: usize, flight: usize, src: &Path, cache_dir: &Path, lut: Op
         flight,
         name: src.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         grabbed: count_grabbed(stills_dir, &no),
+        cut: count_cut(clips_dir, &no),
         no,
         secs,
         fps,
@@ -221,6 +226,11 @@ pub fn stills_dir(flight: &Path) -> (PathBuf, bool) {
     }
 }
 
+/// Where clips cut in the window go: `Clips/` beside the stills folder.
+pub fn clips_dir(stills: &Path) -> PathBuf {
+    stills.parent().unwrap_or(stills).join("Clips")
+}
+
 /// `Flight-3_1651 › Delivery - 100 Example Rd - 2026-11-28 › Stills`.
 pub fn place_label(flight: &Path, dir: &Path) -> String {
     let mut parts: Vec<String> = flight.file_name().map(|n| vec![n.to_string_lossy().into_owned()]).unwrap_or_default();
@@ -235,19 +245,47 @@ pub fn still_name(prefix: &str, no: &str, n: u64) -> String {
     format!("{prefix}_still_{no}_f{n:05}.jpg")
 }
 
-/// A free file name in `dir`: the name, else `-2`, `-3`… before `.jpg`.
+/// `100-Example-Rd_clip_0143_f04346-f04851.mp4`: video 0143 from frame
+/// 4346 to 4851. No camera maker in the name.
+pub fn clip_name(prefix: &str, no: &str, a: u64, b: u64) -> String {
+    format!("{prefix}_clip_{no}_f{a:05}-f{b:05}.mp4")
+}
+
+/// A free file name in `dir`: the name, else `-2`, `-3`… before the
+/// extension.
 pub fn free_name(dir: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let p = dir.join(name);
     if !p.exists() && !taken(&p) {
         return p;
     }
-    let stem = name.strip_suffix(".jpg").unwrap_or(name);
-    (2..).map(|k| dir.join(format!("{stem}-{k}.jpg"))).find(|p| !p.exists() && !taken(p)).unwrap_or(p)
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((st, e)) if !st.is_empty() => (st, format!(".{e}")),
+        _ => (name, String::new()),
+    };
+    (2..).map(|k| dir.join(format!("{stem}-{k}{ext}"))).find(|p| !p.exists() && !taken(p)).unwrap_or(p)
+}
+
+fn count_named(dir: &Path, key: &str) -> usize {
+    fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().contains(key)).count()
 }
 
 fn count_grabbed(dir: &Path, no: &str) -> usize {
-    let key = format!("_still_{no}_");
-    fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().contains(&key)).count()
+    count_named(dir, &format!("_still_{no}_"))
+}
+
+fn count_cut(dir: &Path, no: &str) -> usize {
+    count_named(dir, &format!("_clip_{no}_"))
+}
+
+/// Shortest clip worth cutting, seconds.
+pub const MIN_CLIP_SECS: f64 = 0.5;
+
+/// Frames `a..=b` of a clip, ordered and inside it; `None` when shorter than
+/// [`MIN_CLIP_SECS`].
+pub fn clip_range(a: u64, b: u64, frames: u64, fps: f64) -> Option<(u64, u64)> {
+    let last = frames.saturating_sub(1);
+    let (a, b) = (a.min(b).min(last), a.max(b).min(last));
+    ((b - a + 1) as f64 >= (MIN_CLIP_SECS * fps).ceil()).then_some((a, b))
 }
 
 /// `Frame 4346 of video 0143 at 01:12.43, 6K (6016x3384)`.
@@ -434,6 +472,45 @@ pub fn save_still(ff: &Path, exiftool: Option<&Path>, job: &StillJob) -> Result<
     Ok(notes)
 }
 
+/// A clip to cut: frames `a..=b` of the original, to `out` (an `.mp4`).
+pub struct CutJob<'a> {
+    pub clip: &'a Clip,
+    pub a: u64,
+    pub b: u64,
+    pub out: &'a Path,
+}
+
+/// Cut frames `a..=b` of the original to `out`: full size, the LUT applied,
+/// no audio and no metadata from the camera. Tries the hardware encoder,
+/// then software once. `on` gets 0..1. The original is only read.
+pub fn save_clip(ff: &Path, enc: Encoder, job: &CutJob, cancel: &AtomicBool, mut on: impl FnMut(f64)) -> Result<()> {
+    let clip = job.clip;
+    if let Some(d) = job.out.parent() {
+        fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
+    }
+    let tmp = ffmpeg::part_path(job.out);
+    let fps = clip.info.fps;
+    let count = job.b.saturating_sub(job.a) + 1;
+    let secs = count as f64 / fps;
+    let run = |enc: Encoder, on: &mut dyn FnMut(f64)| {
+        let args = ffmpeg::clip_args(&clip.src, score::seek_secs(job.a, fps), count, &tmp, clip.lut.as_deref(), enc, clip.info.w, clip.info.h);
+        ffmpeg::run_progress(ff, &args, secs, cancel, on)
+    };
+    let mut r = run(enc, &mut on);
+    if r.is_err() && enc == Encoder::VideoToolbox && !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        r = run(Encoder::X264, &mut on);
+    }
+    if let Err(e) = r {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if !tmp.is_file() {
+        bail!("ffmpeg wrote no clip");
+    }
+    fs::rename(&tmp, job.out)?;
+    Ok(())
+}
+
 /// Telemetry for frame `n`.
 pub fn still_meta(clip: &Clip, n: u64, logs: Option<&crate::pointing::LogLookup>, utc_offset_min: i32) -> StillMeta {
     let f = stills::frame_at(&clip.srt, score::frame_secs(n, clip.info.fps));
@@ -499,6 +576,30 @@ mod tests {
         assert_eq!(free_name(d.path(), &name, |p| p == taken), d.path().join("100-Example-Rd_still_0143_f04346-3.jpg"));
         assert_eq!(count_grabbed(d.path(), "0143"), 1);
         assert_eq!(count_grabbed(d.path(), "0144"), 0);
+        // clips: any extension keeps its place
+        let c = clip_name("100-Example-Rd", "0143", 4346, 4851);
+        assert_eq!(c, "100-Example-Rd_clip_0143_f04346-f04851.mp4");
+        fs::write(d.path().join(&c), b"x").unwrap();
+        assert_eq!(free_name(d.path(), &c, |_| false), d.path().join("100-Example-Rd_clip_0143_f04346-f04851-2.mp4"));
+        assert_eq!(free_name(d.path(), "noext", |_| false), d.path().join("noext"));
+        assert_eq!(count_cut(d.path(), "0143"), 1);
+        assert_eq!(count_grabbed(d.path(), "0143"), 1, "a clip is not a still");
+    }
+
+    #[test]
+    fn clip_ranges() {
+        // ordered, clamped to the clip, at least half a second
+        assert_eq!(clip_range(100, 400, 1000, 30.0), Some((100, 400)));
+        assert_eq!(clip_range(400, 100, 1000, 30.0), Some((100, 400)));
+        assert_eq!(clip_range(900, 5000, 1000, 30.0), Some((900, 999)));
+        assert_eq!(clip_range(100, 110, 1000, 30.0), None);
+        assert_eq!(clip_range(100, 114, 1000, 30.0), Some((100, 114)));
+        assert_eq!(clip_range(100, 120, 1000, 59.94), None);
+        assert_eq!(clip_range(0, 0, 0, 30.0), None);
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("Flight-3_1651");
+        assert_eq!(clips_dir(&f.join("Stills")), f.join("Clips"));
+        assert_eq!(clips_dir(&f.join("Delivery - x/Stills")), f.join("Delivery - x/Clips"));
     }
 
     #[test]
@@ -532,7 +633,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let src = d.path().join("DJI_20261128154132_0143_D.MP4");
         fs::write(&src, crate::testutil::mp4(12.5, 3840, 2160, 60)).unwrap();
-        let c = load_clip(3, 1, &src, &cache_dir(d.path()), None, &d.path().join("Stills"));
+        let c = load_clip(3, 1, &src, &cache_dir(d.path()), None, &d.path().join("Stills"), &d.path().join("Clips"));
         assert_eq!((c.info.id, c.info.flight, c.info.no.as_str()), (3, 1, "0143"));
         assert_eq!((c.info.secs, c.info.fps, c.info.frames), (12.5, 60.0, 750));
         assert_eq!((c.info.size.as_str(), c.info.mp), ("4K", 8.3));
@@ -549,12 +650,12 @@ mod tests {
         fs::write(&src, crate::testutil::mp4(2.0, 6016, 3384, 30)).unwrap();
         fs::write(src.with_extension("SRT"), "1\n00:00:00,000 --> 00:00:00,033\n[color_md: dlog_m] [focal_len: 70.00] [latitude: 31.91] [longitude: -110.01] [rel_alt: 40.0 abs_alt: 1480.0]\n\n").unwrap();
         let lut = d.path().join("dlogm.cube");
-        let c = load_clip(0, 0, &src, &cache_dir(d.path()), Some(&lut), &d.path().join("Stills"));
+        let c = load_clip(0, 0, &src, &cache_dir(d.path()), Some(&lut), &d.path().join("Stills"), &d.path().join("Clips"));
         assert_eq!(c.lut.as_deref(), Some(lut.as_path()));
         assert!(c.info.lut && c.info.tele && c.info.srt);
         assert_eq!(c.info.color.as_deref(), Some("D-Log M"));
         assert!(c.info.color_note.is_none());
-        let c = load_clip(0, 0, &src, &cache_dir(d.path()), None, &d.path().join("Stills"));
+        let c = load_clip(0, 0, &src, &cache_dir(d.path()), None, &d.path().join("Stills"), &d.path().join("Clips"));
         assert!(c.lut.is_none() && c.info.color_note.as_deref().unwrap().contains("flat"));
         assert_eq!(still_meta(&c, 0, None, -420).lat, Some(31.91));
     }
@@ -604,7 +705,7 @@ mod ffmpeg_tests {
     }
 
     fn clip(src: &Path, dir: &Path) -> Clip {
-        load_clip(0, 0, src, &cache_dir(dir), None, &dir.join("Stills"))
+        load_clip(0, 0, src, &cache_dir(dir), None, &dir.join("Stills"), &dir.join("Clips"))
     }
 
     #[test]
@@ -623,6 +724,38 @@ mod ffmpeg_tests {
                 assert!(!ffmpeg::part_path(&out).exists());
                 // the window's paused frame is the same frame
                 assert_eq!(which(&preview_jpeg(&ff, &c, n, 320).unwrap()), n, "preview {rate} {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn cut_is_frame_exact_and_carries_nothing_from_the_camera() {
+        let Some(ff) = ff() else { return };
+        if !has_x264(&ff) {
+            eprintln!("skipped: ffmpeg has no libx264");
+            return;
+        }
+        for rate in ["60", "60000/1001"] {
+            let d = tempfile::tempdir().unwrap();
+            let c = clip(&numbered_clip(&ff, d.path(), rate), d.path());
+            let out = d.path().join("Clips").join("cut.mp4");
+            let mut fr = Vec::new();
+            save_clip(&ff, Encoder::X264, &CutJob { clip: &c, a: 10, b: 40, out: &out }, &AtomicBool::new(false), |f| fr.push(f)).unwrap();
+            assert!(out.is_file() && !ffmpeg::part_path(&out).exists());
+            assert!(fr.iter().all(|f| (0.0..=1.0).contains(f)));
+            // exactly frames 10..=40: first, middle and last
+            let cut = Clip { src: out.clone(), info: ClipInfo { frames: 31, ..c.info.clone() }, ..c.clone() };
+            for (k, n) in [(0u64, 10u64), (15, 25), (30, 40)] {
+                assert_eq!(which(&preview_jpeg(&ff, &cut, k, 320).unwrap()), n, "rate {rate}: cut frame {k}");
+            }
+            let p = video::probe(&out);
+            assert!((p.secs.unwrap() * p.fps.unwrap() - 31.0).abs() < 1.5, "rate {rate}: {p:?}");
+            assert_eq!((p.width, p.height), (c.info.w.into(), c.info.h.into()));
+            // no audio stream, no camera tags
+            let probe = Command::new(ff.with_file_name("ffprobe")).args(["-v", "error", "-show_entries", "stream=codec_type:format_tags", "-of", "json"]).arg(&out).output();
+            if let Ok(o) = probe {
+                let j = String::from_utf8_lossy(&o.stdout).to_lowercase();
+                assert!(!j.contains("\"audio\"") && !j.contains("dji") && !j.contains("make"), "{j}");
             }
         }
     }
