@@ -59,6 +59,7 @@ mod video;
 mod share;
 mod wipe;
 mod cloud;
+mod clips;
 
 use std::path::PathBuf;
 
@@ -352,7 +353,8 @@ enum Cmd {
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
     /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set controller-auto-pull off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
     /// `set destination /Volumes/T7/Drone`. `set anthropic-key` reads an API
-    /// key from the keyboard into the Keychain (`--remove` deletes it).
+    /// key from the keyboard into the Keychain (`--remove` deletes it);
+    /// `set cloudflare-token` and `set r2-credentials` work the same way.
     Set {
         key: String,
         value: Option<String>,
@@ -492,6 +494,48 @@ enum Cmd {
     Cloud {
         #[command(subcommand)]
         cmd: CloudCmd,
+    },
+    /// The website's own clips, photos and small downloads in a Cloudflare R2
+    /// bucket, with hard caps that keep it inside the free tier.
+    Clips {
+        #[command(subcommand)]
+        cmd: ClipsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ClipsCmd {
+    /// Make a web-sized copy (video or photo, metadata stripped) and upload it.
+    Put {
+        file: PathBuf,
+        /// Name in the bucket, e.g. clips/hero-loop.mp4 (default: from the file name).
+        #[arg(long)]
+        name: Option<String>,
+        /// Leave the sound out of a video (for silent looping backgrounds).
+        #[arg(long)]
+        mute: bool,
+        /// Upload the file unchanged (a PDF, a zip, or an already web-ready file).
+        #[arg(long)]
+        as_is: bool,
+        /// Make the copy and check the caps; upload nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Every file in the bucket with its size, and the total against the cap.
+    Ls,
+    /// Delete a file from the bucket (asks first unless --yes).
+    Rm {
+        key: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Settings, credentials yes/no, bucket size and this month's requests against the caps.
+    Status,
+    /// A private link to one file that stops working after --hours (default 24, at most 168).
+    Url {
+        key: String,
+        #[arg(long, default_value_t = 24)]
+        hours: u64,
     },
 }
 
@@ -1042,6 +1086,10 @@ fn main() -> Result<()> {
                 println!("{}", cloud::set_token(remove)?);
                 return Ok(());
             }
+            if key == "r2-credentials" {
+                println!("{}", clips::set_credentials(remove)?);
+                return Ok(());
+            }
             let Some(value) = value else { bail!("`set {key}` needs a value") };
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())
@@ -1149,6 +1197,13 @@ fn main() -> Result<()> {
         Cmd::Cloud { cmd } => match cmd {
             CloudCmd::Status => cloud::run_status(),
             CloudCmd::Sync { dry_run } => cloud::run_sync(dry_run),
+        },
+        Cmd::Clips { cmd } => match cmd {
+            ClipsCmd::Put { file, name, mute, as_is, dry_run } => clips::run_put(&clips::PutArgs { file, name, mute, as_is, dry_run }),
+            ClipsCmd::Ls => clips::run_ls(),
+            ClipsCmd::Rm { key, yes } => clips::run_rm(&key, yes),
+            ClipsCmd::Status => clips::run_status(),
+            ClipsCmd::Url { key, hours } => clips::run_url(&key, hours),
         },
     }
 }

@@ -696,6 +696,7 @@ Rebuilt from the ledger after every offload and tag, so they always match:
 | `<flight folder>/choose.html`, `.dji-offload/thumbs/` | Photo chooser written by `report` (internal, never delivered) |
 | `<flight folder>/.dji-offload/shots.json` | Shot index written by `shots` / `find` |
 | `<flight folder>/.dji-offload/see/` | `see` pictures and their `.see.json` sidecars |
+| `…/dji-offload/r2-ops.json` | This month's R2 Class A request count for `clips` (`{"month":"YYYY-MM","class_a":N}`) |
 
 `config.toml` keys and defaults:
 
@@ -721,6 +722,9 @@ rename_delivery = true
 overlay = false                      # parcel lines on client photos (default per flight)
 report_photos = 24
 rc_cache_warn_gb = 1.5               # controller DJI Fly cache reminder, 0 = off
+r2_bucket = ""                       # `clips` bucket; empty = off
+r2_cap_gb = 9.0                      # refuse uploads past this bucket size (never above 9.5)
+r2_ops_cap = 900000                  # refuse Class A requests past this a month (never above)
 
 [brand]
 name = "Example Aerials"
@@ -1097,3 +1101,11 @@ votes), `src/gui/morning.rs` (the window), `macos.rs` (the LaunchAgent).
 - **Table:** `flights(pk TEXT PRIMARY KEY, <36 flights.csv columns, folder = name only>, row_hash TEXT, synced_at TEXT)`. `pk` is `<date>-<flight>`, or `log-<log_start_utc>` for a log with no flight; a repeat gets `~2`.
 - **Sync:** reads `pk, row_hash` from D1, upserts only new or changed rows (D1 counts every written row), deletes remote keys no longer in the CSV, and refuses to run on an empty CSV.
 - **Auto:** `cloud::auto_sync` runs after `logs run` and `nightly` when account, database and token are all present. It never prompts, and its errors are one warning line.
+
+### Website clips in R2 (`dji-offload clips`)
+
+- **Code:** `src/clips.rs`, SigV4 in `src/clips/sigv4.rs` (tests in `src/clips/tests.rs`: AWS's published SigV4 and S3 examples, caps, the counter, and a local mock S3 server). Credentials: Keychain service `dji-offload-r2`, accounts `access-key-id` and `secret-access-key` (`set r2-credentials`, hidden prompts); both `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` set in the environment win. Never printed; the access key id does appear inside presigned URLs, as SigV4 requires.
+- **API:** S3-compatible, path style, `https://<cloudflare-account>.r2.cloudflarestorage.com/<r2-bucket>/<key>`, SigV4 with region `auto`, service `s3`, signed `x-amz-content-sha256`. ListObjectsV2 (1,000 per page), PUT with `x-amz-storage-class: STANDARD` up to 100 MB, multipart above that in 100 MiB parts (an unfinished upload is aborted), DELETE, HEAD, presigned GET (1–168 h). No ACL, policy, CORS or public-access call exists in the code.
+- **Size cap:** every upload first lists the whole bucket and refuses when `used + new > r2_cap_gb` (decimal GB; clamped to 9.5 even if the file says more). A same-name replacement is counted in full.
+- **Ops cap:** `r2-ops.json` counts Class A requests per UTC calendar month; each attempt (retries too) is counted before it is sent and refused past `r2_ops_cap` (clamped to 900,000). An upload first checks that the LIST plus all its PUT/part requests fit. A damaged file stops uploads instead of resetting. DELETE, abort, HEAD and presigning are not counted (free or Class B).
+- **Web copies:** video via ffmpeg (`clips::video_args`: first video stream, H.264 high, veryfast, CRF 26, maxrate 8M, fit in 1920x1080 / 1080x1920, AAC 128k or `--mute`, `-map_metadata -1`, no data/subtitle streams, faststart, bitexact); photos via `imaging::web_copy` at 2400 px, quality 82, then `share::leak_check`. Default keys are `clips/`, `photos/`, `files/` + a slug of the file name with maker/model words scrubbed; `--name` with such a word is refused.

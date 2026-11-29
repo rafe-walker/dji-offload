@@ -34,6 +34,7 @@ The common ones:
 - `firmware-notes-url` (an https address, or `off`): the release-notes PDF the firmware check always reads instead of looking by itself. See `dji-offload how firmware`.
 - `drafts-dir` (a folder, or `default`): where the overnight drafts and the morning review go. Default: a `Drafts` folder inside your Drone folder. See `dji-offload how nightly`.
 - `cloudflare-account`, `cloudflare-d1` (ids, or `off`): where `cloud sync` copies your flight log. The API token is not a setting: `dji-offload set cloudflare-token`. See `dji-offload how cloud-sync`.
+- `r2-bucket` (a bucket name, or `off`), `r2-cap-gb` (GB, at most 9.5; default 9), `r2-ops-cap` (requests a month, at most 900,000): where `clips put` uploads website clips and the hard limits it keeps. The keys are not a setting: `dji-offload set r2-credentials`. See `dji-offload how clips`.
 
 In the menu, **Open settings file** opens the full file in a text editor.
 
