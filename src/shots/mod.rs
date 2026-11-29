@@ -753,21 +753,8 @@ pub fn make_shot(s: &Series, seg: &Segment, clip: &str, no: &str, idx: usize, ct
         sharpness: sharp(start_s, end_s).map(|x| round(x, 0)),
         orbit,
         sun_in_frame,
-        wins: if seg.kind.is_ground() { Vec::new() } else { windows::best(v, &|w| sun_keep(w, sun.as_ref())) },
+        wins: if seg.kind.is_ground() { Vec::new() } else { windows::best(v) },
     }
-}
-
-/// How much of a window to keep given the sun: none when it is in the frame
-/// for a quarter of the window or more (flare, a washed-out picture),
-/// otherwise less the more often it is.
-fn sun_keep(w: &[Sample], sp: Option<&sun::SunPos>) -> f64 {
-    let Some(sp) = sp else { return 1.0 };
-    let hits: Vec<bool> = w.iter().step_by(5).filter_map(|p| Some(sun::in_frame(p.cam_yaw?, p.pitch?, sp))).collect();
-    if hits.is_empty() {
-        return 1.0;
-    }
-    let f = hits.iter().filter(|h| **h).count() as f64 / hits.len() as f64;
-    if f >= SUN_FRAME_MIN { 0.0 } else { 1.0 - 2.0 * f }
 }
 
 /// All shots of one clip's series.
