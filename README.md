@@ -200,6 +200,7 @@ back, `uninstall` removes both.
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
 | `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |
+| `dji-offload share FLIGHT\|FILES [--clips] [--caption-file F] [--keep-gps] [--out DIR]` | A public-safe free set in `Share/<date>/`: 1600 and 2400 px sRGB JPEGs with all EXIF/XMP/IPTC removed and only credit, CC BY 4.0 licence and caption written (no GPS unless `--keep-gps`), optional short silent 1080p clips with posters, `manifest.json` (sizes, sha256, review status) and `CREDIT.txt`; faces, people and possible plates (Apple Vision on macOS) are flagged "needs review", never auto-approved |
 
 Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.

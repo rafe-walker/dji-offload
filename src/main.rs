@@ -48,6 +48,7 @@ mod term_ui;
 #[cfg(test)]
 mod testutil;
 mod video;
+mod share;
 mod wipe;
 
 use std::path::PathBuf;
@@ -325,6 +326,35 @@ enum Cmd {
     /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
     /// `set destination /Volumes/T7/Drone`.
     Set { key: String, value: String },
+    /// Make a public-safe "free set" for the website, Google Business
+    /// Profile and social posts: 1600 and 2400 px JPEGs with all camera
+    /// metadata removed (only credit, licence and caption written), optional
+    /// short clips, a manifest and CREDIT.txt in `<flight>/Share/<date>/`.
+    /// Pictures with faces, people or plates are marked "needs review":
+    /// `share ~/Drone/2026-11-28/Flight-1_1541`, `share a.jpg b.jpg --clips`.
+    Share {
+        /// A flight folder, or JPEGs / clips from one.
+        #[arg(required = true, num_args = 1..)]
+        targets: Vec<PathBuf>,
+        /// Where to write the set (default: Share/<date> in the flight folder).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Also make short 1080p clips (no sound, no metadata) with a poster each.
+        #[arg(long)]
+        clips: bool,
+        /// Where in a clip file the clip starts, in seconds (default 0).
+        #[arg(long)]
+        clip_start: Option<f64>,
+        /// Clip length in seconds (default 12, at most 16).
+        #[arg(long, default_value_t = 12.0)]
+        clip_secs: f64,
+        /// JSON file mapping picture file name -> caption.
+        #[arg(long)]
+        caption_file: Option<PathBuf>,
+        /// Keep the GPS position in the stills (it is removed by default).
+        #[arg(long)]
+        keep_gps: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -814,6 +844,18 @@ fn main() -> Result<()> {
         }
         Cmd::Set { key, value } => {
             println!("{}", Config::load()?.set(&key, &value)?);
+            Ok(())
+        }
+        Cmd::Share { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps } => {
+            let detector = share::default_detector();
+            let env = share::env_for_machine(detector.as_ref());
+            let o = share::Opts { targets, out, clips, clip_start, clip_secs, caption_file, keep_gps };
+            let r = share::run(&o, &env, &|l| eprintln!("note: {l}"))?;
+            println!("{}", r.out_dir.display());
+            println!("{} approved, {} need review (people and plate check: {})", r.manifest.auto_approved.len(), r.manifest.needs_review.len(), r.manifest.detector);
+            for f in &r.manifest.needs_review {
+                println!("  review: {f}");
+            }
             Ok(())
         }
         Cmd::HelpTopics => {
