@@ -142,7 +142,7 @@ mod tests {
     fn counts(px: &[u8], fg: Rgb) -> (usize, usize) {
         let mut on = 0;
         let mut track = 0;
-        for p in px.chunks_exact(4) {
+        for p in px.as_chunks::<4>().0 {
             if p[3] == 0 {
                 continue;
             }
@@ -176,7 +176,7 @@ mod tests {
         let share = h_on as f64 / total as f64;
         assert!((share - 0.5).abs() < 0.03, "half ring is {share:.3} filled");
         // The filled half is the right-hand one (clockwise from the top).
-        let right = half.chunks_exact(4).enumerate().filter(|(i, p)| p[3] > 0 && [p[0], p[1], p[2]] == GOLD && (*i as u32 % SIZE) >= SIZE / 2).count();
+        let right = half.as_chunks::<4>().0.iter().enumerate().filter(|(i, p)| p[3] > 0 && [p[0], p[1], p[2]] == GOLD && (*i as u32 % SIZE) >= SIZE / 2).count();
         assert_eq!(right, h_on);
     }
 
@@ -189,10 +189,10 @@ mod tests {
     #[test]
     fn other_icons_draw_something() {
         for (name, px) in [("idle", idle()), ("check", check([95, 165, 120])), ("waiting", waiting([224, 163, 58]))] {
-            let opaque = px.chunks_exact(4).filter(|p| p[3] >= 128).count();
+            let opaque = px.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count();
             assert!(opaque > 150 && opaque < (SIZE * SIZE) as usize, "{name}: {opaque} px");
         }
         // The idle glyph is a template: colour comes from alpha only.
-        assert!(idle().chunks_exact(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
+        assert!(idle().as_chunks::<4>().0.iter().all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
     }
 }
