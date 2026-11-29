@@ -847,3 +847,26 @@ in `src/mission/mod.rs`) needs the controller plugged in and is not built.
 - **Not yet confirmed on a real controller:** tag set accepted by DJI Fly, the
   smooth-curve turn mode, `waypointGimbalHeadingParam`, `towardPOI` (`--poi-heading`).
   Diff a written KMZ against one DJI Fly wrote before the first flight.
+
+### Cut a video (`dji-offload cut`)
+- Edit list `plan.json` (version 1: `preset`, `width`, `height`, `fps`, `lut`,
+  `title`, `end_card`, `clips[{src,in,out,speed,xfade,crop}]`, `audio`),
+  validated first (files exist, `in < out` within the clip by ffprobe, sane
+  sizes), then rendered by one ffmpeg run: `-ss` before `-i` per clip,
+  `setpts` speed (clip audio dropped), `lut3d` for D-Log M originals (not for
+  "Ready to edit" copies, which are preferred when present), cover scale or a
+  9:16 crop whose x slides linearly between `x_start` and `x_end`, `fps`,
+  `xfade` between pieces, title/end cards drawn as PNG (gold #C9A227 on
+  #0B0B0C) and faded, optional music (trim, fade out, gain).
+- Presets: `gbp30` 1920x1080, 30 s, 75 MB (bitrate ceiling from the size
+  budget, one retry smaller); `yt60` 60 s (`--4k` = 3840x2160); `vertical15`
+  1080x1920, 15 s. A plan over the preset's length has every clip's `out`
+  trimmed by the same factor.
+- `--picks <flight>/.dji-offload/picks.json` / `--auto FLIGHT` build the plan
+  (order establish, reveal, orbit, detail, hero, closer; least important
+  pieces dropped when too long; cards from `brand-name` / `brand-url`).
+  `--auto` without a picks.json runs the built-in `heuristic_picks` (src/cut/picks.rs,
+  replaceable) on the shot index and saves picks.json. `--plan-only` writes the plan.
+- Output: H.264 High yuv420p, `+faststart`, `-map_metadata -1` and bitexact (no
+  maker/model); `h264_videotoolbox` on a Mac when available, else libx264
+  crf 18; run under `nice`. Default `<flight>/Cuts/<preset>_<timestamp>.mp4`.
