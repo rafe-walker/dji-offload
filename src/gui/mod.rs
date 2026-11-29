@@ -233,8 +233,14 @@ pub fn run(demo: bool) -> Result<()> {
     let instance = if demo { None } else { Some(take_instance_lock()?.context("the menu-bar app is already running")?) };
     let cfg = Config::load()?;
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    event_loop.set_activation_policy(ActivationPolicy::Accessory);
-    event_loop.set_dock_visibility(false);
+    // DJI_OFFLOAD_DOCK=1 shows a Dock icon (a regular app), which makes the
+    // windows reachable for accessibility and screen tools while debugging.
+    if std::env::var_os("DJI_OFFLOAD_DOCK").is_some_and(|v| v == "1") {
+        event_loop.set_activation_policy(ActivationPolicy::Regular);
+    } else {
+        event_loop.set_activation_policy(ActivationPolicy::Accessory);
+        event_loop.set_dock_visibility(false);
+    }
     let proxy = event_loop.create_proxy();
 
     let p = proxy.clone();
