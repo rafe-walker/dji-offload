@@ -199,6 +199,11 @@ pub fn args(j: &Job, enc: Enc, out: &Path) -> Vec<String> {
         a.push(png.to_string_lossy().into_owned());
     }
     for c in &j.clips {
+        // Hardware decode of the (6K HEVC) source with the hardware encoder;
+        // the x264 fallback decodes in software as before.
+        if matches!(enc, Enc::Videotoolbox { .. }) {
+            a.extend(["-hwaccel", "videotoolbox"].map(s));
+        }
         // -ss before -i seeks fast; ffmpeg still decodes up to the exact frame.
         a.extend(["-ss", &num(c.tin), "-t", &num(c.src_secs), "-i"].map(s));
         a.push(c.src.to_string_lossy().into_owned());
@@ -339,6 +344,8 @@ scale=in_color_matrix=bt709,format=gbrpf32le,lut3d=file='/my luts/D-Log M.cube':
         let ss = a.iter().position(|x| x == "-ss").unwrap();
         assert_eq!(a[ss + 4], "-i");
         let vt = args(&job(), Enc::Videotoolbox { kbps: 16000 }, Path::new("o.mp4")).join(" ");
+        assert!(vt.contains("-hwaccel videotoolbox -ss 12 -t 6 -i /f/a.MP4 -hwaccel videotoolbox -ss 0 -t 10 -i /f/b.MP4"), "{vt}");
+        assert!(!line.contains("-hwaccel"), "the x264 fallback decodes in software");
         assert!(vt.contains("-c:v h264_videotoolbox -profile:v high -allow_sw 0 -b:v 16000k -maxrate 24000k"), "{vt}");
     }
 

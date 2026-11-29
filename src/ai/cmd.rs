@@ -13,8 +13,6 @@ use super::pick::{self, PicksFile};
 use crate::config::{Config, state_dir};
 use crate::shots::ShotIndex;
 
-/// How many shots the heuristic and a plain request aim for.
-const HEURISTIC_PICKS: usize = 6;
 /// Output tokens assumed when estimating (the worst case is `MAX_TOKENS`).
 const EXPECTED_OUT: u64 = 1500;
 
@@ -254,7 +252,7 @@ pub struct PickArgs {
 }
 
 fn heuristic_pick(flight: &Path, idx: &ShotIndex) -> Result<()> {
-    let f = pick::heuristic(idx, &pick::flight_name(flight), HEURISTIC_PICKS);
+    let f = pick::heuristic_for_secs(idx, &pick::flight_name(flight), crate::ai::pick::FILL_SECS);
     let path = pick::write(flight, &f)?;
     println!("{}", path.display());
     eprintln!("Picked {} shots and {} stills by score (heuristic, no AI).", f.picks.len(), f.stills.len());

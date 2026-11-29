@@ -666,7 +666,6 @@ fn render_cut(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
 
 // ---------- picks ----------
 
-const HEURISTIC_PICKS: usize = 6;
 
 fn pick_shots(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
     let cfg = ctx.config()?;
@@ -683,7 +682,7 @@ fn pick_shots(ctx: &Ctx, a: &Value, p: &Progress) -> Result<Vec<Value>> {
         if picks_file.is_file() && !flag(a, "overwrite") {
             bail!("{} already exists; pass overwrite: true to replace it", picks_file.display());
         }
-        let f = ai::pick::heuristic(&idx, &ai::pick::flight_name(&env.dir), HEURISTIC_PICKS);
+        let f = ai::pick::heuristic_for_secs(&idx, &ai::pick::flight_name(&env.dir), crate::ai::pick::FILL_SECS);
         let path = ai::pick::write(&env.dir, &f)?;
         let body = std::fs::read_to_string(&path)?;
         Ok(vec![text(format!("{why}Wrote {} ({} shots, {} stills, by score, no AI):\n{body}", path.display(), f.picks.len(), f.stills.len()))])
