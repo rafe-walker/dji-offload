@@ -227,7 +227,7 @@ fn jpeg_segments(jpeg: &[u8]) -> Result<Segments<'_>> {
     }
 }
 
-/// Drop every APPn (except the JFIF APP0) and comment, then put `extra`
+/// Drop every APP segment (except the JFIF APP0) and comment, then put `extra`
 /// right after SOI/APP0.
 pub fn rewrite_metadata(jpeg: &[u8], extra: &[Vec<u8>]) -> Result<Vec<u8>> {
     let (segs, scan) = jpeg_segments(jpeg)?;
@@ -639,7 +639,7 @@ pub fn clip_args(src: &Path, start: f64, secs: f64, out: &Path) -> Vec<String> {
         s("-c:v"), s("libx264"), s("-profile:v"), s("high"), s("-preset"), s("medium"), s("-crf"), s("23"),
         s("-maxrate"), s("6M"), s("-bufsize"), s("12M"), s("-pix_fmt"), s("yuv420p"),
         s("-movflags"), s("+faststart"),
-        s("-map_metadata"), s("-1"), s("-map_chapters"), s("-1"),
+        s("-map_metadata"), s("-1"), s("-map_metadata:s:v"), s("-1"), s("-map_chapters"), s("-1"),
         s("-fflags"), s("+bitexact"), s("-flags:v"), s("+bitexact"),
         s("-metadata:s:v:0"), s("handler_name=Video"),
         out.display().to_string(),
@@ -1249,7 +1249,17 @@ mod tests {
         o.clips = true;
         o.clip_secs = 30.0;
         o.out = Some(d.path().join("o"));
-        let r = run(&o, &env(&det, None, Some(ff.clone())), &|_| {}).unwrap();
+        let r = match run(&o, &env(&det, None, Some(ff.clone())), &|_| {}) {
+            Ok(r) => r,
+            Err(e) => {
+                let tmp = d.path().join("diag.mp4");
+                let _ = Command::new(&ff).args(clip_args(&d.path().join("DJI_0042.MP4"), 0.0, 12.0, &tmp)).output();
+                let b = fs::read(&tmp).unwrap_or_default();
+                let at = b.windows(3).position(|w| w.eq_ignore_ascii_case(b"dji")).unwrap_or(0);
+                let ctx = String::from_utf8_lossy(&b[at.saturating_sub(40)..(at + 60).min(b.len())]).to_string();
+                panic!("{e}: context {ctx:?}");
+            }
+        };
         let clip = r.manifest.items.iter().find(|i| i.kind == "clip").unwrap();
         assert!(r.manifest.items.iter().any(|i| i.kind == "poster"));
         assert_eq!(clip.review, "needs_review");
