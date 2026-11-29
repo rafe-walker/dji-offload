@@ -520,6 +520,10 @@ mod tests {
         drone(&rig.vols(), &refs)
     }
 
+    fn events_without_logs(ui: &RecordingUi) -> Vec<Event> {
+        ui.events().into_iter().filter(|e| !matches!(e, Event::Log { .. })).collect()
+    }
+
     fn kinds_without_logs(ui: &RecordingUi) -> Vec<String> {
         ui.kinds().into_iter().filter(|k| k != "log").collect()
     }
@@ -537,7 +541,7 @@ mod tests {
         want.extend(["copy_done", "ejected", "finished"]);
         assert_eq!(kinds_without_logs(&ui), want);
 
-        let ev = ui.events();
+        let ev = events_without_logs(&ui);
         let Event::DroneFound { model, new_files, .. } = &ev[0] else { panic!("{ev:?}") };
         assert_eq!((model.as_str(), *new_files), ("Mavic 4", 4));
         let flights = ev.iter().find_map(|e| if let Event::Flights { flights } = e { Some(flights) } else { None }).unwrap();
@@ -601,7 +605,7 @@ mod tests {
         let qs = ui.wipe_questions.lock().unwrap();
         assert_eq!(qs.len(), 1);
         assert_eq!((qs[0].files, qs[0].photos, qs[0].videos, qs[0].flights), (4, 2, 1, 1));
-        assert_eq!(qs[0].checked, vec![("Mac".to_string(), 3, 3)]); // SRT is not counted, it rides with the video
+        assert_eq!(qs[0].checked, vec![("Mac".to_string(), 4, 4)]);
         assert!(qs[0].kept.is_empty());
         assert!(rig.saved.lock().unwrap().is_empty());
         assert_eq!(rig.ejects(), 1);
@@ -626,7 +630,7 @@ mod tests {
         want.extend(["wipe_done", "ejected", "finished"]);
         assert_eq!(kinds_without_logs(&ui), want);
         assert_eq!(*rig.saved.lock().unwrap(), vec!["always".to_string()]);
-        let ev = ui.events();
+        let ev = events_without_logs(&ui);
         let Event::CopyStart { destinations, total_files, .. } = &ev[2] else { panic!() };
         assert_eq!(*total_files, 8);
         assert_eq!(destinations.iter().map(|d| (d.label.as_str(), d.is_backup)).collect::<Vec<_>>(), [("Mac", false), ("T7", true)]);

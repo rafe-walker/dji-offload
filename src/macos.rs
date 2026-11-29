@@ -182,9 +182,10 @@ mod tests {
 
     #[test]
     fn applescript_text_is_escaped() {
-        assert_eq!(applescript_escape(r#"a "b" \c"#), r#"a "b" \c"#);
+        assert_eq!(applescript_escape("a \"b\" \\c"), "a \\\"b\\\" \\\\c");
         assert_eq!(applescript_escape("x\ny"), "x\\ny");
-        let s = alert_script(r#"T" & (do shell script "x") & ""#, "m");
-        assert!(!s.contains(r#"T" &"#), "{s}");
+        let s = alert_script("T\" & (do shell script \"x\") & \"", "m");
+        assert!(!s.contains("T\" &"), "{s}");
+        assert!(s.contains("T\\\" &"), "{s}");
     }
 }
