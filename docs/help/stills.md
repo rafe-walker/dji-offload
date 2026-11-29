@@ -26,6 +26,8 @@ Choose where the pictures go: `--out ~/Pictures/Example`. Without it they go to 
 
 Colour-flat "D-Log M" clips get a standard colour fix if you set one up: `dji-offload set dlogm-lut ~/Example/dlogm.cube`, or `--lut FILE` for one run.
 
+To pick the moments by watching the video instead, use the Grab stills window in the menu bar app. See "Grab stills from a video".
+
 ## What you'll see
 
 One JPEG per time, named for the clip and the moment. With exiftool, they also carry the time, position and direction.

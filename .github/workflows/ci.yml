@@ -25,6 +25,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # The Still Grabber tests run a real ffmpeg on a synthetic clip.
+      - run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg)
       - name: Help docs up to date
         # Fails when a CLI subcommand or tray menu item has no page in
         # docs/help, a page names something that is gone, or a page lacks a

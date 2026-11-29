@@ -7,6 +7,9 @@
 
 pub const SHOW_PANEL: &str = "show_panel";
 pub const SHOW_MAP: &str = "show_map";
+/// Grab stills… in the tray menu, and the same item in the app menu.
+pub const GRAB: &str = "grab";
+pub const GRAB_APP: &str = "grab_app";
 pub const OPEN_FOLDER: &str = "open_folder";
 pub const BACKUP_NOW: &str = "backup_now";
 pub const LOGS_PULL: &str = "logs_pull";
@@ -37,6 +40,8 @@ pub const MENU_IDS: &[&str] = &[
     STATUS,
     SHOW_PANEL,
     SHOW_MAP,
+    GRAB,
+    GRAB_APP,
     OPEN_FOLDER,
     BACKUP_NOW,
     LOGS_PULL,

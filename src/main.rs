@@ -12,6 +12,10 @@ mod editcopy;
 mod events;
 mod flights;
 mod geo;
+// The Still Grabber engine; its window is macOS-only, so on other systems
+// only the tests use most of it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod grab;
 #[cfg(target_os = "macos")]
 mod gui;
 mod help;
