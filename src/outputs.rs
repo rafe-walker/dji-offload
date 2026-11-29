@@ -481,6 +481,14 @@ fn build_report(
             facts.push(fact("Acreage", format!("{a:.2} acres")));
         }
         facts.push(fact("Jurisdiction", place.city_label()));
+    } else if place.land.is_some() && place.geotagged > 0 {
+        facts.push(fact("Jurisdiction", place.city_label()));
+    }
+    if let Some(l) = &place.land {
+        facts.push(fact("Land manager", l.line()));
+    }
+    if let Some(p) = &place.plss {
+        facts.push(fact("Legal location", p.clone()));
     }
     facts.push(fact("Date flown", date_long.clone()));
     facts.push(fact("Capture window", window.clone()));
@@ -559,6 +567,9 @@ fn build_report(
             subtitle.push(format!("{a:.2} acres"));
         }
         subtitle.push(place.city_label());
+    } else {
+        subtitle.extend(place.land.as_ref().map(|l| l.label.clone()));
+        subtitle.extend(place.plss.clone());
     }
     let b = brand(cfg);
     report_pdf::Report {

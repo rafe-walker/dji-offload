@@ -257,7 +257,11 @@ pub(crate) fn wipe_question(cfg: &Config, ledger: &ledger::Ledger, dests: &[Path
 }
 
 fn flight_label(flight: &flights::Flight, place: &geo::Place) -> String {
-    let where_ = place.main().map(|p| format!("APN {}", p.apn)).unwrap_or_else(|| "no parcel".into());
+    let where_ = place
+        .main()
+        .map(|p| format!("APN {}", p.apn))
+        .or_else(|| place.land.as_ref().map(|l| l.label.clone()))
+        .unwrap_or_else(|| "no parcel".into());
     format!("Flight {} on {} ({where_})", flight.num, flight.date)
 }
 
