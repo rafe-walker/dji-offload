@@ -428,6 +428,21 @@ pub fn read_gps(path: &Path) -> Option<(f64, f64)> {
     (lat.abs() <= 90.0 && lon.abs() <= 180.0 && (lat != 0.0 || lon != 0.0)).then_some((lat, lon))
 }
 
+/// Layout tags exiftool adds whenever it writes an EXIF block. They say nothing
+/// about the camera, the time or the place, so the check lets them through.
+/// Everything else (Make, Model, serial, Software, lens, dates, GPS) is refused.
+const STRUCTURAL_TAGS: [exif::Tag; 9] = [
+    exif::Tag::XResolution,
+    exif::Tag::YResolution,
+    exif::Tag::ResolutionUnit,
+    exif::Tag::YCbCrPositioning,
+    exif::Tag::ExifVersion,
+    exif::Tag::ComponentsConfiguration,
+    exif::Tag::ColorSpace,
+    exif::Tag::PixelXDimension,
+    exif::Tag::PixelYDimension,
+];
+
 const MAKER_WORDS: [&str; 3] = ["dji", "mavic", "hasselblad"];
 
 fn contains_ci(hay: &[u8], needle: &str) -> bool {
@@ -486,7 +501,7 @@ pub fn leak_check(bytes: &[u8], keep_gps: bool) -> Vec<String> {
         for f in ex.fields() {
             let t = f.tag;
             let gps = t.0 == exif::Context::Gps;
-            let allowed = [Tag::Artist, Tag::Copyright, Tag::ImageDescription].contains(&t) || (gps && keep_gps) || t == Tag::GPSInfoIFDPointer && keep_gps;
+            let allowed = [Tag::Artist, Tag::Copyright, Tag::ImageDescription].contains(&t) || STRUCTURAL_TAGS.contains(&t) || (gps && keep_gps) || t == Tag::GPSInfoIFDPointer && keep_gps;
             if !allowed {
                 bad.push(if gps { "GPS present".to_string() } else { format!("unexpected EXIF tag {t}") });
             }
@@ -1664,6 +1679,23 @@ mod tests {
         assert!(leak_check(&b, false).is_empty());
         let s = String::from_utf8_lossy(&b);
         assert!(s.contains(CREDIT_NAME) && s.contains(PAGE_URL));
+    }
+
+    #[test]
+    fn checker_allows_only_structural_extras() {
+        let jpeg = imaging::encode_jpeg(&RgbImage::new(16, 16), 85).unwrap();
+        let ok = tiff_block(vec![(0x013b, Val::Ascii("A".into())), (0x011a, Val::Rationals(vec![(72, 1)])), (0x0213, Val::Long(1))], None);
+        let mut p = b"Exif\0\0".to_vec();
+        p.extend(ok);
+        let good = rewrite_metadata(&jpeg, &[app_segment(0xe1, &p)]).unwrap();
+        assert!(leak_check(&good, false).is_empty(), "{:?}", leak_check(&good, false));
+        for (tag, v) in [(0x0110u16, "FC9999"), (0x0131, "v1.0"), (0x9003, "2026:11:28 10:00:00"), (0xa431, "SN123")] {
+            let t = tiff_block(vec![(tag, Val::Ascii(v.into()))], None);
+            let mut p = b"Exif\0\0".to_vec();
+            p.extend(t);
+            let bad = rewrite_metadata(&jpeg, &[app_segment(0xe1, &p)]).unwrap();
+            assert!(!leak_check(&bad, false).is_empty(), "tag {tag:x} must be refused");
+        }
     }
 
     #[test]
