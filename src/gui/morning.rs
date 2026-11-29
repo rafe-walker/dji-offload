@@ -119,11 +119,6 @@ impl Morning {
         self.window.id() == id
     }
 
-    pub fn focus(&self) {
-        self.window.set_visible(true);
-        self.window.set_focus();
-    }
-
     pub fn close(&mut self) {
         self.window.set_visible(false);
     }
