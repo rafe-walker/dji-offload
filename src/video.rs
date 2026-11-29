@@ -11,8 +11,11 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use chrono::NaiveDateTime;
+
 use crate::coverage::{self, TrackPoint, VideoCoverage, srt_field, valid_fix};
 use crate::geo::Ring;
+use crate::pointing::LogLookup;
 
 /// Clips shorter than this are probably accidental recordings.
 pub const MIN_CLIP_SECS: f64 = 3.0;
@@ -187,6 +190,114 @@ fn srt_time(s: &str) -> Option<u64> {
     Some(h * 3_600_000 + m * 60_000 + (sec * 1000.0).round() as u64)
 }
 
+/// One subtitle block of a `.SRT`: a video frame (or a few) with its telemetry.
+/// Mavic 4 Pro blocks look like
+/// `FrameCnt: 1, DiffTime: 16ms` / `2026-11-28 15:41:32.743` /
+/// `[iso: 160] [shutter: 1/1250.0] [fnum: 2.8] [color_md: default] [focal_len: 70.00]
+///  [latitude: 31.91] [longitude: -110.01] [rel_alt: 119.855 abs_alt: 1559.013]`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SrtFrame {
+    /// Start and end of the block, ms from the start of the clip.
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// Camera local clock time of the frame (the timestamp line).
+    pub time: Option<NaiveDateTime>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub rel_alt_m: Option<f64>,
+    pub abs_alt_m: Option<f64>,
+    pub iso: Option<f64>,
+    /// Shutter time in seconds (`1/1250.0` -> 0.0008).
+    pub shutter_s: Option<f64>,
+    pub fnum: Option<f64>,
+    pub focal_len: Option<f64>,
+    /// Colour profile as written, e.g. `default`, `dlog_m`, `hlg`.
+    pub color_md: Option<String>,
+    pub gimbal_pitch: Option<f64>,
+    pub gimbal_yaw: Option<f64>,
+}
+
+/// `key: text` (whitespace allowed before the colon), up to `]`, `,` or the
+/// next `other_key:`; `None` when absent or empty.
+pub(crate) fn srt_text(block: &str, key: &str) -> Option<String> {
+    let mut from = 0;
+    while let Some(off) = block[from..].find(key) {
+        let i = from + off;
+        from = i + key.len();
+        if block[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let Some(rest) = block[from..].trim_start().strip_prefix(':') else { continue };
+        let value = rest.split([']', ',', '\n']).next().unwrap_or("");
+        let words: Vec<&str> = value.split_whitespace().take_while(|w| !w.ends_with(':')).collect();
+        let v = words.join(" ");
+        return (!v.is_empty()).then_some(v);
+    }
+    None
+}
+
+/// `1/1250.0` or `0.0008` -> seconds.
+fn shutter_secs(text: &str) -> Option<f64> {
+    let t = text.trim().trim_end_matches('s');
+    let v = match t.split_once('/') {
+        Some((a, b)) => a.trim().parse::<f64>().ok()? / b.trim().parse::<f64>().ok()?,
+        None => t.parse::<f64>().ok()?,
+    };
+    (v.is_finite() && v > 0.0).then_some(v)
+}
+
+/// The timestamp line of a block: `2026-11-28 15:41:32.743`.
+fn srt_clock(block: &str) -> Option<NaiveDateTime> {
+    block.lines().find_map(|l| {
+        let l = l.split('<').next().unwrap_or(l).trim();
+        NaiveDateTime::parse_from_str(l, "%Y-%m-%d %H:%M:%S%.f").ok()
+    })
+}
+
+fn parse_block(block: &str) -> Option<SrtFrame> {
+    let arrow = block.lines().find(|l| l.contains("-->"))?;
+    let (a, b) = arrow.split_once("-->")?;
+    let (start_ms, end_ms) = (srt_time(a)?, srt_time(b)?);
+    let f = |keys: &[&str]| keys.iter().find_map(|k| srt_field(block, k));
+    let fix = srt_field(block, "latitude").zip(srt_field(block, "longitude")).and_then(|(la, lo)| valid_fix(la, lo));
+    // Older firmware writes f-number x 100 (`fnum: 280`).
+    let fnum = f(&["fnum"]).map(|n| if n >= 10.0 { n / 100.0 } else { n });
+    Some(SrtFrame {
+        start_ms,
+        end_ms,
+        time: srt_clock(block),
+        lat: fix.map(|p| p.0),
+        lon: fix.map(|p| p.1),
+        rel_alt_m: f(&["rel_alt"]),
+        abs_alt_m: f(&["abs_alt"]),
+        iso: f(&["iso"]),
+        shutter_s: srt_text(block, "shutter").and_then(|t| shutter_secs(&t)),
+        fnum,
+        focal_len: f(&["focal_len"]),
+        color_md: srt_text(block, "color_md"),
+        gimbal_pitch: f(&["gb_pitch", "gimbal_pitch"]),
+        gimbal_yaw: f(&["gb_yaw", "gimbal_yaw"]),
+    })
+}
+
+/// Every block of a `.SRT`, unthinned and in file order.
+pub fn parse_srt_frames(text: &str) -> Vec<SrtFrame> {
+    let mut out = Vec::new();
+    let mut block = String::new();
+    for line in text.lines().chain(std::iter::once("")) {
+        if line.trim().is_empty() {
+            if !block.is_empty() {
+                out.extend(parse_block(&block));
+                block.clear();
+            }
+        } else {
+            block.push_str(line);
+            block.push('\n');
+        }
+    }
+    out
+}
+
 pub fn parse_srt(text: &str) -> SrtTrack {
     let mut track = SrtTrack::default();
     let mut last_kept: Option<u64> = None;
@@ -210,6 +321,7 @@ pub fn parse_srt(text: &str) -> SrtTrack {
             yaw: f(&["gb_yaw", "gimbal_yaw"]),
             pitch: f(&["gb_pitch", "gimbal_pitch"]),
             rel_alt_m: f(&["rel_alt"]),
+            time: srt_clock(block),
         });
     };
     let mut block = String::new();
@@ -254,6 +366,9 @@ pub struct VideoReport {
     pub flags: Vec<String>,
     /// Against the main parcel, when there is one and the clips have GPS.
     pub coverage: Option<VideoCoverage>,
+    /// Samples whose gimbal pitch and heading came from the controller flight
+    /// log because the `.SRT` has none.
+    pub from_log_samples: usize,
 }
 
 /// `DJI_20260428182706_0042_D.MP4` -> `0042`.
@@ -266,12 +381,32 @@ pub fn fmt_duration(secs: f64) -> String {
     if secs < 90.0 { format!("{:.0} s", secs) } else { format!("{:.0} min", secs / 60.0) }
 }
 
+/// Fill missing gimbal pitch and heading from the flight log by time. Returns
+/// how many samples were filled.
+pub fn fill_from_logs(points: &mut [TrackPoint], logs: &LogLookup) -> usize {
+    let mut n = 0;
+    for p in points.iter_mut() {
+        let Some(time) = p.time else { continue };
+        if p.yaw.is_some() && p.pitch.is_some() {
+            continue;
+        }
+        if let Some(pt) = logs.at_local(time) {
+            p.yaw = p.yaw.or(Some(pt.camera_heading()));
+            p.pitch = p.pitch.or(Some(pt.gimbal_pitch));
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Look at every clip in `videos` (MP4/MOV paths) and, with the main parcel's
-/// rings, work out which sides of it were filmed.
-pub fn analyze(videos: &[PathBuf], parcel: Option<&[Ring]>) -> VideoReport {
+/// rings, work out which sides of it were filmed. `logs` supplies the camera
+/// heading the `.SRT` lacks (Mavic 4 Pro), joined by time.
+pub fn analyze(videos: &[PathBuf], parcel: Option<&[Ring]>, logs: Option<&LogLookup>) -> VideoReport {
     let mut clips = Vec::new();
     let mut points: Vec<TrackPoint> = Vec::new();
     let mut flags = Vec::new();
+    let mut from_log = 0usize;
     let mut formats: BTreeMap<String, usize> = BTreeMap::new();
     for p in videos {
         let info = probe(p);
@@ -295,14 +430,18 @@ pub fn analyze(videos: &[PathBuf], parcel: Option<&[Ring]>) -> VideoReport {
             let fps = info.fps.map(|f| format!(" {} fps", f.round() as u32)).unwrap_or_default();
             *formats.entry(format!("{w}x{h}{fps}")).or_default() += 1;
         }
-        points.extend(track.points.iter().copied());
+        let mut clip_points = track.points.clone();
+        if let Some(l) = logs {
+            from_log += fill_from_logs(&mut clip_points, l);
+        }
+        points.extend(clip_points);
         clips.push(Clip { secs });
     }
     let mut formats: Vec<(String, usize)> = formats.into_iter().collect();
     formats.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let coverage = parcel.filter(|_| !points.is_empty()).and_then(|rings| coverage::video_coverage(&points, rings));
     let total_secs = clips.iter().filter_map(|c| c.secs).sum();
-    VideoReport { clips, total_secs, formats, flags, coverage }
+    VideoReport { clips, total_secs, formats, flags, coverage, from_log_samples: from_log }
 }
 
 impl VideoReport {
@@ -343,7 +482,11 @@ impl VideoReport {
         if let Some(c) = &self.coverage {
             let l = ["north", "east", "south", "west"];
             let missing: Vec<&str> = (0..4).filter(|&i| !c.sides_filmed()[i]).map(|i| l[i]).collect();
-            let how = if c.with_heading { "camera heading from the SRT" } else { "position only, no camera heading in the SRT" };
+            let how = match (c.with_heading, self.from_log_samples > 0) {
+                (true, true) => "camera heading from the controller flight log",
+                (true, false) => "camera heading from the SRT",
+                (false, _) => "position only, no camera heading in the SRT or a matching flight log",
+            };
             t += &format!("  Coverage: {} ({how})\n", c.describe());
             if c.near_parcel() && !missing.is_empty() && missing.len() < 4 {
                 t += &format!("  Not filmed from the {} side(s)\n", missing.join(", "));
@@ -429,7 +572,7 @@ mod tests {
         fs::write(&nosrt, mp4(30.0, 3840, 2160, 30)).unwrap();
         vids.extend([short, nogps, nosrt]);
 
-        let r = analyze(&vids, Some(&parcel()));
+        let r = analyze(&vids, Some(&parcel()), None);
         assert_eq!(r.clips.len(), 6);
         assert!((r.total_secs - 242.0).abs() < 0.1, "{}", r.total_secs);
         assert_eq!(r.formats[0], ("3840x2160 30 fps".to_string(), 5));
@@ -450,7 +593,7 @@ mod tests {
         let mut track = vec![(31.9100, -110.0100); 4]; // over the parcel
         track.extend([(31.9115, -110.0100); 4]); // north of it
         fs::write(p.with_extension("SRT"), srt_flight(&track, None)).unwrap();
-        let r = analyze(std::slice::from_ref(&p), Some(&parcel()));
+        let r = analyze(std::slice::from_ref(&p), Some(&parcel()), None);
         let c = r.coverage.as_ref().unwrap();
         assert!(!c.with_heading);
         assert_eq!(c.describe(), "flew over the parcel and around its N side");
@@ -458,8 +601,45 @@ mod tests {
 
         // Footage 1.5 km from the parcel.
         fs::write(p.with_extension("SRT"), srt_flight(&[(31.9235, -110.0100); 5], None)).unwrap();
-        let r = analyze(std::slice::from_ref(&p), Some(&parcel()));
+        let r = analyze(std::slice::from_ref(&p), Some(&parcel()), None);
         assert_eq!(r.headline(), "1 clip, 30 s, no footage within 1 km of the parcel");
         assert!(r.needs_attention());
+    }
+    #[test]
+    fn heading_comes_from_the_flight_log_when_the_srt_has_none() {
+        use crate::pointing::{LogLookup, LogTrack};
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("DJI_20261128154132_0001_D.MP4");
+        fs::write(&p, mp4(30.0, 3840, 2160, 30)).unwrap();
+        // 10 s north of the parcel, one block a second, local clock 15:41:30 + k (UTC-7).
+        let mut srt = String::new();
+        for k in 0..10u32 {
+            srt += &format!(
+                "{}\n00:00:{:02},000 --> 00:00:{:02},000\n2026-11-28 15:41:{:02}.000\n[latitude: 31.9115] [longitude: -110.0100] [rel_alt: 40.0 abs_alt: 1440.0]\n\n",
+                k + 1,
+                k,
+                k + 1,
+                30 + k
+            );
+        }
+        fs::write(p.with_extension("SRT"), srt).unwrap();
+        let utc0 = chrono::NaiveDateTime::parse_from_str("2026-11-28 22:41:29", "%Y-%m-%d %H:%M:%S").unwrap().and_utc().timestamp();
+        let mut csv = String::from("t_s,lat,lon,height_m,h_speed_ms,battery_pct,photo,video,warning,rth,utc,gimbal_pitch,gimbal_yaw,heading\n");
+        for i in 0..150 {
+            // camera looks south (180), at the parcel
+            csv += &format!("{:.1},31.9115,-110.01,40,0,90,0,1,0,0,{:.2},-20.0,180.0,180.0\n", i as f64 / 10.0, utc0 as f64 + i as f64 / 10.0);
+        }
+        let logs = LogLookup::from_tracks(vec![LogTrack::from_csv(&csv).unwrap()], -420);
+
+        let without = analyze(std::slice::from_ref(&p), Some(&parcel()), None);
+        assert!(!without.coverage.as_ref().unwrap().with_heading);
+        assert_eq!(without.from_log_samples, 0);
+
+        let r = analyze(std::slice::from_ref(&p), Some(&parcel()), Some(&logs));
+        assert_eq!(r.from_log_samples, 10);
+        let c = r.coverage.as_ref().unwrap();
+        assert!(c.with_heading);
+        assert_eq!(c.side_letters(), "N");
+        assert!(r.text().contains("camera heading from the controller flight log"), "{}", r.text());
     }
 }

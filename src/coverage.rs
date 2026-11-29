@@ -730,6 +730,9 @@ pub struct TrackPoint {
     pub yaw: Option<f64>,
     pub pitch: Option<f64>,
     pub rel_alt_m: Option<f64>,
+    /// Camera local clock time of the sample (the `.SRT` timestamp line), used
+    /// to join it to the controller flight log.
+    pub time: Option<chrono::NaiveDateTime>,
 }
 
 /// A side needs at least this many samples (seconds of footage) to count as filmed.

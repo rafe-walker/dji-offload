@@ -102,6 +102,9 @@ pub struct Config {
     /// Remind to clear DJI Fly's preview cache on the controller at this many
     /// GB or more (0 turns the reminder off).
     pub rc_cache_warn_gb: f64,
+    /// DJI's official D-Log M to Rec.709 `.cube` LUT, applied by `stills` to
+    /// D-Log M clips. Empty = not set.
+    pub dlogm_lut: String,
 }
 
 impl Default for Config {
@@ -130,6 +133,7 @@ impl Default for Config {
             brand: Brand::default(),
             log_utc_offset_minutes: -420,
             rc_cache_warn_gb: 1.5,
+            dlogm_lut: String::new(),
         }
     }
 }
@@ -271,11 +275,24 @@ impl Config {
                     format!("Remind to clear the controller's DJI Fly cache at {gb} GB or more")
                 }
             }
+            "dlogm-lut" => {
+                if value.eq_ignore_ascii_case("off") || value.eq_ignore_ascii_case("none") {
+                    self.dlogm_lut.clear();
+                    "D-Log M LUT cleared".to_string()
+                } else {
+                    let p = PathBuf::from(value);
+                    if !p.is_file() || !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cube")) {
+                        anyhow::bail!("{} is not a .cube file", p.display());
+                    }
+                    self.dlogm_lut = p.display().to_string();
+                    format!("Stills from D-Log M clips use {}", self.dlogm_lut)
+                }
+            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn or destination"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut or destination"),
         };
         self.save()?;
         Ok(msg)

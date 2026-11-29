@@ -324,7 +324,10 @@ pub(crate) fn process_flight(
     ui: &dyn Ui,
     notify: bool,
 ) -> Result<()> {
-    let report = if cfg.field_checks { Some(outputs::field_checks(dir, label, place, lookup)?) } else { None };
+    let report = if cfg.field_checks { {
+        let logs = crate::pointing::LogLookup::open(&crate::logs::Paths::from_config(cfg).decoded_dir(), cfg.log_utc_offset_minutes);
+        Some(outputs::field_checks(dir, label, place, lookup, Some(&logs))?)
+    } } else { None };
     if let Some(r) = &report {
         log(ui, format!("{label}: {}", r.headline()));
         if notify && r.needs_attention() {
