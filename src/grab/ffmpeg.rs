@@ -190,6 +190,47 @@ pub fn grab_args(src: &Path, t: f64, out: &Path, lut: Option<&Path>) -> Vec<Stri
     a
 }
 
+/// Longest side H.264 takes; bigger clips are cut as HEVC (or, in
+/// software, scaled down to 4K).
+pub const H264_MAX_SIDE: u32 = 4096;
+
+/// Frames `frames` of the original from `t`, cut to `out` (an `.mp4`):
+/// frame-accurate (decoded, not stream-copied), full size, the LUT applied,
+/// 8-bit 4:2:0 for any player, no audio, no metadata or chapters from the
+/// camera, progress on stdout. `w` x `h` is the original's size (0 when
+/// unknown).
+#[allow(clippy::too_many_arguments)]
+pub fn clip_args(src: &Path, t: f64, frames: u64, out: &Path, lut: Option<&Path>, enc: Encoder, w: u32, h: u32) -> Vec<String> {
+    let long = w.max(h);
+    let mut a = s(&["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
+    if enc == Encoder::VideoToolbox {
+        a.extend(s(&["-hwaccel", "videotoolbox"]));
+    }
+    a.extend(["-ss".into(), secs(t), "-i".into(), path(src)]);
+    a.extend(s(&["-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]));
+    a.extend(["-frames:v".into(), frames.max(1).to_string()]);
+    let mut vf: Vec<String> = Vec::new();
+    if enc == Encoder::X264 && long > H264_MAX_SIDE {
+        vf.push(if w >= h { "scale=3840:-2:flags=lanczos".into() } else { "scale=-2:3840:flags=lanczos".into() });
+    }
+    if let Some(l) = lut {
+        vf.push(lut_filter(l));
+    }
+    vf.push("format=yuv420p".into());
+    a.extend(["-vf".into(), vf.join(",")]);
+    // About 0.2 bit a pixel at 30p: ~50 Mb/s for 4K, ~120 Mb/s for 6K; plenty
+    // for fast passes over brush, and still small enough to share.
+    let mbps = ((w.max(1920) as f64 * h.max(1080) as f64 * 30.0 * 0.2) / 1e6).round().clamp(20.0, 150.0) as u32;
+    match enc {
+        Encoder::VideoToolbox if long > H264_MAX_SIDE => a.extend(["-c:v".into(), "hevc_videotoolbox".into(), "-b:v".into(), format!("{mbps}M"), "-tag:v".into(), "hvc1".into()]),
+        Encoder::VideoToolbox => a.extend(["-c:v".into(), "h264_videotoolbox".into(), "-b:v".into(), format!("{mbps}M"), "-profile:v".into(), "high".into(), "-tag:v".into(), "avc1".into()]),
+        Encoder::X264 => a.extend(s(&["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-tag:v", "avc1"])),
+    }
+    a.extend(s(&["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-f", "mp4"]));
+    a.push(path(out));
+    a
+}
+
 /// Seconds of output written, from one `-progress` line.
 pub fn progress_secs(line: &str) -> Option<f64> {
     let (k, v) = line.trim().split_once('=')?;
@@ -311,6 +352,38 @@ mod tests {
 
     fn at<'a>(a: &'a [String], k: &str) -> &'a str {
         &a[a.iter().position(|x| x == k).unwrap_or_else(|| panic!("no {k} in {a:?}")) + 1]
+    }
+
+    #[test]
+    fn clip_cut_args() {
+        let src = Path::new("/f/DJI_0001_D.MP4");
+        let out = Path::new("/f/Clips/x.mp4.part");
+        let lut = Path::new("/l/D-Log M.cube");
+        let a = clip_args(src, 12.5, 240, out, Some(lut), Encoder::VideoToolbox, 3840, 2160);
+        let j = a.join(" ");
+        // frame-accurate seek before the input, exact frame count
+        let ss = a.iter().position(|x| x == "-ss").unwrap();
+        assert!(ss < a.iter().position(|x| x == "-i").unwrap());
+        assert_eq!(a[ss + 1], "12.500000");
+        assert!(j.contains("-frames:v 240"), "{j}");
+        // no audio, no camera metadata, LUT then 8-bit 4:2:0
+        assert!(j.contains("-an") && j.contains("-map_metadata -1") && j.contains("-map_chapters -1"), "{j}");
+        assert!(j.contains("lut3d=file='/l/D-Log M.cube',format=yuv420p"), "{j}");
+        assert!(j.contains("h264_videotoolbox") && j.contains("-tag:v avc1") && j.contains("+faststart"), "{j}");
+        assert!(j.contains("-b:v 50M"), "{j}");
+        assert_eq!(a.last().unwrap(), "/f/Clips/x.mp4.part");
+        assert!(!j.contains(" -c copy") && !j.contains("-c:v copy"));
+        // over 4K: HEVC in hardware; software scales to 4K and stays H.264
+        let a = clip_args(src, 0.0, 30, out, None, Encoder::VideoToolbox, 6016, 3384).join(" ");
+        assert!(a.contains("hevc_videotoolbox") && a.contains("-tag:v hvc1") && a.contains("-vf format=yuv420p"), "{a}");
+        assert!(a.contains("-b:v 122M"), "{a}");
+        let a = clip_args(src, 0.0, 30, out, None, Encoder::X264, 6016, 3384).join(" ");
+        assert!(a.contains("libx264") && a.contains("scale=3840:-2") && !a.contains("hwaccel"), "{a}");
+        let a = clip_args(src, 0.0, 30, out, None, Encoder::X264, 3384, 6016).join(" ");
+        assert!(a.contains("scale=-2:3840"), "{a}");
+        // unknown size: a sane bitrate
+        let a = clip_args(src, 0.0, 0, out, None, Encoder::VideoToolbox, 0, 0).join(" ");
+        assert!(a.contains("-b:v 20M") && a.contains("-frames:v 1"), "{a}");
     }
 
     #[test]

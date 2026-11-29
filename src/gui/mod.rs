@@ -504,7 +504,7 @@ impl App {
         // An app menu with Edit, so the usual keys work in the client field.
         let app_menu = Menu::new();
         // ⇧⌘G works here whenever one of the app's windows is in front.
-        let grab_item = MenuItem::with_id(mid::GRAB_APP, "Grab stills…", true, Some(grab_key()));
+        let grab_item = MenuItem::with_id(mid::GRAB_APP, "Grab stills & clips…", true, Some(grab_key()));
         let help_app = MenuItem::with_id(mid::HELP, "Drone Offload Help\u{2026}", true, None);
         let about_app = MenuItem::with_id(mid::ABOUT, "About Drone Offload", true, None);
         let about = Submenu::with_items("Drone offload", true, &[&grab_item, &help_app, &about_app, &PredefinedMenuItem::separator(), &PredefinedMenuItem::quit(None)]);
@@ -549,7 +549,7 @@ impl App {
         let status = MenuItem::with_id(mid::STATUS, "Watching for the drone", false, None);
         let show_panel = MenuItem::with_id(mid::SHOW_PANEL, "Show panel", true, None);
         let show_map = MenuItem::with_id(mid::SHOW_MAP, "Show live map…", true, None);
-        let grab_stills = MenuItem::with_id(mid::GRAB, "Grab stills…", true, Some(grab_key()));
+        let grab_stills = MenuItem::with_id(mid::GRAB, "Grab stills & clips…", true, Some(grab_key()));
         let morning_item = MenuItem::with_id(mid::MORNING, "Morning drafts\u{2026}", true, None);
         let open_folder = MenuItem::with_id(mid::OPEN_FOLDER, "Open Drone folder", true, None);
         let backup_now = MenuItem::with_id(mid::BACKUP_NOW, "Back up now", true, None);

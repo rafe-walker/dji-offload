@@ -1,4 +1,5 @@
-//! The Still Grabber window: one more window of the menu-bar app.
+//! The Still Grabber window (stills and clips): one more window of the
+//! menu-bar app.
 //!
 //! The page is served from the `stills://` scheme (so the preview video is
 //! same-origin): the page itself, the proxy video with Range support, the
@@ -7,8 +8,9 @@
 //! - a prep thread makes the proxy, filmstrip and sharpness of the clip on
 //!   screen first, then its neighbours, then the rest;
 //! - a frame thread decodes the newest exact-frame request only;
-//! - two save threads write full-resolution stills, and keep going after the
-//!   window is closed.
+//! - two save threads write full-resolution stills, and a cut thread cuts
+//!   clips (so a long clip never holds up a still); all keep going after
+//!   the window is closed.
 //!
 //! The engine behind all of it is [`crate::grab`].
 
@@ -71,10 +73,14 @@ struct FlightView {
     apn: Option<String>,
     /// Where stills go, e.g. `Flight-3_1651 › Delivery - … › Stills`.
     out: String,
+    /// Where clips go, e.g. `Flight-3_1651 › Clips`.
+    clips_out: String,
     client: bool,
     rings: Vec<Ring>,
     #[serde(skip)]
     stills: PathBuf,
+    #[serde(skip)]
+    clips: PathBuf,
     #[serde(skip)]
     prefix: String,
     #[serde(skip)]
@@ -117,6 +123,8 @@ struct SaveJob {
     gid: u64,
     clip: usize,
     n: u64,
+    /// The last frame of a clip; `None` for a still.
+    to: Option<u64>,
     out: PathBuf,
 }
 
@@ -205,6 +213,7 @@ pub struct Grabber {
     ready: bool,
     session: Session,
     save_tx: Option<Sender<SaveJob>>,
+    cut_tx: Option<Sender<SaveJob>>,
     start: Start,
     /// Same flight folders as this (to reuse the window).
     key: Vec<PathBuf>,
@@ -334,6 +343,7 @@ impl Grabber {
         let mut clips = Vec::new();
         for (fi, f) in flights.iter().enumerate() {
             let (stills_dir, client) = grab::stills_dir(&f.dir);
+            let clips_dir = grab::clips_dir(&stills_dir);
             let rings = match (&lookup, &f.apn) {
                 (Some(l), Some(apn)) => l.geometry(apn).ok().flatten().unwrap_or_default(),
                 _ => Vec::new(),
@@ -349,7 +359,7 @@ impl Grabber {
                 let _ = fs::create_dir_all(&cache);
             }
             for src in grab::find_clips(&f.dir) {
-                clips.push(grab::load_clip(clips.len(), fi, &src, &cache, lut.as_deref(), &stills_dir));
+                clips.push(grab::load_clip(clips.len(), fi, &src, &cache, lut.as_deref(), &stills_dir, &clips_dir));
             }
             views.push(FlightView {
                 num: f.num,
@@ -357,11 +367,13 @@ impl Grabber {
                 title,
                 apn: f.apn.clone(),
                 out: grab::place_label(&f.dir, &stills_dir),
+                clips_out: grab::place_label(&f.dir, &clips_dir),
                 client,
                 rings,
                 prefix: naming::slug(address.as_deref(), f.apn.as_deref()),
                 thumbs: cache.parent().unwrap_or(&cache).join("thumbs"),
                 stills: stills_dir,
+                clips: clips_dir,
             });
         }
 
@@ -391,7 +403,7 @@ impl Grabber {
 
         let window = WindowBuilder::new()
             .with_visible(false)
-            .with_title("Grab stills")
+            .with_title("Grab stills & clips")
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_min_inner_size(LogicalSize::new(1040.0, 700.0))
             .build(target)?;
@@ -406,11 +418,12 @@ impl Grabber {
                 let _ = p.send_event(UserEvent::Ipc(View::Grab, req.body().clone()));
             })
             .build(&window)
-            .context("opening the Grab stills window")?;
+            .context("opening the Grab stills & clips window")?;
         window.set_visible(true);
         window.set_focus();
 
         let (save_tx, save_rx) = channel::<SaveJob>();
+        let (cut_tx, cut_rx) = channel::<SaveJob>();
         if shared.ffmpeg.is_some() {
             let s = shared.clone();
             let _ = std::thread::Builder::new().name("grab-prep".into()).spawn(move || prep_loop(&s));
@@ -421,8 +434,10 @@ impl Grabber {
                 let (s, rx) = (shared.clone(), rx.clone());
                 let _ = std::thread::Builder::new().name(format!("grab-save-{k}")).spawn(move || save_loop(&s, &rx));
             }
+            let (s, rx) = (shared.clone(), Arc::new(Mutex::new(cut_rx)));
+            let _ = std::thread::Builder::new().name("grab-cut".into()).spawn(move || save_loop(&s, &rx));
         }
-        Ok(Grabber { shared, window, view, ready: false, session: Session::default(), save_tx: Some(save_tx), start, key })
+        Ok(Grabber { shared, window, view, ready: false, session: Session::default(), save_tx: Some(save_tx), cut_tx: Some(cut_tx), start, key })
     }
 
     fn send(&self, v: &Value) {
@@ -447,6 +462,7 @@ impl Grabber {
         self.shared.wake.notify_all();
         self.shared.frames.wake();
         self.save_tx = None;
+        self.cut_tx = None;
         self.window.set_visible(false);
     }
 
@@ -556,9 +572,38 @@ impl Grabber {
             "t": "grab_started", "gid": gid, "clip": clip, "n": n, "pressed": pressed, "moved": moved, "exact": exact, "why": why,
             "name": out.file_name().map(|s| s.to_string_lossy().into_owned()), "live": self.session.live(),
         }));
-        let job = SaveJob { gid, clip, n, out };
+        let job = SaveJob { gid, clip, n, to: None, out };
         if let Some(tx) = &self.save_tx {
             let _ = tx.send(job);
+        }
+    }
+
+    /// Cut frames `a..=b` of `clip` to the clips folder.
+    fn cut(&mut self, clip: usize, a: u64, b: u64) {
+        let sh = self.shared.clone();
+        let Some(c) = sh.clips.get(clip) else { return };
+        if sh.ffmpeg.is_none() {
+            self.send(&json!({ "t": "toast", "text": stills::FFMPEG_HINT, "bad": true }));
+            return;
+        }
+        let Some((a, b)) = grab::clip_range(a, b, c.info.frames, c.info.fps) else {
+            self.send(&json!({ "t": "toast", "text": format!("A clip needs at least {} s", grab::MIN_CLIP_SECS), "bad": true }));
+            return;
+        };
+        if let Some(g) = self.session.dup_of_cut(clip, a, b) {
+            self.send(&json!({ "t": "dup", "gid": g }));
+            return;
+        }
+        let fv = &sh.flights[c.info.flight];
+        let name = grab::clip_name(&fv.prefix, &c.info.no, a, b);
+        let out = grab::free_name(&fv.clips, &name, |p| self.session.taken(p));
+        let gid = self.session.begin_cut(clip, a, b, out.clone());
+        self.send(&json!({
+            "t": "cut_started", "gid": gid, "clip": clip, "n": a, "to": b,
+            "name": out.file_name().map(|s| s.to_string_lossy().into_owned()), "live": self.session.live(),
+        }));
+        if let Some(tx) = &self.cut_tx {
+            let _ = tx.send(SaveJob { gid, clip, n: a, to: Some(b), out });
         }
     }
 
@@ -571,7 +616,8 @@ impl Grabber {
             _ => {
                 let i = self.shared.current.load(Ordering::Relaxed);
                 if let Some(c) = self.shared.clips.get(i) {
-                    let d = &self.shared.flights[c.info.flight].stills;
+                    let fv = &self.shared.flights[c.info.flight];
+                    let d = if fv.clips.is_dir() && !fv.stills.is_dir() { &fv.clips } else { &fv.stills };
                     let d = if d.is_dir() { d.clone() } else { d.parent().map(Path::to_path_buf).unwrap_or_default() };
                     super::open(&d);
                 }
@@ -593,6 +639,11 @@ impl Grabber {
             "grab" => {
                 if let (Some(c), Some(n)) = (num("clip"), num("n")) {
                     self.grab(c as usize, n, v.get("snap").and_then(Value::as_bool).unwrap_or(true));
+                }
+            }
+            "cut" => {
+                if let (Some(c), Some(a), Some(b)) = (num("clip"), num("a"), num("b")) {
+                    self.cut(c as usize, a, b);
                 }
             }
             "remove" => {
@@ -761,28 +812,57 @@ fn save_loop(sh: &Arc<Shared>, rx: &Arc<Mutex<Receiver<SaveJob>>>) {
     }
 }
 
+/// Never set: a cut keeps going after the window closes.
+static NO_CANCEL: AtomicBool = AtomicBool::new(false);
+
 fn save_one(sh: &Shared, ffm: &Path, job: &SaveJob) -> Result<Value> {
     let clip = &sh.clips[job.clip];
     let fv = &sh.flights[clip.info.flight];
+    // A clip's chips describe its middle frame.
+    let at = job.to.map(|b| (job.n + b) / 2).unwrap_or(job.n);
     let meta = {
         let logs = sh.logs().lock();
         let l = logs.as_ref().ok().filter(|l| !l.is_empty()).map(|g| &**g);
-        grab::still_meta(clip, job.n, l, sh.utc_offset)
+        grab::still_meta(clip, at, l, sh.utc_offset)
     };
-    let notes = grab::save_still(ffm, sh.exiftool.as_deref(), &grab::StillJob { clip, n: job.n, out: &job.out, meta: &meta, neutral: fv.client })?;
-    // The tray card shows the real file.
-    let thumb = fv.thumbs.join(job.out.file_name().unwrap_or_default());
-    if fs::create_dir_all(&fv.thumbs).is_ok() && imaging::web_copy(&job.out, &thumb, 480, 82).is_ok()
-        && let Ok(mut t) = sh.thumbs.lock()
-    {
-        t.insert(job.gid, thumb);
-    }
+    let thumb = fv.thumbs.join(job.out.file_name().unwrap_or_default()).with_extension("jpg");
+    let _ = fs::create_dir_all(&fv.thumbs);
+    let notes = match job.to {
+        None => {
+            let notes = grab::save_still(ffm, sh.exiftool.as_deref(), &grab::StillJob { clip, n: job.n, out: &job.out, meta: &meta, neutral: fv.client })?;
+            // The tray card shows the real file.
+            if imaging::web_copy(&job.out, &thumb, 480, 82).is_ok()
+                && let Ok(mut t) = sh.thumbs.lock()
+            {
+                t.insert(job.gid, thumb);
+            }
+            notes
+        }
+        Some(b) => {
+            let enc = *sh.encoder.get_or_init(|| ff::detect_encoder(ffm));
+            let mut last = Instant::now();
+            grab::save_clip(ffm, enc, &grab::CutJob { clip, a: job.n, b, out: &job.out }, &NO_CANCEL, |f| {
+                if last.elapsed() > Duration::from_millis(300) {
+                    last = Instant::now();
+                    sh.out(json!({ "t": "cut_progress", "gid": job.gid, "frac": f }));
+                }
+            })?;
+            if let Ok(jpeg) = grab::preview_jpeg(ffm, clip, at, 480)
+                && fs::write(&thumb, jpeg).is_ok()
+                && let Ok(mut t) = sh.thumbs.lock()
+            {
+                t.insert(job.gid, thumb);
+            }
+            Vec::new()
+        }
+    };
     let apn = match (meta.lat, meta.lon, sh.lookup.lock()) {
         (Some(lat), Some(lon), Ok(l)) => l.as_ref().and_then(|l| l.parcel(lat, lon).ok().flatten()).map(|p| p.apn),
         _ => None,
     };
     Ok(json!({
         "file": job.out.to_string_lossy(),
+        "bytes": fs::metadata(&job.out).map(|m| m.len()).unwrap_or(0),
         "gps": meta.lat.is_some(),
         "apn": apn,
         "ft": meta.rel_alt_m.map(|m| (m * 3.28084).round()),

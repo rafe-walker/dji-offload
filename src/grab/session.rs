@@ -1,4 +1,5 @@
-//! The stills grabbed in one window session, with remove and undo.
+//! The stills grabbed and clips cut in one window session, with remove and
+//! undo.
 //!
 //! Nothing is ever deleted: removing a still (⌫, or undoing its grab) moves
 //! the file into a `.removed` folder beside it, and undo moves it back.
@@ -25,6 +26,8 @@ pub struct Grab {
     pub gid: u64,
     pub clip: usize,
     pub n: u64,
+    /// The last frame, for a clip; `None` for a still.
+    pub to: Option<u64>,
     pub path: PathBuf,
     pub state: State,
     /// Removed while still saving: put away once the file exists.
@@ -81,9 +84,15 @@ impl Session {
         self.grabs.iter_mut().find(|g| g.gid == gid)
     }
 
-    /// The live grab within [`DUP_FRAMES`] of frame `n` of `clip`, if any.
+    /// The live still within [`DUP_FRAMES`] of frame `n` of `clip`, if any.
     pub fn dup_of(&self, clip: usize, n: u64) -> Option<u64> {
-        self.grabs.iter().find(|g| g.clip == clip && matches!(g.state, State::Saving | State::Saved) && g.n.abs_diff(n) <= DUP_FRAMES).map(|g| g.gid)
+        self.grabs.iter().find(|g| g.clip == clip && g.to.is_none() && g.is_live() && g.n.abs_diff(n) <= DUP_FRAMES).map(|g| g.gid)
+    }
+
+    /// The live clip of `clip` whose ends are both within [`DUP_FRAMES`] of
+    /// `a` and `b`, if any.
+    pub fn dup_of_cut(&self, clip: usize, a: u64, b: u64) -> Option<u64> {
+        self.grabs.iter().find(|g| g.clip == clip && g.is_live() && g.to.is_some_and(|t| t.abs_diff(b) <= DUP_FRAMES) && g.n.abs_diff(a) <= DUP_FRAMES).map(|g| g.gid)
     }
 
     /// A path no live or removed grab of this session uses.
@@ -91,11 +100,20 @@ impl Session {
         self.grabs.iter().any(|g| g.path == p && g.state != State::Failed)
     }
 
-    /// A new grab being saved to `path`.
+    /// A new still being saved to `path`.
     pub fn begin(&mut self, clip: usize, n: u64, path: PathBuf) -> u64 {
+        self.push(clip, n, None, path)
+    }
+
+    /// A new clip (frames `a..=b`) being cut to `path`.
+    pub fn begin_cut(&mut self, clip: usize, a: u64, b: u64, path: PathBuf) -> u64 {
+        self.push(clip, a, Some(b), path)
+    }
+
+    fn push(&mut self, clip: usize, n: u64, to: Option<u64>, path: PathBuf) -> u64 {
         self.next += 1;
         let gid = self.next;
-        self.grabs.push(Grab { gid, clip, n, path, state: State::Saving, remove_when_saved: false });
+        self.grabs.push(Grab { gid, clip, n, to, path, state: State::Saving, remove_when_saved: false });
         self.undo.push(Action::Grabbed(gid));
         gid
     }
@@ -182,9 +200,15 @@ impl Session {
         Ok(None)
     }
 
-    /// Stills in the tray.
+    /// Stills and clips in the tray.
     pub fn live(&self) -> usize {
-        self.grabs.iter().filter(|g| matches!(g.state, State::Saving | State::Saved)).count()
+        self.grabs.iter().filter(|g| g.is_live()).count()
+    }
+}
+
+impl Grab {
+    fn is_live(&self) -> bool {
+        matches!(self.state, State::Saving | State::Saved)
     }
 }
 
@@ -270,5 +294,31 @@ mod tests {
         // undo skips the failed one and takes back a
         assert_eq!(s.undo().unwrap(), Some(Change::Removed(a)));
         assert_eq!(removed_path(Path::new("/x/Stills/a.jpg")), Path::new("/x/Stills/.removed/a.jpg"));
+    }
+
+    #[test]
+    fn clips_share_the_tray_and_undo() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Session::default();
+        let st = s.begin(0, 100, d.path().join("s.jpg"));
+        let c = s.begin_cut(0, 90, 400, d.path().join("c.mp4"));
+        file(d.path(), "s.jpg");
+        file(d.path(), "c.mp4");
+        s.saved(st).unwrap();
+        s.saved(c).unwrap();
+        assert_eq!(s.live(), 2);
+        // a still and a clip never count as each other's duplicate
+        assert_eq!(s.dup_of(0, 90), None);
+        assert_eq!(s.dup_of(0, 100), Some(st));
+        assert_eq!(s.dup_of_cut(0, 91, 402), Some(c));
+        assert_eq!(s.dup_of_cut(0, 91, 410), None);
+        assert_eq!(s.dup_of_cut(1, 90, 400), None);
+        assert_eq!(s.dup_of_cut(0, 100, 100), None);
+        // ⌫ takes the newest (the clip) aside; ⌘Z brings it back
+        assert_eq!(s.remove(None).unwrap(), Some(Change::Removed(c)));
+        assert!(d.path().join(".removed/c.mp4").exists());
+        assert_eq!(s.dup_of_cut(0, 90, 400), None);
+        assert_eq!(s.undo().unwrap(), Some(Change::Restored(c)));
+        assert!(d.path().join("c.mp4").exists());
     }
 }
