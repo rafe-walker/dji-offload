@@ -9,17 +9,46 @@ use anyhow::{Context, Result, bail};
 
 pub const LABEL: &str = "io.github.rafe-walker.dji-offload";
 
+/// Escape text for use inside an AppleScript string literal.
+pub fn applescript_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', " ")
+}
+
 pub fn notify(title: &str, message: &str) {
     println!("{title}: {message}");
     if cfg!(target_os = "macos") {
-        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let script = format!(
             "display notification \"{}\" with title \"{}\" sound name \"Glass\"",
-            esc(message),
-            esc(title)
+            applescript_escape(message),
+            applescript_escape(title)
         );
         let _ = Command::new("osascript").args(["-e", &script]).status();
     }
+}
+
+fn alert_script(title: &str, message: &str) -> String {
+    format!(
+        "display alert \"{}\" message \"{}\" buttons {{\"OK\"}} default button \"OK\"",
+        applescript_escape(title),
+        applescript_escape(message)
+    )
+}
+
+/// A message that stays on screen until the user clicks OK (a notification
+/// is easy to miss). Prints it too. The returned child is the open dialog:
+/// the caller waits for it before exiting, because launchd would otherwise
+/// close it along with the finished run. `None` off macOS.
+pub fn alert(title: &str, message: &str) -> Option<std::process::Child> {
+    println!("{title}: {message}");
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    Command::new("osascript")
+        .args(["-e", &alert_script(title, message)])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()
 }
 
 pub fn eject(mount: &Path) -> Result<()> {
@@ -145,4 +174,17 @@ pub fn remove_shortcut() -> Result<()> {
             fs::remove_file(&link)?;
         }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applescript_text_is_escaped() {
+        assert_eq!(applescript_escape(r#"a "b" \c"#), r#"a "b" \c"#);
+        assert_eq!(applescript_escape("x\ny"), "x\\ny");
+        let s = alert_script(r#"T" & (do shell script "x") & ""#, "m");
+        assert!(!s.contains(r#"T" &"#), "{s}");
+    }
 }

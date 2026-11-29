@@ -19,22 +19,26 @@ pub struct Plan {
     pub bytes: u64,
     /// Files that stay, with the reason.
     pub keep: Vec<(String, String)>,
+    /// Ledger keys of the files in `delete` (for looking up their flights).
+    pub delete_keys: Vec<String>,
+    /// Per destination (same order as `dests`): how many of the `total`
+    /// media files (previews excluded) have a verified copy there.
+    pub checked: Vec<usize>,
+    pub total: usize,
 }
 
-fn verified_everywhere(ledger: &Ledger, f: &MediaFile, dests: &[PathBuf]) -> Result<Result<(), String>> {
-    for d in dests {
-        let key = d.display().to_string();
-        let Some((rel, hash)) = ledger.copy_record(&key, &f.key())? else {
-            return Ok(Err(format!("not copied to {}", d.display())));
-        };
-        let copy = d.join(&rel);
-        match crate::copy::hash_hex(&copy) {
-            Ok(h) if h == hash => {}
-            Ok(_) => return Ok(Err(format!("copy on {} no longer matches", d.display()))),
-            Err(_) => return Ok(Err(format!("copy missing from {}", d.display()))),
-        }
-    }
-    Ok(Ok(()))
+/// Is there a copy on `d` whose hash, re-read now, matches the recorded one?
+fn verified_on(ledger: &Ledger, f: &MediaFile, d: &Path) -> Result<Result<(), String>> {
+    let key = d.display().to_string();
+    let Some((rel, hash)) = ledger.copy_record(&key, &f.key())? else {
+        return Ok(Err(format!("not copied to {}", d.display())));
+    };
+    let copy = d.join(&rel);
+    Ok(match crate::copy::hash_hex(&copy) {
+        Ok(h) if h == hash => Ok(()),
+        Ok(_) => Err(format!("copy on {} no longer matches", d.display())),
+        Err(_) => Err(format!("copy missing from {}", d.display())),
+    })
 }
 
 /// Work out what can be deleted from the drone at `mount`.
@@ -43,22 +47,35 @@ pub fn plan(ledger: &Ledger, mount: &Path, dests: &[PathBuf], skip_ext: &[String
     let mut p = Plan::default();
     let all = media::scan(mount, &[])?;
     let mut safe_stems = std::collections::BTreeSet::new();
+    p.checked = vec![0; dests.len()];
     let (previews, real): (Vec<&MediaFile>, Vec<&MediaFile>) =
         all.iter().partition(|f| skip_ext.iter().any(|s| s.eq_ignore_ascii_case(&f.ext)));
     for f in real {
-        match verified_everywhere(ledger, f, dests)? {
-            Ok(()) => {
+        p.total += 1;
+        let mut first_problem = None;
+        for (i, d) in dests.iter().enumerate() {
+            match verified_on(ledger, f, d)? {
+                Ok(()) => p.checked[i] += 1,
+                Err(why) => {
+                    first_problem.get_or_insert(why);
+                }
+            }
+        }
+        match first_problem {
+            None => {
                 safe_stems.insert(f.path.with_extension(""));
                 p.bytes += f.size;
                 p.delete.push(f.path.clone());
+                p.delete_keys.push(f.key());
             }
-            Err(why) => p.keep.push((f.name.clone(), why)),
+            Some(why) => p.keep.push((f.name.clone(), why)),
         }
     }
     for f in previews {
         if safe_stems.contains(&f.path.with_extension("")) {
             p.bytes += f.size;
             p.delete.push(f.path.clone());
+            p.delete_keys.push(f.key());
         } else {
             p.keep.push((f.name.clone(), "preview of a file that is not safely copied".into()));
         }
@@ -68,15 +85,28 @@ pub fn plan(ledger: &Ledger, mount: &Path, dests: &[PathBuf], skip_ext: &[String
 
 /// Delete the planned files. Returns how many were removed.
 pub fn execute(plan: &Plan) -> (usize, Vec<String>) {
+    let (n, _, errors) = execute_with_progress(plan, &mut |_, _| {});
+    (n, errors)
+}
+
+/// Like [`execute`], also reporting `(deleted so far, total)` after each file
+/// and returning the bytes actually removed.
+pub fn execute_with_progress(plan: &Plan, progress: &mut dyn FnMut(usize, usize)) -> (usize, u64, Vec<String>) {
     let mut n = 0;
+    let mut bytes = 0;
     let mut errors = Vec::new();
     for path in &plan.delete {
+        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         match fs::remove_file(path) {
-            Ok(()) => n += 1,
+            Ok(()) => {
+                n += 1;
+                bytes += size;
+            }
             Err(e) => errors.push(format!("{}: {e}", path.display())),
         }
+        progress(n, plan.delete.len());
     }
-    (n, errors)
+    (n, bytes, errors)
 }
 
 /// "Wipe the drone?" dialog. Defaults to keeping the files, and gives up

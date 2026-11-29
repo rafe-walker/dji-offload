@@ -10,10 +10,18 @@ something looks wrong.
 2. Within a few seconds a notification says *"Mavic 4 found, copying…"*.
 3. Wait for *"done: N files (X GB) copied and verified"*. The drone is ejected
    automatically.
+   - If the drone had **nothing new**, it is **not ejected**: it stays mounted
+     so you can look at it in Finder ("Nothing new on the drone. It stays
+     connected…").
+   - If clearing the drone is on and it was cleared, a **"Drone cleared"**
+     window ("Deleted N checked files (X GB). Safe to unplug.") stays on screen
+     until you click OK. A notification alone was too easy to miss.
+   - If the drone could not be ejected (another app is using it), a window
+     tells you to eject it in Finder before unplugging.
 4. Unplug, swap batteries, fly again. The next plug-in copies only the new
    footage into the next flight folder.
 
-If the notification says **"problems"**, do **not** format the drone. Read the
+If a notification or window says **"problems"**, do **not** format the drone. Read the
 log (section 6), fix the cause, and plug in again. Files that already verified
 are not copied again.
 
@@ -37,7 +45,7 @@ mount event (launchd StartOnMount)
        ├─ shoot-info.txt per flight folder, per destination
        ├─ low-space warning for any destination under 20 GB
        ├─ wipe (if enabled): delete only files verified on every destination
-       ├─ notify, eject
+       ├─ notify, eject (only if something was copied or cleared)
        ├─ per new flight: ask who it's for (client / library / promo / later)
        ├─ field checks: blur/exposure, parcel coverage, map.kml
        ├─ deliverables: client Delivery folder, library samples

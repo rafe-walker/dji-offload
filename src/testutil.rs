@@ -1,0 +1,101 @@
+//! Test helpers: a fake drone on disk, a tiny parcel database and a
+//! [`RecordingUi`] that records every event and gives scripted answers.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+
+use crate::detect::Source;
+use crate::events::{Event, JobChoice, JobQuestion, Ui, WipeAnswer, WipeQuestion};
+use crate::geo::Lookup;
+
+/// Records events; answers the wipe question with `wipe_answer` and every
+/// job question with `job_answer`.
+pub struct RecordingUi {
+    pub events: Mutex<Vec<Event>>,
+    pub wipe_answer: Mutex<WipeAnswer>,
+    pub job_answer: Mutex<Option<JobChoice>>,
+    pub wipe_questions: Mutex<Vec<WipeQuestion>>,
+    pub job_questions: Mutex<Vec<JobQuestion>>,
+}
+
+impl Default for RecordingUi {
+    fn default() -> Self {
+        RecordingUi {
+            events: Mutex::new(Vec::new()),
+            wipe_answer: Mutex::new(WipeAnswer::Keep),
+            job_answer: Mutex::new(None),
+            wipe_questions: Mutex::new(Vec::new()),
+            job_questions: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl RecordingUi {
+    pub fn events(&self) -> Vec<Event> {
+        self.events.lock().unwrap().clone()
+    }
+    /// The serde tag of each event, e.g. `["drone_found", "flights", ...]`.
+    pub fn kinds(&self) -> Vec<String> {
+        self.events()
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap()["type"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
+impl Ui for RecordingUi {
+    fn emit(&self, event: Event) {
+        self.events.lock().unwrap().push(event);
+    }
+    fn confirm_wipe(&self, q: &WipeQuestion) -> WipeAnswer {
+        self.wipe_questions.lock().unwrap().push(q.clone());
+        *self.wipe_answer.lock().unwrap()
+    }
+    fn ask_jobs(&self, qs: &[JobQuestion]) -> Vec<Option<JobChoice>> {
+        self.job_questions.lock().unwrap().extend(qs.iter().cloned());
+        let a = self.job_answer.lock().unwrap().clone();
+        qs.iter().map(|_| a.clone()).collect()
+    }
+}
+
+/// A drone volume `root/Untitled` holding the given files under `DCIM/DJI_001`.
+pub fn drone(root: &Path, files: &[(&str, &[u8])]) -> Source {
+    let v = root.join("Untitled");
+    fs::create_dir_all(v.join("DCIM/DJI_001")).unwrap();
+    fs::create_dir_all(v.join("MISC")).unwrap();
+    fs::write(v.join("MISC/mavic4_edcf.db"), b"").unwrap();
+    for (n, b) in files {
+        fs::write(v.join("DCIM/DJI_001").join(n), b).unwrap();
+    }
+    crate::detect::inspect(&v).unwrap()
+}
+
+/// A video telemetry sidecar with one fix.
+pub fn srt(lat: f64, lon: f64) -> Vec<u8> {
+    format!("1\n00:00:00,000 --> 00:00:00,033\n[latitude: {lat}] [longitude: {lon}]\n").into_bytes()
+}
+
+/// A parcel database with one fictional parcel (APN 999-12-345A, "100 Example Rd")
+/// around 31.91, -110.01, written to `dir/p.db`.
+pub fn parcel_db(dir: &Path) -> Lookup {
+    let path = dir.join("p.db");
+    write_parcel_db(&path);
+    Lookup::open(&path).unwrap()
+}
+
+pub fn write_parcel_db(path: &Path) {
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
+         CREATE TABLE parcels(id INTEGER PRIMARY KEY, apn TEXT NOT NULL, situs TEXT, acres REAL, geom BLOB NOT NULL);
+         CREATE VIRTUAL TABLE parcels_rt USING rtree(id, minx, maxx, miny, maxy);
+         CREATE TABLE cities(id INTEGER PRIMARY KEY, name TEXT NOT NULL, geom BLOB NOT NULL);
+         CREATE VIRTUAL TABLE cities_rt USING rtree(id, minx, maxx, miny, maxy);",
+    )
+    .unwrap();
+    let page = serde_json::json!({"features": [{"properties": {"apn": "99912345A", "situs_address": "100 EXAMPLE RD", "acres": 4.0},
+        "geometry": {"type": "Polygon", "coordinates": [[[-110.02, 31.90], [-110.00, 31.90], [-110.00, 31.92], [-110.02, 31.92], [-110.02, 31.90]]]}}]});
+    crate::geo::insert_parcels(&db, &page).unwrap();
+    db.execute("INSERT INTO meta VALUES ('updated', '2026-11-24T00:00:00-07:00')", []).unwrap();
+}
