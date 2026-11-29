@@ -458,6 +458,60 @@ controller flight log" instead of "position only". The decoded CSVs gained
 that have no angles and are ignored, so run `dji-offload logs decode --force`
 once to remake them (from cached keychains, offline).
 
+#### Still Grabber window (menu bar: Grab stills…, ⇧⌘G)
+
+The same engine with a player around it. It opens on this run's flights that
+have video (panel button "Grab stills from N videos"), on the newest day with
+video from the ledger (menu, ⇧⌘G), or on one clip (click a video dot on the
+live map). The rail lists each flight's clips; the window is a normal window
+of the menu-bar app and closing it never stops a still that is saving.
+
+| Key | Does |
+|---|---|
+| G or Return | Grab: snap to the sharpest, steadiest frame within ±¼ s (only if it clearly beats the frame on screen; the toast says "snapped +4 frames") |
+| ⇧G | Grab exactly the frame on screen |
+| Space · J / K / L | Play / pause the preview · shuttle back / pause / forward (L again: 2×, 4×) |
+| ← / → (⇧: 1 s) | Step one frame of the original clip |
+| [ / ] | Previous / next suggested moment (gold diamond) |
+| ↑ / ↓ | Previous / next video |
+| ⌫ · ⌘Z | Remove the selected (or newest) still · undo the last grab or removal |
+| Esc / ⌘W | Close |
+
+How it works:
+- **Preview cache** (`<flight>/.dji-offload/proxy/`, hidden, skipped by the
+  backup sweep): per clip a 1280 px H.264 proxy (`-hwaccel videotoolbox`,
+  `h264_videotoolbox`, falls back to x264), LUT already applied for D-Log M,
+  same frame rate and timestamps, a keyframe every 15 frames; a filmstrip
+  sprite (up to 240 frames); the sharpness of every frame (Laplacian
+  variance at 320 px, the same measure as the photo checks). Made the first
+  time a clip is shown (the clip on screen first, then its neighbours) and
+  remade when the original or the LUT changes. A read-only flight folder
+  caches under the app's folder instead. `.LRF` files are still not copied.
+- **Playback** uses only the proxy, served to the window over a `stills://`
+  scheme with HTTP Range (206, 4 MB slices). 6K HEVC is never played in the
+  window. The frame on screen comes from `requestVideoFrameCallback`'s
+  `mediaTime` × the clip's fps.
+- **Paused frames** are decoded from the original by ffmpeg at window size,
+  LUT applied, so what you see paused is what gets grabbed. Holding an arrow
+  key only decodes the frame you stop on.
+- **Exact frames.** ffmpeg keeps the first frame at or after `-ss`, so frame
+  n is asked for at (n − ¼)/fps. A CI test grabs numbered frames from a
+  synthetic 60p and 59.94p clip and checks each one.
+- **Suggested moments**: score = sharpness (relative to the clip's 90th
+  percentile) × steadiness (SRT speed, climb rate, camera turn rate) × 0.7
+  when the drone is not over the main parcel; the top 5, at least 3 s apart.
+- **Saving** runs two at a time: full-resolution frame of the original, LUT,
+  then exiftool (GPS, height, time, heading/pitch from the SRT or flight
+  log, `ImageDescription` "Frame 4346 of video 0143 at 01:12.43, 6K
+  (6016x3384)"). Stills go to `Stills/` inside the flight's
+  `Delivery - …` (or `Deliveries`) folder, else `<flight>/Stills/`, named
+  `<address-or-APN>_still_<clip>_f<frame>.jpg`. Stills inside a delivery get
+  standard EXIF/GPS only: no maker XMP tags, no software name, no make or
+  model. A grab within 2 frames of one already in the tray is not saved twice.
+- **No ffmpeg**: the window says `brew install ffmpeg`. No exiftool: stills
+  are saved without GPS (the tray says so). No `.SRT` or flight log: grabbing
+  works, without the GPS / heading chips.
+
 ### Spreadsheets
 Rebuilt from the ledger after every offload and tag, so they always match:
 - `flight-log.csv`: date, flight, start, end, minutes (first to last file),
