@@ -36,8 +36,8 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use wry::{WebView, WebViewBuilder};
 
 use crate::config::{self, Brand, Config, state_dir};
-use crate::events::{Event, FlightInfo, JobChoice, WipeAnswer};
-use crate::{backup, detect, geo, ledger, logs, macos, pipeline, term_ui};
+use crate::events::{Event, FlightInfo, JobChoice, Ui, WipeAnswer};
+use crate::{backup, detect, editcopy, geo, ledger, logs, macos, pipeline, term_ui};
 use feed::{Ask, GuiUi, Msg, Stamped};
 
 const CSS: &str = include_str!("../../assets/ui/ui.css");
@@ -568,6 +568,7 @@ impl App {
 
         let (p1, p2) = (self.proxy.clone(), self.proxy.clone());
         let demo = self.demo;
+        let started = std::time::SystemTime::now();
         let spawned = std::thread::Builder::new().name("offload".into()).spawn(move || {
             let ui = GuiUi::new(
                 move |b| {
@@ -593,7 +594,19 @@ impl App {
             if let Some(e) = &error {
                 eprintln!("offload: {e}");
             }
-            ui.end(error);
+            ui.end(error.clone());
+            // The run is over, the drone is ejected: ready-to-edit copies
+            // run after, on this same thread, one at a time under `nice`.
+            if error.is_none()
+                && !demo
+                && let Ok(cfg) = Config::load()
+            {
+                let rep = editcopy::after_run(&cfg, started, &|l| ui.emit(Event::Log { line: l.to_string() }));
+                for l in rep.lines() {
+                    ui.emit(Event::Log { line: l.clone() });
+                    macos::notify("Ready to edit", &l);
+                }
+            }
         });
         if let Err(e) = spawned {
             self.busy = None;

@@ -8,6 +8,7 @@ mod config;
 mod copy;
 mod coverage;
 mod detect;
+mod editcopy;
 mod events;
 mod flights;
 mod geo;
@@ -213,10 +214,20 @@ enum Cmd {
         #[arg(long)]
         lut: Option<PathBuf>,
     },
+    /// Make "Ready to edit" copies of D-Log M clips (DJI's D-Log M to Rec.709
+    /// LUT applied; for editors that cannot apply a LUT). Needs ffmpeg and
+    /// `set dlogm-lut`. Without a folder: the flights of the last offload.
+    EditCopies {
+        /// A flight folder.
+        flight: Option<PathBuf>,
+        /// Redo copies that are already up to date.
+        #[arg(long)]
+        force: bool,
+    },
     /// Show settings, destinations and parcel database age.
     Status,
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
-    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`,
+    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
     /// `set destination /Volumes/T7/Drone`.
     Set { key: String, value: String },
 }
@@ -294,7 +305,17 @@ fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Run { source, dry_run, no_eject, auto } => {
             let ui = term_ui::TermUi::new(auto, dry_run);
-            pipeline::run(&pipeline::RunOpts { source, dry_run, no_eject, auto }, &ui)
+            let started = std::time::SystemTime::now();
+            let r = pipeline::run(&pipeline::RunOpts { source, dry_run, no_eject, auto }, &ui);
+            // The summary is out and the drone is ejected: now the slow part.
+            if r.is_ok()
+                && !dry_run
+                && let Ok(cfg) = Config::load()
+            {
+                let rep = editcopy::after_run(&cfg, started, &|l| println!("{l}"));
+                rep.lines().iter().for_each(|l| println!("{l}"));
+            }
+            r
         }
         Cmd::Parcels { cmd: ParcelCmd::Update } => {
             let db = parcel_db()?;
@@ -558,6 +579,7 @@ fn main() -> Result<()> {
         }
         Cmd::Logs { cmd } => logs::run_cmd(cmd),
         Cmd::Stills { clip, at, out, lut } => stills::run(&stills::Opts { clip, at, out, lut }, &Config::load()?),
+        Cmd::EditCopies { flight, force } => editcopy::run_cmd(&Config::load()?, flight, force),
         Cmd::Set { key, value } => {
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())
@@ -586,6 +608,8 @@ fn main() -> Result<()> {
             println!("Flight split:  {}", if cfg.flight_split_meters == 0 { "off".into() } else { format!("{} m", cfg.flight_split_meters) });
             println!("Wipe drone:    {}", cfg.wipe_after_offload);
             println!("Parcel lines:  {} by default", if cfg.overlay { "on" } else { "off" });
+            let lut = if cfg.dlogm_lut.is_empty() { "no LUT set (dji-offload set dlogm-lut FILE)".to_string() } else { cfg.dlogm_lut.clone() };
+            println!("Edit copies:   {} ({lut})", if cfg.edit_copies { "on" } else { "off" });
             match open_lookup(&cfg) {
                 Some(l) => println!("Parcels:       local copy from {}", l.updated().unwrap_or_default()),
                 None => println!("Parcels:       not downloaded (dji-offload parcels update)"),

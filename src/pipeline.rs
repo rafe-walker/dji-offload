@@ -125,6 +125,7 @@ fn run_inner(opts: &RunOpts, ui: &dyn Ui, env: &mut Env, safe: &mut bool) -> Res
         log(ui, "Parcel database missing: run `dji-offload parcels update` once while online.");
     }
 
+    let mut touched_dirs: Vec<PathBuf> = Vec::new();
     for src in &sources {
         let mut off = offload::Offloader {
             cfg: &env.cfg,
@@ -202,6 +203,10 @@ fn run_inner(opts: &RunOpts, ui: &dyn Ui, env: &mut Env, safe: &mut bool) -> Res
             }
         }
         post_process(&env.cfg, &ledger, lookup.as_ref(), ui, &sum);
+        touched_dirs.extend(sum.touched.iter().map(|(_, _, d)| d.clone()));
+    }
+    if !opts.dry_run {
+        crate::editcopy::remember_last(&env.state, &touched_dirs);
     }
 
     if !opts.dry_run {
