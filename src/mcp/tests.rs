@@ -260,7 +260,7 @@ fn tools_list_has_valid_schemas() {
     let out = session(ctx, &lines);
     let tools = out[1]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for want in ["list_flights", "index_flight", "find_shots", "see", "grab_still", "render_cut", "pick_shots", "share_set", "plan_mission", "firmware_status", "morning_drafts"] {
+    for want in ["list_flights", "index_flight", "find_shots", "see", "grab_still", "render_cut", "pick_shots", "share_set", "plan_mission", "firmware_status", "morning_drafts", "get_picks"] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
     let mut sorted = names.clone();
@@ -367,20 +367,54 @@ fn index_and_find_shots_work_on_a_fixture_flight() {
     assert!(f.flight.join(".dji-offload/shots.json").is_file());
     // by date/name too, and the listing now sees the index
     let t2 = ok_text(&call(ctx_for(&f), "index_flight", json!({"flight": format!("{DAY}/{NAME}")})));
-    assert!(t2.contains("Saved"));
+    // the saved index is reused, and the reply says so (and that it has no sharpness numbers)
+    assert!(t2.contains("Reused the saved index") && t2.contains("no sharpness numbers") && t2.contains("rebuild: true"), "{t2}");
     let l = ok_text(&call(ctx_for(&f), "list_flights", json!({})));
     assert!(l.contains("\"has_shot_index\": true"), "{l}");
 
     let all = ok_text(&call(ctx_for(&f), "find_shots", json!({"flight": NAME, "query": "", "moves": ["transit", "hover", "pan", "orbit", "reveal", "climb", "descend", "pull-back", "top-down"]})));
     assert!(all.contains("DJI_2026"), "{all}");
+    // the table has a clip column with the clip's stem
+    assert!(all.lines().next().unwrap().trim_end().ends_with("clip"), "{all}");
+    assert!(all.contains("DJI_20261128154130_0001_D\n") || all.contains("DJI_20261128154300_0002_D\n"), "{all}");
     let none = ok_text(&call(ctx_for(&f), "find_shots", json!({"flight": NAME, "light": ["night"], "min_secs": 500})));
     assert!(none.starts_with("No shots match"), "{none}");
+    assert!(none.contains("no shot at least 500 s long") && none.contains("no shot light night"), "says which filter emptied it: {none}");
+    let slow = call(ctx_for(&f), "find_shots", json!({"flight": NAME, "query": "smooth slow reveal or orbit, backlit, longer than 4 seconds"}));
+    assert!(!is_error(&slow), "slow, or and a length are understood: {}", result_text(&slow));
+    let fast = call(ctx_for(&f), "find_shots", json!({"flight": NAME, "speed": ["fast"], "max_secs": 3}));
+    assert!(!is_error(&fast), "{}", result_text(&fast));
+    let window = call(ctx_for(&f), "find_shots", json!({"flight": NAME, "after": "15:45", "before": "3:40pm"}));
+    assert!(is_error(&window) && result_text(&window).contains("earlier than"), "an empty time window is refused: {}", result_text(&window));
     let words = call(ctx_for(&f), "find_shots", json!({"flight": NAME, "query": "smoothest reveal after 4pm"}));
     assert!(!words["result"]["content"].as_array().unwrap().is_empty());
     let typo = call(ctx_for(&f), "find_shots", json!({"flight": NAME, "query": "gnarliest"}));
     assert!(is_error(&typo), "unknown words are an error, as in `find`");
     let mv = call(ctx_for(&f), "find_shots", json!({"flight": NAME, "moves": ["somersault"]}));
     assert!(is_error(&mv) && result_text(&mv).contains("unknown move"));
+    assert!(result_text(&mv).contains("orbit, reveal, pull-back"), "lists the valid moves: {}", result_text(&mv));
+}
+
+#[test]
+fn see_and_grab_still_take_a_clip_number_or_a_shot_id() {
+    let f = fixture();
+    ok_text(&call(ctx_for(&f), "index_flight", json!({"flight": NAME, "no_frames": true})));
+    let idx = crate::shots::ShotIndex::load(&f.flight).unwrap();
+    let shot = idx.shots().find(|s| s.clip.contains("_0002_")).unwrap().clone();
+    let by_no = call(ctx_for(&f), "see", json!({"flight": NAME, "clip": "0002", "no_frames": true}));
+    assert!(!is_error(&by_no), "{}", result_text(&by_no));
+    assert!(result_text(&by_no).contains("0002"), "{}", result_text(&by_no));
+    let by_shot = ok_text(&call(ctx_for(&f), "see", json!({"flight": NAME, "clip": shot.id, "no_frames": true})));
+    assert!(by_shot.contains(&format!("Shot {}", shot.id)), "{by_shot}");
+    for (clip, needle) in [("0009", "no clip number 0009"), ("0002-99", "no shot 0002-99"), ("nope", "shot id like 0005-03")] {
+        let r = call(ctx_for(&f), "see", json!({"flight": NAME, "clip": clip, "no_frames": true}));
+        assert!(is_error(&r) && result_text(&r).contains(needle), "{clip}: {}", result_text(&r));
+    }
+    // past the end: a clear message, checked before ffmpeg is needed
+    let late = call(ctx_for(&f), "grab_still", json!({"flight": NAME, "clip": "0001", "time": 500}));
+    assert!(is_error(&late) && result_text(&late).contains("500 s is past the end of the clip (12.0 s long)"), "{}", result_text(&late));
+    let no_time = call(ctx_for(&f), "grab_still", json!({"flight": NAME, "clip": "0001"}));
+    assert!(is_error(&no_time) && result_text(&no_time).contains("give `time`"), "{}", result_text(&no_time));
 }
 
 #[test]
@@ -450,8 +484,27 @@ fn grab_still_exports_a_frame_and_shows_it() {
     assert!(r["result"]["content"].as_array().unwrap().iter().any(|c| c["type"] == "image"));
     let again = call(ctx_for(&f), "grab_still", json!({"flight": NAME, "clip": "DJI_20261128154400_0004_D", "time": "0:01"}));
     assert!(!is_error(&again), "{}", result_text(&again));
+    // the same moment again: a new name, and the first still is kept
+    let first = std::fs::read(path).unwrap();
+    let twice = call(ctx_for(&f), "grab_still", json!({"flight": NAME, "clip": "0004", "time": 1.5}));
+    let t2 = ok_text(&twice);
+    let p2 = t2.split_whitespace().next().unwrap();
+    assert!(p2.ends_with("_t0001.5-2.jpg") && t2.contains("nothing was replaced"), "{t2}");
+    assert_eq!(std::fs::read(path).unwrap(), first);
+    assert!(!f.flight.join(".dji-offload").read_dir().map(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("grab-"))).unwrap_or(false), "scratch folder removed");
     let bad = call(ctx_for(&f), "grab_still", json!({"flight": NAME, "clip": "DJI_20261128154400_0004_D", "time": "soon"}));
     assert!(is_error(&bad));
+}
+
+#[test]
+fn a_still_of_the_same_moment_gets_a_new_name() {
+    let d = tempfile::tempdir().unwrap();
+    let n = "DJI_20261128154400_0004_D_t0001.5.jpg";
+    assert_eq!(super::tools::free_name(d.path(), n), d.path().join(n));
+    std::fs::write(d.path().join(n), b"1").unwrap();
+    assert_eq!(super::tools::free_name(d.path(), n), d.path().join("DJI_20261128154400_0004_D_t0001.5-2.jpg"));
+    std::fs::write(d.path().join("DJI_20261128154400_0004_D_t0001.5-2.jpg"), b"2").unwrap();
+    assert_eq!(super::tools::free_name(d.path(), n), d.path().join("DJI_20261128154400_0004_D_t0001.5-3.jpg"));
 }
 
 #[test]
@@ -481,6 +534,30 @@ fn pick_shots_heuristic_writes_picks_and_protects_an_existing_file() {
     let ai = call(ctx_for(&f), "pick_shots", json!({"flight": NAME, "mode": "ai", "confirm": true}));
     assert!(is_error(&ai) && result_text(&ai).contains("cannot use the AI"), "{}", result_text(&ai));
     assert!(!file.exists(), "a refused AI request writes nothing");
+    // a model that is not a Claude model is refused up front, in every mode
+    for mode in ["ai", "auto", "heuristic"] {
+        let bad = call(ctx_for(&f), "pick_shots", json!({"flight": NAME, "mode": mode, "model": "gpt-4", "confirm": true}));
+        assert!(is_error(&bad) && result_text(&bad).contains("unknown model `gpt-4`"), "{mode}: {}", result_text(&bad));
+    }
+    assert!(!file.exists());
+    // with a picks.json, the free AI cost estimate is not blocked by "already exists"
+    // (here it stops only because the AI is off in the tests)
+    ok_text(&call(ctx_for(&f), "pick_shots", json!({"flight": NAME, "mode": "heuristic"})));
+    let est = call(ctx_for(&f), "pick_shots", json!({"flight": NAME, "mode": "ai"}));
+    assert!(!result_text(&est).contains("already exists"), "{}", result_text(&est));
+}
+
+#[test]
+fn get_picks_reads_the_current_picks() {
+    let f = fixture();
+    let none = ok_text(&call(ctx_for(&f), "get_picks", json!({"flight": NAME})));
+    assert!(none.contains("no picks yet") && none.contains("pick_shots"), "{none}");
+    ok_text(&call(ctx_for(&f), "pick_shots", json!({"flight": NAME, "mode": "heuristic"})));
+    let t = ok_text(&call(ctx_for(&f), "get_picks", json!({"flight": NAME})));
+    assert!(t.contains("picked by score (heuristic, no AI)") && t.contains("\"picks\"") && t.contains("\"source\": \"heuristic\""), "{t}");
+    let before = std::fs::read(f.flight.join(".dji-offload/picks.json")).unwrap();
+    ok_text(&call(ctx_for(&f), "get_picks", json!({"flight": NAME})));
+    assert_eq!(std::fs::read(f.flight.join(".dji-offload/picks.json")).unwrap(), before, "read only");
 }
 
 fn small_plan(flight: &Path, clip: &str) -> Value {
@@ -507,6 +584,8 @@ fn render_cut_needs_confirm_and_then_renders() {
     let dry = call(ctx_for(&f), "render_cut", json!({"flight": NAME, "plan": plan, "out": out_rel}));
     let t = ok_text(&dry);
     assert!(t.contains("Would render") && t.contains("confirm: true"), "{t}");
+    // it lists the clips with the in and out it will use, and the title card
+    assert!(t.contains("1. DJI_20261128154400_0004_D  in 0.0 s  out 2.0 s") && t.contains("title card: \"Example Aerials\""), "{t}");
     assert!(!f.flight.join("Cuts").exists(), "no confirm, nothing rendered or created");
     if !real {
         return;
@@ -518,6 +597,36 @@ fn render_cut_needs_confirm_and_then_renders() {
     // it will not overwrite
     let twice = call(ctx_for(&f), "render_cut", json!({"flight": NAME, "plan": plan, "out": out_rel, "confirm": true}));
     assert!(is_error(&twice) && result_text(&twice).contains("already exists"));
+}
+
+#[test]
+fn render_cut_dry_run_runs_the_render_checks() {
+    let f = fixture();
+    let clip = f.flight.join("DJI_20261128154130_0001_D.MP4").display().to_string();
+    let other = f.flight.join("DJI_20261128154300_0002_D.MP4").display().to_string();
+    let mut bad = small_plan(&f.flight, "DJI_20261128154130_0001_D.MP4");
+    bad["clips"] = json!([{"src": clip, "in": 8.0, "out": 4.0}, {"src": other, "in": 0.0, "out": 90.0}]);
+    let r = call(ctx_for(&f), "render_cut", json!({"flight": NAME, "plan": bad, "out": "Cuts/bad.mp4"}));
+    let t = result_text(&r);
+    assert!(is_error(&r) && t.contains("the plan has problems") && t.contains("in (8) must be") && t.contains("past the end of the clip (10.00 s)"), "{t}");
+    let mut empty = small_plan(&f.flight, "DJI_20261128154130_0001_D.MP4");
+    empty["clips"] = json!([]);
+    let r = call(ctx_for(&f), "render_cut", json!({"flight": NAME, "plan": empty, "out": "Cuts/empty.mp4"}));
+    assert!(is_error(&r) && result_text(&r).contains("no clips"), "{}", result_text(&r));
+    // a title in the wrong shape says what shape it should be
+    let mut wrong = small_plan(&f.flight, "DJI_20261128154130_0001_D.MP4");
+    wrong["title"] = json!("Example Aerials");
+    let r = call(ctx_for(&f), "render_cut", json!({"flight": NAME, "plan": wrong}));
+    assert!(is_error(&r) && result_text(&r).contains("\"text\""), "{}", result_text(&r));
+    // width, height and fps come from the preset when left out; four_k with gbp30 is called out
+    let short = json!({"preset": "gbp30", "title": null, "clips": [{"src": clip, "in": 1.0, "out": 5.0}]});
+    let t = ok_text(&call(ctx_for(&f), "render_cut", json!({"flight": NAME, "plan": short, "four_k": true, "out": "Cuts/short.mp4"})));
+    assert!(t.contains("1920x1080 at 30 fps") && t.contains("four_k only applies to yt60"), "{t}");
+    assert!(!f.flight.join("Cuts").exists());
+    // the schema documents the card shape
+    let tools = super::tools::definitions();
+    let rc = tools.iter().find(|t| t["name"] == "render_cut").unwrap();
+    assert!(rc["inputSchema"]["properties"]["plan"]["description"].as_str().unwrap().contains("{\"text\""));
 }
 
 #[test]
@@ -533,6 +642,7 @@ fn render_cut_from_picks_asks_for_picks_first() {
     if !is_error(&r) {
         let t = result_text(&r);
         assert!(t.contains("Would render") && t.contains("1080x1920"), "{t}");
+        assert!(t.contains("1. DJI_2026") && t.contains(" in ") && t.contains(" out "), "lists the clips: {t}");
         assert!(!f.flight.join("Cuts").exists());
     }
 }
@@ -542,6 +652,16 @@ fn share_set_needs_confirm_and_then_writes_a_clean_set() {
     let f = fixture();
     let dry = ok_text(&call(ctx_for(&f), "share_set", json!({"flight": NAME})));
     assert!(dry.contains("Would make") && dry.contains("confirm: true") && dry.contains("1 picture"), "{dry}");
+    assert!(dry.contains("picture: DJI_20261128154135_0003_D.JPG (camera photo)"), "the dry run lists the files: {dry}");
+    let missing = call(ctx_for(&f), "share_set", json!({"flight": NAME, "targets": ["nope.jpg"]}));
+    assert!(is_error(&missing) && result_text(&missing).contains("does not exist"), "{}", result_text(&missing));
+    // a flight with no pictures at all is an error, not an offer to confirm
+    let bare = f.dest.path().join(DAY).join("Flight-2_1200");
+    std::fs::create_dir_all(&bare).unwrap();
+    write_clip(&bare, "DJI_20261128120000_0001_D", 3);
+    let none = call(ctx_for(&f), "share_set", json!({"flight": "Flight-2_1200"}));
+    assert!(is_error(&none) && result_text(&none).contains("no pictures to share"), "{}", result_text(&none));
+    assert!(!bare.join("Share").exists());
     assert!(!f.flight.join("Share").exists(), "nothing written without confirm");
     let done = call(ctx_for(&f), "share_set", json!({"flight": NAME, "targets": ["DJI_20261128154135_0003_D.JPG"], "confirm": true}));
     let t = ok_text(&done);
@@ -720,4 +840,76 @@ fn morning_drafts_reports_the_latest_review_read_only() {
     assert_eq!(v["date"], "2026-11-29");
     assert_eq!(v["flights"][0]["drafts"][0]["preset"], "gbp30");
     assert!(v["flights"][0]["drafts"][0]["file"].as_str().unwrap().ends_with("2026-11-29/a/gbp30.mp4"));
+}
+
+#[test]
+fn morning_drafts_follow_the_disk_and_picks_json() {
+    use crate::nightly::review::{Draft, FlightReview, Review, StillItem};
+    use crate::nightly::{FlightState, State};
+    let f = fixture();
+    let cfg = Config { destination: f.dest.path().to_path_buf(), ai: "off".into(), ..Config::default() };
+    let day = f.dest.path().join("Drafts").join("2026-11-29");
+    let fdir = day.join(NAME);
+    std::fs::create_dir_all(fdir.join("stills")).unwrap();
+    // the listed gbp30 draft (its length is read from the file), a yt60 made later, an extra still
+    std::fs::write(fdir.join("gbp30.mp4"), testutil::mp4(28.4, 1920, 1080, 30)).unwrap();
+    std::fs::write(fdir.join("yt60.mp4"), testutil::mp4(59.6, 1920, 1080, 30)).unwrap();
+    std::fs::write(fdir.join("stills").join("DJI_20261128154130_0001_D_t0002.0.jpg"), b"jpg").unwrap();
+    std::fs::write(fdir.join("stills").join("DJI_20261128154130_0001_D_t0009.5.jpg"), b"jpg").unwrap();
+    let mut r = Review::new("2026-11-29", "2026-11-29 02:40:00");
+    r.upsert(FlightReview {
+        name: NAME.into(),
+        source: "heuristic".into(),
+        ai_cost_usd: 0.0,
+        overview: None,
+        drafts: vec![Draft { preset: "gbp30".into(), file: format!("{NAME}/gbp30.mp4"), secs: None, picks: vec!["orbit 0001-01".into(), "hover 0002-01".into(), "pan 0002-02".into()] }],
+        stills: vec![StillItem { file: format!("{NAME}/stills/DJI_20261128154130_0001_D_t0002.0.jpg"), clip: "DJI_20261128154130_0001_D".into(), t: 2.0, reason: "wide".into() }],
+        captions: Default::default(),
+        notes: vec!["no yt60 draft: the picks add up to only 12 s".into()],
+    });
+    r.save(&day).unwrap();
+    // since then picks.json was redone by the AI with 2 picks
+    let picks = crate::cut::picks::Picks {
+        version: 1,
+        flight: NAME.into(),
+        source: "ai:claude-opus-5-5".into(),
+        picks: vec![
+            crate::cut::picks::Pick { shot: "0001-01".into(), clip: "DJI_20261128154130_0001_D".into(), tin: 1.0, out: 6.0, role: "establish".into(), reason: String::new() },
+            crate::cut::picks::Pick { shot: "0002-01".into(), clip: "DJI_20261128154300_0002_D".into(), tin: 1.0, out: 6.0, role: "closer".into(), reason: String::new() },
+        ],
+        stills: vec![],
+        captions: crate::cut::picks::Captions { youtube_title: "Example Aerials over 100 Example Rd".into(), ..Default::default() },
+    };
+    picks.save(&f.flight).unwrap();
+    let mut st = State { last_success: Some("2026-11-29 01:57:17".into()), ..Default::default() };
+    for (k, at) in [("2026-11-28/Flight-9_0900", "2026-11-29 01:57:17"), (&*format!("{DAY}/{NAME}"), "2026-11-29 02:02:27"), ("2026-11-27/Flight-8_0800", "2026-11-29 02:01:18")] {
+        st.flights.insert(k.to_string(), FlightState { status: "ok".into(), at: at.into(), attempts: 1, review_date: "2026-11-29".into(), error: None });
+    }
+    st.flights.insert("2026-11-26/Flight-7_0700".into(), FlightState { status: "error".into(), at: "2026-11-29 02:09:00".into(), attempts: 1, review_date: "2026-11-29".into(), error: Some("x".into()) });
+
+    let v = super::tools::drafts_report(&cfg, &st);
+    assert_eq!(v["nightly"]["last_success"], "2026-11-29 02:02:27", "the newest success, not the first; a failure does not count");
+    assert_eq!(v["nightly"]["last_full_run"], "2026-11-29 01:57:17");
+    let fl = &v["flights"][0];
+    assert_eq!(fl["flight"], format!("{DAY}/{NAME}"), "the flight is named with its date");
+    let drafts = fl["drafts"].as_array().unwrap();
+    assert_eq!(drafts[0]["secs"], 28.4, "length from the file");
+    assert_eq!(drafts[0]["on_disk"], true);
+    assert!(drafts.iter().any(|d| d["preset"] == "yt60" && d["listed"] == false && d["secs"] == 59.6), "{drafts:?}");
+    let unlisted = fl["unlisted_stills"].as_array().unwrap();
+    assert_eq!(unlisted.len(), 1);
+    assert!(unlisted[0].as_str().unwrap().ends_with("t0009.5.jpg"));
+    let stale = fl["stale"].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect::<Vec<_>>().join("\n");
+    assert!(stale.contains("yt60.mp4 is on disk but not in the review"), "{stale}");
+    assert!(stale.contains("picks.json changed") && stale.contains("2 picks by ai:claude-opus-5-5") && stale.contains("3 by heuristic"), "{stale}");
+    assert_eq!(fl["picks_now"]["source"], "ai:claude-opus-5-5");
+    assert_eq!(fl["captions"]["gbp_post"], "none generated (heuristic)", "empty captions are spelled out");
+    assert_eq!(fl["picks_now"]["captions"]["youtube_title"], "Example Aerials over 100 Example Rd");
+    assert_eq!(fl["picks_now"]["captions"]["x"], "none generated");
+    assert!(v["note"].as_str().unwrap().contains("stale"));
+
+    // a deleted draft is reported, and nothing is stale once the disk matches again
+    std::fs::remove_file(fdir.join("gbp30.mp4")).unwrap();
+    let v = super::tools::drafts_report(&cfg, &st);
+    assert!(v["flights"][0]["stale"].as_array().unwrap().iter().any(|s| s.as_str().unwrap().contains("gbp30 draft is listed but")), "{v}");
 }

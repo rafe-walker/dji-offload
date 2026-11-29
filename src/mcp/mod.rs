@@ -42,7 +42,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const NOT_INITIALIZED: i64 = -32002;
 
-const INSTRUCTIONS: &str = "Tools for a folder of drone flights. Start with list_flights, then index_flight (builds the shot table), find_shots and see (contact sheet picture) to look at the footage, grab_still for one frame, pick_shots for a shot list, render_cut for a video, share_set for a public-safe picture set. Anything that renders, shares or sends a picture to a paid model needs confirm: true; without it the tool only says what it would do. Flights are named like 2026-11-28/Flight-1_1541 (or just Flight-1_1541).";
+const INSTRUCTIONS: &str = "Tools for a folder of drone flights. Start with list_flights, then index_flight (builds the shot table), find_shots and see (contact sheet picture) to look at the footage, grab_still for one frame (see and grab_still take a clip number like 0005 or a shot id like 0005-03 from find_shots), pick_shots for a shot list, get_picks to read the current one, render_cut for a video, share_set for a public-safe picture set. Anything that renders, shares or sends a picture to a paid model needs confirm: true; without it the tool only says what it would do. Flights are named like 2026-11-28/Flight-1_1541 (or just Flight-1_1541).";
 
 /// Where protocol messages go. Shared so a long-running tool can send
 /// progress notifications from a helper thread.
