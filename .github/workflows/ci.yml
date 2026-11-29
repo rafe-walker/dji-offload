@@ -167,9 +167,10 @@ jobs:
       - name: Full test suite (real ffmpeg, signed bundle)
         run: cargo test --locked
       - name: Smoke test with a fake drone
+        timeout-minutes: 10
         env:
           BIN: target/release/dji-offload
-        run: tests/e2e/smoke.sh
+        run: bash -x tests/e2e/smoke.sh
       - name: The release binary is a real Mach-O and runs
         run: |
           file target/release/dji-offload
