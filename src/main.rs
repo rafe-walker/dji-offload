@@ -3,6 +3,7 @@
 //! they were shot over.
 
 mod backup;
+mod bundle;
 mod config;
 mod copy;
 mod coverage;

@@ -311,6 +311,18 @@ pub fn usage_from(detect_out: &str, folders_out: &str, files: &[RemoteFile]) -> 
 
 const GB: f64 = 1e9;
 
+/// The clear-cache tip, when DJI Fly's preview cache is at or over `warn_gb`
+/// (0 turns it off).
+pub fn cache_tip(u: &ControllerUsage, warn_gb: f64) -> Option<String> {
+    let c = u.cache_bytes?;
+    (warn_gb > 0.0 && c as f64 >= warn_gb * GB).then(|| {
+        format!(
+            "Tip: clear DJI Fly's cache on the controller (DJI Fly settings \u{2192} Clear cache) to free about {:.1} GB. It only holds preview copies.",
+            c as f64 / GB
+        )
+    })
+}
+
 /// Console lines about controller storage and the DJI Fly preview cache.
 /// `warn_gb` of 0 turns the reminder off.
 pub fn usage_lines(u: &ControllerUsage, warn_gb: f64) -> Vec<String> {
@@ -327,23 +339,8 @@ pub fn usage_lines(u: &ControllerUsage, warn_gb: f64) -> Vec<String> {
     if !parts.is_empty() {
         out.push(format!("Controller storage: {}.", parts.join("; ")));
     }
-    if let Some(c) = u.cache_bytes
-        && warn_gb > 0.0
-        && c as f64 >= warn_gb * GB
-    {
-        out.push(format!(
-            "Tip: clear DJI Fly's cache on the controller (DJI Fly settings \u{2192} Clear cache) to free about {:.1} GB. It only holds preview copies.",
-            c as f64 / GB
-        ));
-    }
+    out.extend(cache_tip(u, warn_gb));
     out
-}
-
-/// Print the usage lines (stdout) for an attached controller.
-pub fn print_usage(u: &ControllerUsage, warn_gb: f64) {
-    for l in usage_lines(u, warn_gb) {
-        println!("{l}");
-    }
 }
 
 /// Device line and the FlightRecord logs on the controller, with retries

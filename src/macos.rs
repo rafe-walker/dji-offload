@@ -8,6 +8,8 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+use crate::bundle;
+
 pub const LABEL: &str = "io.github.rafe-walker.dji-offload";
 /// The menu-bar app (`dji-offload menubar`), started at login.
 pub const MENUBAR_LABEL: &str = "io.github.rafe-walker.dji-offload.menubar";
@@ -176,16 +178,38 @@ pub fn install(state: &Path) -> Result<PathBuf> {
 /// for the drone itself, so the `StartOnMount` agent is removed. With
 /// `start`, the app is (re)started now.
 pub fn install_menubar(state: &Path, start: bool) -> Result<PathBuf> {
-    let bin = install_binary(state)?;
+    // The state copy stays: the Terminal shortcut points at it.
+    install_binary(state)?;
+    let home = dirs::home_dir().context("no home")?;
+    let apps = bundle::apps_dir(&home, bundle::dir_writable);
+    fs::create_dir_all(&apps)?;
+    let me = std::env::current_exe()?;
+    let app = bundle::create(&me, &apps, env!("CARGO_PKG_VERSION"), None)?;
+    let bin = bundle::exe_in(&app);
+    // Not while running from this very bundle: nothing was replaced, and
+    // re-signing a live binary is asking for trouble.
+    if me != bin
+        && let Err(why) = bundle::sign(&app)
+    {
+        eprintln!("warning: could not sign {} ({why}); it runs unsigned", app.display());
+    }
+    println!("App: {}", app.display());
     remove_agent(LABEL, true)?;
     let keys = "  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key>\n  <dict><key>SuccessfulExit</key><false/></dict>\n  <key>LimitLoadToSessionType</key><string>Aqua</string>";
     write_agent(MENUBAR_LABEL, &plist_text(MENUBAR_LABEL, &bin, &["menubar"], keys)?, start)
 }
 
-/// Remove both agents (a running menu-bar app quits).
+/// Remove both agents (a running menu-bar app quits) and the app bundle.
 pub fn uninstall() -> Result<()> {
     remove_agent(LABEL, true)?;
-    remove_agent(MENUBAR_LABEL, !running_as(MENUBAR_LABEL))
+    remove_agent(MENUBAR_LABEL, !running_as(MENUBAR_LABEL))?;
+    let home = dirs::home_dir().context("no home")?;
+    // The agents are gone either way; a bundle we cannot delete is a warning.
+    match bundle::remove(&bundle::candidate_dirs(&home)) {
+        Ok(gone) => gone.iter().for_each(|app| println!("Removed {}", app.display())),
+        Err(e) => eprintln!("warning: {e:#}"),
+    }
+    Ok(())
 }
 
 /// The `StartOnMount` agent (`run --auto` on every mount) is installed.

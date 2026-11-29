@@ -81,9 +81,38 @@ impl Paths {
     }
 }
 
+/// Where `logs run` lines also go (the menu-bar app feeds them to its panel).
+/// Per thread, so the Terminal commands are unaffected.
+type Sink = Box<dyn FnMut(bool, &str)>;
+
+thread_local! {
+    static SINK: std::cell::RefCell<Option<Sink>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Print a line (stderr when `warn`) and pass it to this thread's sink, if any.
+fn say(warn: bool, line: String) {
+    if warn {
+        eprintln!("{line}");
+    } else {
+        println!("{line}");
+    }
+    SINK.with(|s| {
+        if let Some(f) = s.borrow_mut().as_mut() {
+            f(warn, &line);
+        }
+    });
+}
+
+macro_rules! say {
+    ($($a:tt)*) => { say(false, format!($($a)*)) };
+}
+macro_rules! warn_say {
+    ($($a:tt)*) => { say(true, format!($($a)*)) };
+}
+
 fn do_import(store: &Store, paths: &Paths, dir: &Path) -> Result<()> {
     let r = archive::import(store, paths, dir)?;
-    println!(
+    say!(
         "Import from {}: {} new, {} already known{}{}.",
         dir.display(),
         r.new,
@@ -92,7 +121,7 @@ fn do_import(store: &Store, paths: &Paths, dir: &Path) -> Result<()> {
         if r.mirrored > 0 { format!("; {} copies to marked drives", r.mirrored) } else { String::new() },
     );
     for e in &r.errors {
-        eprintln!("  error: {e}");
+        warn_say!("  error: {e}");
     }
     if !r.errors.is_empty() {
         bail!("{} file(s) could not be imported", r.errors.len());
@@ -100,24 +129,27 @@ fn do_import(store: &Store, paths: &Paths, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Returns false if the controller could not be reached (not an error for `run`).
-fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools, cache_warn_gb: f64) -> Result<bool> {
+/// `None` if the controller could not be reached (not an error for `run`),
+/// else what the listing learned about its storage.
+fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools, cache_warn_gb: f64) -> Result<Option<mtp::ControllerUsage>> {
     let staging = state_dir()?.join("log-staging");
     let rep = match mtp::pull(tools, &staging, &|n, s| store.knows_name_size(n, s).unwrap_or(false)) {
         Ok(r) => r,
         Err(e @ (mtp::PullError::MissingTools(_) | mtp::PullError::NoDevice)) => {
-            println!("{e}");
-            return Ok(false);
+            say!("{e}");
+            return Ok(None);
         }
         Err(e) => bail!("{e}"),
     };
-    println!(
+    say!(
         "Controller: {}. {} logs on it, {} already archived, {} downloaded.",
         rep.device, rep.listed, rep.skipped_known, rep.downloaded
     );
-    mtp::print_usage(&rep.usage, cache_warn_gb);
+    for l in mtp::usage_lines(&rep.usage, cache_warn_gb) {
+        say(false, l);
+    }
     for e in &rep.errors {
-        eprintln!("  error: {e}");
+        warn_say!("  error: {e}");
     }
     let imported = do_import(store, paths, &staging);
     // Staging holds only our own temporary copies; the controller is never written to.
@@ -125,7 +157,7 @@ fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools, cache_warn_gb: f64)
         remove_staged(&staging);
     }
     imported?;
-    Ok(true)
+    Ok(Some(rep.usage))
 }
 
 fn remove_staged(staging: &Path) {
@@ -141,13 +173,13 @@ fn remove_staged(staging: &Path) {
 fn do_decode(store: &Store, paths: &Paths, force: bool) -> Result<()> {
     let todo = if force { store.logs()?.len() } else { store.undecoded()?.len() };
     if todo == 0 {
-        println!("Decode: nothing to do.");
+        say!("Decode: nothing to do.");
         return Ok(());
     }
     let rep = decode::decode_all(store, paths, &parser::DjiParser, &keys::api_key, force)?;
-    println!("Decode: {} decoded, {} keychain request(s) to DJI, {} failed.", rep.decoded, rep.fetched, rep.failed.len());
+    say!("Decode: {} decoded, {} keychain request(s) to DJI, {} failed.", rep.decoded, rep.fetched, rep.failed.len());
     for (name, why) in &rep.failed {
-        eprintln!("  {name}: {why}");
+        warn_say!("  {name}: {why}");
     }
     Ok(())
 }
@@ -166,13 +198,13 @@ fn do_match(cfg: &Config, ledger: &Ledger, store: &Store) -> Result<()> {
     }
     store.replace_matches(&rows)?;
     let matched = rows.iter().filter(|m| m.flight.is_some()).count();
-    println!("Match: {matched} of {} logs matched to a flight, {} unmatched (flight without footage).", rows.len(), rows.len() - matched);
+    say!("Match: {matched} of {} logs matched to a flight, {} unmatched (flight without footage).", rows.len(), rows.len() - matched);
     Ok(())
 }
 
 fn do_export(cfg: &Config, ledger: &Ledger) -> Result<()> {
     let changed = export::rebuild(cfg, ledger)?;
-    println!("{} {}", if changed { "Updated" } else { "Up to date:" }, cfg.destination.join("flights.csv").display());
+    say!("{} {}", if changed { "Updated" } else { "Up to date:" }, cfg.destination.join("flights.csv").display());
     Ok(())
 }
 
@@ -180,19 +212,19 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
     let logs = store.logs()?;
     let sums = store.summaries()?;
     let matches = store.matches()?;
-    println!("Log archive:   {} ({} logs)", paths.records_dir().display(), logs.len());
+    say!("Log archive:   {} ({} logs)", paths.records_dir().display(), logs.len());
     for m in &paths.mirrors {
-        println!("Mirror:        {}", m.display());
+        say!("Mirror:        {}", m.display());
     }
-    println!("Decoded:       {} of {}", sums.len(), logs.len());
-    println!(
+    say!("Decoded:       {} of {}", sums.len(), logs.len());
+    say!(
         "Matched:       {} to a flight, {} unmatched",
         matches.iter().filter(|m| m.flight.is_some()).count(),
         matches.iter().filter(|m| m.flight.is_none()).count()
     );
-    println!("Undecoded:     {}", logs.len() - sums.len().min(logs.len()));
-    println!("Local time:    UTC{:+} min (dji-offload set log-utc-offset N)", cfg.log_utc_offset_minutes);
-    println!(
+    say!("Undecoded:     {}", logs.len() - sums.len().min(logs.len()));
+    say!("Local time:    UTC{:+} min (dji-offload set log-utc-offset N)", cfg.log_utc_offset_minutes);
+    say!(
         "DJI app key:   {}",
         match keys::key_state() {
             keys::KeyState::Found => "found",
@@ -201,8 +233,8 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
         }
     );
     match mtp::Tools::default().resolve() {
-        Ok(_) => println!("libmtp tools:  installed"),
-        Err(m) => println!("libmtp tools:  missing {} (brew install libmtp)", m.join(", ")),
+        Ok(_) => say!("libmtp tools:  installed"),
+        Err(m) => say!("libmtp tools:  missing {} (brew install libmtp)", m.join(", ")),
     }
     // Only when a controller answers mtp-detect; no controller costs one quick call.
     let tools = mtp::Tools::default();
@@ -210,12 +242,14 @@ fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
         match mtp::list_controller(&tools) {
             Ok(l) => {
                 match clear::plan(store, paths, l.logs) {
-                    Ok(p) => println!("On controller: {} logs, {} clearable", p.clearable.len() + p.kept.len(), p.clearable.len()),
-                    Err(e) => println!("On controller: could not list ({e})"),
+                    Ok(p) => say!("On controller: {} logs, {} clearable", p.clearable.len() + p.kept.len(), p.clearable.len()),
+                    Err(e) => say!("On controller: could not list ({e})"),
                 }
-                mtp::print_usage(&l.usage, cfg.rc_cache_warn_gb);
+                for line in mtp::usage_lines(&l.usage, cfg.rc_cache_warn_gb) {
+                    say(false, line);
+                }
             }
-            Err(e) => println!("On controller: could not list ({e})"),
+            Err(e) => say!("On controller: could not list ({e})"),
         }
     }
     Ok(())
@@ -226,11 +260,11 @@ fn do_clear(store: &Store, paths: &Paths, tools: &mtp::Tools, yes: bool) -> Resu
         Ok(r) => r,
         Err(e) => bail!("{e}"),
     };
-    println!("Controller: {device}.");
+    say!("Controller: {device}.");
     clear::print_plan(&plan);
     if !yes {
         if !plan.clearable.is_empty() {
-            println!("Nothing deleted. Run `dji-offload logs clear-controller --yes` to clear them.");
+            say!("Nothing deleted. Run `dji-offload logs clear-controller --yes` to clear them.");
         }
         return Ok(());
     }
@@ -245,11 +279,11 @@ fn do_clear(store: &Store, paths: &Paths, tools: &mtp::Tools, yes: bool) -> Resu
         Err(e) => bail!("{e}"),
     };
     for f in &rep.failed {
-        eprintln!("  error: {f}");
+        warn_say!("  error: {f}");
     }
     match rep.gone {
-        Some(g) => println!("Cleared: {g} of {} planned log(s) are gone from the controller.", plan.clearable.len()),
-        None => println!("Sent {} delete request(s); could not re-list the controller to confirm.", rep.attempted),
+        Some(g) => say!("Cleared: {g} of {} planned log(s) are gone from the controller.", plan.clearable.len()),
+        None => say!("Sent {} delete request(s); could not re-list the controller to confirm.", rep.attempted),
     }
     if rep.gone != Some(plan.clearable.len()) {
         bail!("not every planned log was cleared");
@@ -262,17 +296,86 @@ fn clear_hint(store: &Store, paths: &Paths, tools: &mtp::Tools) {
     if let Ok((_, plan)) = clear::plan_for_controller(store, paths, tools)
         && !plan.clearable.is_empty()
     {
-        println!(
+        say!(
             "{} logs are saved and checked; clear them off the controller with `dji-offload logs clear-controller --yes`.",
             plan.clearable.len()
         );
     }
 }
 
+/// What one `logs run` found, for callers that show it somewhere else than the Terminal.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+#[derive(Debug, Default)]
+pub struct RunOutcome {
+    /// Every line it printed, `(is_warning, text)`.
+    pub lines: Vec<(bool, String)>,
+    /// Controller storage, when a controller answered.
+    pub usage: Option<mtp::ControllerUsage>,
+}
+
+/// Pull (if a controller is attached), import, decode, match and export.
+fn run_all(cfg: &Config, ledger: &Ledger, store: &Store, paths: &Paths) -> Result<Option<mtp::ControllerUsage>> {
+    // A missing controller is normal (logs may already be copied in by hand).
+    let pulled = do_pull(store, paths, &mtp::Tools::default(), cfg.rc_cache_warn_gb)?;
+    if paths.records_dir().is_dir() {
+        do_import(store, paths, &paths.records_dir())?;
+    }
+    do_decode(store, paths, false)?;
+    do_match(cfg, ledger, store)?;
+    do_export(cfg, ledger)?;
+    if pulled.is_some() {
+        clear_hint(store, paths, &mtp::Tools::default());
+    }
+    Ok(pulled)
+}
+
+/// `dji-offload logs run`, for the menu-bar app: the same steps, with each
+/// printed line also handed to `on_line(is_warning, text)` as it happens.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+pub fn run_with(on_line: impl FnMut(bool, &str) + 'static) -> Result<RunOutcome> {
+    use std::{cell::RefCell, rc::Rc};
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    let (l2, mut f) = (lines.clone(), on_line);
+    SINK.with(|s| {
+        *s.borrow_mut() = Some(Box::new(move |warn, line| {
+            l2.borrow_mut().push((warn, line.to_string()));
+            f(warn, line);
+        }));
+    });
+    let r = (|| {
+        let cfg = Config::load()?;
+        let ledger = Ledger::open(&state_dir()?.join("ledger.db"))?;
+        let store = Store::new(&ledger)?;
+        let paths = Paths::from_config(&cfg);
+        run_all(&cfg, &ledger, &store, &paths)
+    })();
+    SINK.with(|s| *s.borrow_mut() = None);
+    let usage = r?;
+    let lines = lines.borrow().clone();
+    Ok(RunOutcome { lines, usage })
+}
+
+/// The notification text for a finished run: the report lines without the
+/// per-file error detail and the storage/tip lines (those get their own note).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+pub fn summarize(lines: &[(bool, String)]) -> String {
+    let keep: Vec<&str> = lines
+        .iter()
+        .filter(|(w, l)| !w && !l.starts_with("Controller storage:") && !l.starts_with("Tip:") && !l.starts_with("Import from"))
+        .map(|(_, l)| l.trim())
+        .collect();
+    let warns = lines.iter().filter(|(w, _)| *w).count();
+    let mut s = keep.join(" ");
+    if warns > 0 {
+        s.push_str(&format!(" ({warns} problem{}; see the log)", if warns == 1 { "" } else { "s" }));
+    }
+    s
+}
+
 pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
     if let LogsCmd::SetKey = cmd {
         keys::set_key_from_stdin()?;
-        println!("Stored in the Keychain as service `{}`.", keys::SERVICE);
+        say!("Stored in the Keychain as service `{}`.", keys::SERVICE);
         return Ok(());
     }
     let cfg = Config::load()?;
@@ -282,7 +385,7 @@ pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
     match cmd {
         LogsCmd::Import { dir } => do_import(&store, &paths, &dir.unwrap_or_else(|| paths.records_dir())),
         LogsCmd::Pull => {
-            if !do_pull(&store, &paths, &mtp::Tools::default(), cfg.rc_cache_warn_gb)? {
+            if do_pull(&store, &paths, &mtp::Tools::default(), cfg.rc_cache_warn_gb)?.is_none() {
                 bail!("could not pull from the controller");
             }
             Ok(())
@@ -295,20 +398,7 @@ pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
         LogsCmd::Export => do_export(&cfg, &ledger),
         LogsCmd::ClearController { yes } => do_clear(&store, &paths, &mtp::Tools::default(), yes),
         LogsCmd::Status => do_status(&cfg, &store, &paths),
-        LogsCmd::Run => {
-            // A missing controller is normal (logs may already be copied in by hand).
-            let pulled = do_pull(&store, &paths, &mtp::Tools::default(), cfg.rc_cache_warn_gb)?;
-            if paths.records_dir().is_dir() {
-                do_import(&store, &paths, &paths.records_dir())?;
-            }
-            do_decode(&store, &paths, false)?;
-            do_match(&cfg, &ledger, &store)?;
-            do_export(&cfg, &ledger)?;
-            if pulled {
-                clear_hint(&store, &paths, &mtp::Tools::default());
-            }
-            Ok(())
-        }
+        LogsCmd::Run => run_all(&cfg, &ledger, &store, &paths).map(drop),
         LogsCmd::SetKey => unreachable!(),
     }
 }
@@ -416,5 +506,34 @@ mod tests {
         assert_eq!(p.root, d.path().join("Drone/flight-logs"));
         assert_eq!(p.mirrors, vec![vols.join("T7/Drone/flight-logs")]);
         assert_eq!(p.keychains_dir(), p.root.join("keychains"));
+    }
+
+    #[test]
+    fn summary_hides_storage_lines_and_counts_problems() {
+        let l = |w: bool, t: &str| (w, t.to_string());
+        let lines = vec![
+            l(false, "Controller: Fictional RC. 4 logs on it, 1 already archived, 3 downloaded."),
+            l(false, "Controller storage: 1.0 of 8.0 GB free."),
+            l(false, "Import from /x: 3 new, 0 already known."),
+            l(true, "  error: one.txt: bad"),
+            l(false, "Match: 3 of 3 logs matched to a flight, 0 unmatched (flight without footage)."),
+            l(false, "Tip: clear DJI Fly's cache"),
+        ];
+        let s = summarize(&lines);
+        assert_eq!(s, "Controller: Fictional RC. 4 logs on it, 1 already archived, 3 downloaded. Match: 3 of 3 logs matched to a flight, 0 unmatched (flight without footage). (1 problem; see the log)");
+        assert_eq!(summarize(&[]), "");
+    }
+
+    #[test]
+    fn lines_reach_the_sink_only_on_this_thread() {
+        use std::{cell::RefCell, rc::Rc};
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let g = got.clone();
+        SINK.with(|s| *s.borrow_mut() = Some(Box::new(move |w, l| g.borrow_mut().push((w, l.to_string())))));
+        say!("hello {}", 1);
+        warn_say!("oops");
+        SINK.with(|s| *s.borrow_mut() = None);
+        say!("after");
+        assert_eq!(*got.borrow(), vec![(false, "hello 1".to_string()), (true, "oops".to_string())]);
     }
 }

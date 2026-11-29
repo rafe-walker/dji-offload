@@ -37,7 +37,7 @@ use wry::{WebView, WebViewBuilder};
 
 use crate::config::{self, Brand, Config, state_dir};
 use crate::events::{Event, FlightInfo, JobChoice, WipeAnswer};
-use crate::{backup, detect, geo, ledger, macos, pipeline, term_ui};
+use crate::{backup, detect, geo, ledger, logs, macos, pipeline, term_ui};
 use feed::{Ask, GuiUi, Msg, Stamped};
 
 const CSS: &str = include_str!("../../assets/ui/ui.css");
@@ -73,6 +73,9 @@ enum UserEvent {
     Ask(Ask),
     Volumes(Vec<Volume>),
     TaskDone,
+    /// One line of a flight-log pull: (is_warning, text).
+    LogsLine(bool, String),
+    LogsDone,
     Menu(MenuEvent),
     Ipc(View, String),
 }
@@ -197,6 +200,7 @@ struct Menus {
     drives: Submenu,
     drive_items: Vec<Submenu>,
     parcels: MenuItem,
+    logs_pull: MenuItem,
     login: CheckMenuItem,
 }
 
@@ -213,6 +217,8 @@ struct App {
     panel: Option<Web>,
     map: Option<Web>,
     busy: Option<Busy>,
+    /// A flight-log pull is running (it runs beside an offload, so not in `busy`).
+    logs_busy: bool,
     /// Drone mounts already offloaded; not again until they go away.
     handled: BTreeSet<PathBuf>,
     /// Backup drives seen mounted (a sweep runs when a new one appears).
@@ -262,6 +268,7 @@ pub fn run(demo: bool) -> Result<()> {
         panel: None,
         map: None,
         busy: None,
+        logs_busy: false,
         handled: BTreeSet::new(),
         seen_backups: None,
         volumes: Vec::new(),
@@ -338,6 +345,19 @@ fn volumes(root: &Path) -> Vec<Volume> {
 
 fn open(path: &Path) {
     let _ = Command::new("open").arg(path).spawn();
+}
+
+/// A path derived from the settings (empty if they cannot be read).
+fn logs_paths(f: impl FnOnce(&Config) -> PathBuf) -> PathBuf {
+    Config::load().map(|c| f(&c)).unwrap_or_default()
+}
+
+fn open_if_there(path: &Path, what: &str, hint: &str) {
+    if path.exists() {
+        open(path);
+    } else {
+        macos::notify("Flight logs", &format!("{what} does not exist yet. {hint}"));
+    }
 }
 
 fn hex(c: [u8; 3]) -> String {
@@ -441,16 +461,19 @@ impl App {
         let eject = CheckMenuItem::with_id("eject", "Eject when done", true, cfg.eject_when_done, None);
         let drives = Submenu::new("Backup drive", true);
         let parcels = MenuItem::with_id("parcels", "Update parcel data", true, None);
+        let logs_menu = Submenu::new("Flight logs", true);
+        let logs_pull = MenuItem::with_id("logs_pull", "Pull from controller", true, None);
+        logs_menu.append_items(&[&logs_pull, &MenuItem::with_id("logs_csv", "Open flights.csv", true, None), &MenuItem::with_id("logs_dir", "Open log folder", true, None)])?;
         let settings = MenuItem::with_id("settings", "Open settings file", true, None);
         let login = CheckMenuItem::with_id("login", "Start at login", true, macos::menubar_installed(), None);
         let quit = MenuItem::with_id("quit", "Quit", true, None);
         let sep = PredefinedMenuItem::separator;
-        menu.append_items(&[&status, &sep(), &show_panel, &show_map, &open_folder, &backup_now, &sep(), &wipe_menu, &eject, &drives, &sep(), &parcels, &settings, &login])?;
+        menu.append_items(&[&status, &sep(), &show_panel, &show_map, &open_folder, &backup_now, &logs_menu, &sep(), &wipe_menu, &eject, &drives, &sep(), &parcels, &settings, &login])?;
         if self.demo {
             menu.append_items(&[&sep(), &MenuItem::with_id("demo", "Play the demo again", true, None)])?;
         }
         menu.append_items(&[&sep(), &quit])?;
-        Ok(Menus { menu, status, flights: Vec::new(), backup_now, wipe, eject, drives, drive_items: Vec::new(), parcels, login })
+        Ok(Menus { menu, status, flights: Vec::new(), backup_now, wipe, eject, drives, drive_items: Vec::new(), parcels, logs_pull, login })
     }
 
     fn on_user(&mut self, u: UserEvent, target: &EventLoopWindowTarget<UserEvent>) {
@@ -460,6 +483,18 @@ impl App {
             UserEvent::Volumes(v) => self.on_volumes(v, target),
             UserEvent::TaskDone => {
                 self.busy = None;
+                self.refresh_menu();
+            }
+            UserEvent::LogsLine(warn, line) => {
+                // Only while a panel run is on screen; otherwise the lines
+                // went to the log and the notification already.
+                if self.busy == Some(Busy::Offload) {
+                    let e = if warn { Event::Warning { message: line } } else { Event::Log { line } };
+                    self.record(vec![Stamped::now(Msg::Ev { e })]);
+                }
+            }
+            UserEvent::LogsDone => {
+                self.logs_busy = false;
                 self.refresh_menu();
             }
             UserEvent::Menu(e) => self.on_menu(e.id.0.as_str(), target),
@@ -743,6 +778,9 @@ impl App {
                 }
             }
             "backup_now" => self.backup_now(),
+            "logs_pull" => self.pull_logs(),
+            "logs_csv" => open_if_there(&logs_paths(|c| c.destination.join("flights.csv")), "flights.csv", "It is made once flight logs are decoded (Pull from controller)."),
+            "logs_dir" => open_if_there(&logs_paths(|c| logs::Paths::from_config(c).root), "The log folder", "It is made at the first pull."),
             "eject" => notify_err(
                 "Eject when done",
                 Config::load().and_then(|mut c| {
@@ -843,6 +881,43 @@ impl App {
             pipeline::run_backups(&cfg, &ledger, &term_ui::TermUi::new(false, false), None, false)?;
             Ok(None)
         });
+    }
+
+    /// `dji-offload logs run` on a background thread: pull from the controller,
+    /// decode (the login Keychain is reachable from this GUI process), match,
+    /// rebuild flights.csv. Lines go to the panel if an offload is showing.
+    fn pull_logs(&mut self) {
+        if self.logs_busy {
+            macos::notify("Flight logs", "A pull is already running.");
+            return;
+        }
+        self.logs_busy = true;
+        self.refresh_menu();
+        let proxy = self.proxy.clone();
+        let spawned = std::thread::Builder::new().name("flight-logs".into()).spawn(move || {
+            let p = proxy.clone();
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                logs::run_with(move |warn, line| {
+                    let _ = p.send_event(UserEvent::LogsLine(warn, line.to_string()));
+                })
+            }))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("stopped unexpectedly")));
+            match r {
+                Ok(out) => {
+                    let msg = logs::summarize(&out.lines);
+                    macos::notify("Flight logs", if msg.is_empty() { "Done." } else { &msg });
+                    let warn_gb = Config::load().map(|c| c.rc_cache_warn_gb).unwrap_or(0.0);
+                    if let Some(tip) = out.usage.as_ref().and_then(|u| logs::mtp::cache_tip(u, warn_gb)) {
+                        macos::notify("Controller cache", &tip);
+                    }
+                }
+                Err(e) => macos::notify("Flight logs", &format!("{e:#}")),
+            }
+            let _ = proxy.send_event(UserEvent::LogsDone);
+        });
+        if spawned.is_err() {
+            self.logs_busy = false;
+        }
     }
 
     fn update_parcels(&mut self) {
@@ -968,6 +1043,7 @@ impl App {
         let idle = self.busy.is_none();
         m.backup_now.set_enabled(idle);
         m.parcels.set_enabled(idle);
+        m.logs_pull.set_enabled(!self.logs_busy);
         m.login.set_enabled(idle && !self.demo);
     }
 
