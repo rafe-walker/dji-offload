@@ -233,7 +233,8 @@ enum Cmd {
     /// Print a help page in the terminal: `how offload`, `how clear-drone`.
     How {
         /// A topic from `help-topics` (a part of the name is enough).
-        topic: String,
+        #[arg(required = true, num_args = 1..)]
+        topic: Vec<String>,
     },
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
     /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
@@ -598,7 +599,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::How { topic } => {
-            print!("{}", help::how_text(&topic)?);
+            print!("{}", help::how_text(&topic.join(" "))?);
             Ok(())
         }
         Cmd::Status => {
