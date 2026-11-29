@@ -30,6 +30,15 @@ The four kinds:
 - **grid**: straight passes over the parcel, camera pointing straight down, one photo per point, spaced from your overlap settings.
 - **reveal**: starts about 25 ft up, well back from the target, then climbs and pushes in.
 
+**A parcel in more than one piece.** Some parcels are two or more separate patches of land (a road or a neighbour in between). A grid covers every piece. Whether that is one flight or several depends on size, like errands: two shops next door are one trip, two shops in different towns are two trips.
+
+- **One flight** when every piece is 5 acres or less and no gap between neighbouring pieces is over 100 m. The drone photographs one piece, flies straight across to the next at mission height (a **transit leg**: no photos on it), and photographs that one. The summary says so, for example "1 transit leg over neighbouring land, no capture". The camera is off on the way across, but you are still flying over someone else's land, so keep it short.
+- **One flight per piece** otherwise. You get one KMZ (with its own map picture and GeoJSON) per piece, named `-part1`, `-part2` and so on, **largest piece first**. Each part has its own points, time and battery estimate in the summary, and each needs its own placeholder mission in DJI Fly.
+- `--merge` always makes one flight; `--split` always makes one per piece.
+- Change where the line is with `dji-offload set mission-merge-max-acres 5` (0 to 640; 0 means always split) and `dji-offload set mission-merge-max-gap-m 100` (0 to 1000 metres).
+
+The other kinds (orbit, perimeter, reveal) fly over the largest piece only, and the summary says so.
+
 The target is the parcel centre unless you pass `--target "lat,lon"`, or `--flight FOLDER` to use the target you picked with `dji-offload target`.
 
 **Get the file into DJI Fly.** DJI Fly has no import button, so you swap the file inside a mission it already has:
@@ -58,7 +67,7 @@ A plain-English summary: the parcel's size (for a parcel number, the county's ac
 The tool refuses to write anything when:
 
 - a point is over 400 ft above take-off (the FAA limit is 400 ft above the ground);
-- a point or a straight leg between points is outside the parcel (`--buffer-m` allows a margin, `--allow-outside` allows leaving; flying over a neighbour needs their say-so);
+- a point or a straight leg between points is outside the parcel (`--buffer-m` allows a margin, `--allow-outside` allows leaving; flying over a neighbour needs their say-so). The one exception is a transit leg between two pieces of the same parcel: it is allowed and named in the summary;
 - the speed is over 25 mph, or outside what DJI Fly accepts (0.1 to 15 m/s);
 - the trip would use more than 60 percent of the battery time you trust (`--battery-min`, default 25);
 - there are more than 200 points (DJI Fly's limit), or any number is broken. These last ones cannot be overridden.
@@ -78,6 +87,8 @@ What is certain and what is not:
 
 ## If something goes wrong
 
+- **A grid only covers part of a parcel in pieces, or you get `-part1` and `-part2` files you did not expect.** Read the "Pieces:" line in the summary: it says how many pieces there are, how big and how far apart, and why it chose one flight or several. Use `--merge` or `--split` to choose yourself.
+- **"more than 200 waypoints" after `--merge`.** All the pieces together are too much for one DJI Fly mission. Use `--split`, or fly higher.
 - **"REFUSED".** Read the reasons. Shrink the route, lower the height, slow down, or fix the target. `--i-understand` is the last resort.
 - **"no parcel ... in the offline database".** Run `dji-offload parcels update`, or give a KML or GeoJSON file instead of the number.
 - **DJI Fly says it cannot load the waypoints.** Check that the file name is exactly the old one, reopen the mission, and try `--poi-heading` or the other way round. A heading of exactly 0 is written as 1 on purpose.

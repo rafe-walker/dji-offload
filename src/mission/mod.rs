@@ -41,6 +41,7 @@
 
 mod geom;
 mod input;
+mod pieces;
 mod plan;
 mod preview;
 mod safety;
@@ -144,6 +145,24 @@ pub struct PlanArgs {
     /// Write the files even though a safety check failed. You have read the warnings and take responsibility.
     #[arg(long)]
     pub i_understand: bool,
+    /// Grid over a parcel in separate pieces: one flight over every piece, joined by transit legs (default: decided by size and gap, see `set mission-merge-max-acres`).
+    #[arg(long, conflicts_with = "split")]
+    pub merge: bool,
+    /// Grid over a parcel in separate pieces: one flight per piece, written as -part1, -part2... (largest first).
+    #[arg(long)]
+    pub split: bool,
+}
+
+impl PlanArgs {
+    fn pieces(&self) -> pieces::Pieces {
+        if self.merge {
+            pieces::Pieces::Merge
+        } else if self.split {
+            pieces::Pieces::Split
+        } else {
+            pieces::Pieces::Auto
+        }
+    }
 }
 
 pub fn run_cmd(cfg: &Config, cmd: MissionCmd) -> Result<()> {
@@ -180,7 +199,91 @@ fn load_parcel(cfg: &Config, spec: &str) -> Result<(Vec<Ring>, String, Option<f6
 /// The parcel's size: the county's figure for an APN (the same one
 /// `list_flights` and the reports show), else the area of every piece of the outline.
 fn acres(area: &geom::Area, county: Option<f64>) -> f64 {
-    county.filter(|a| a.is_finite() && *a > 0.0).unwrap_or_else(|| area.land_m2() / 4046.856)
+    county.filter(|a| a.is_finite() && *a > 0.0).unwrap_or_else(|| area.land_m2() / pieces::M2_PER_ACRE)
+}
+
+/// One flight to write.
+struct Part {
+    /// The piece it covers, checked against; `None` = the whole parcel.
+    area: Option<geom::Area>,
+    mission: plan::Mission,
+    /// Land under it, square metres.
+    m2: f64,
+}
+
+impl Part {
+    fn area<'a>(&'a self, whole: &'a geom::Area) -> &'a geom::Area {
+        self.area.as_ref().unwrap_or(whole)
+    }
+}
+
+/// The flights for a plan: one, or (a grid over a parcel in separate pieces
+/// that are too big or too far apart) one per piece, largest first. The
+/// second value says how the pieces were handled.
+fn layout(cfg: &Config, kind: Kind, rings: &[Ring], area: &geom::Area, params: &plan::Params, mode: pieces::Pieces) -> (Vec<Part>, Option<String>) {
+    let ps = pieces::split(rings);
+    if ps.len() < 2 || kind != Kind::Grid {
+        let note = (ps.len() > 1).then(|| format!("{} separate pieces; this {} covers the largest only (a grid covers every piece)", ps.len(), kind.name()));
+        return (vec![Part { area: None, mission: plan::build(kind, area, params), m2: area.land_m2() }], note);
+    }
+    let (lon, lat) = area.lonlat(params.target);
+    let target = (lat, lon);
+    let (one, why) = pieces::decide(&ps, mode, cfg.mission_merge_max_acres, cfg.mission_merge_max_gap_m);
+    let grids: Vec<(geom::Area, f64)> = ps.iter().filter_map(|p| Some((geom::Area::new(&p.rings)?, p.m2))).collect();
+    let parts = if one {
+        let joined = pieces::join(area, grids.iter().map(|(a, _)| pieces::grid(a, params, target)).collect());
+        vec![Part { area: None, mission: joined, m2: area.land_m2() }]
+    } else {
+        grids.into_iter().map(|(a, m2)| Part { mission: pieces::grid(&a, params, target), area: Some(a), m2 }).collect()
+    };
+    (parts, Some(why))
+}
+
+/// `orbit.kmz` -> `orbit-part2.kmz` (unchanged when there is one part).
+fn part_path(p: &Path, i: usize, n: usize) -> PathBuf {
+    if n < 2 {
+        return p.to_path_buf();
+    }
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "mission".into());
+    let name = match p.extension() {
+        Some(e) => format!("{stem}-part{}.{}", i + 1, e.to_string_lossy()),
+        None => format!("{stem}-part{}", i + 1),
+    };
+    p.with_file_name(name)
+}
+
+/// The checks, numbers and one-line summary of one flight.
+struct Checked {
+    report: safety::Report,
+    est: safety::Estimate,
+    max_alt: f64,
+    /// Transit legs over land outside the parcel.
+    transit_out: usize,
+    one_line: String,
+}
+
+fn check_part(part: &Part, whole: &geom::Area, lim: &safety::Limits, hover: bool) -> Checked {
+    let (m, a) = (&part.mission, part.area(whole));
+    let report = safety::check(m, a, lim, hover);
+    let est = safety::estimate(m, a);
+    let max_alt = m.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
+    let transit_out = safety::transit_legs_outside(m, a, lim.buffer_m);
+    let mut one_line = format!("{} points, {:.0} ft, about {}, up to {:.0} ft", m.wps.len(), est.distance_m / FT, minutes(est.total_s), max_alt / FT);
+    if transit_out > 0 {
+        one_line += &format!(", {}", safety::transit_note(transit_out));
+    }
+    Checked { report, est, max_alt, transit_out, one_line }
+}
+
+/// Every warning once, in order (the general ones would repeat for each part).
+fn dedup(v: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in v {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
 }
 
 fn slug(s: &str) -> String {
@@ -238,7 +341,8 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
         grid_angle: a.grid_angle.map(|g| g.rem_euclid(180.0)),
         record: !a.no_record,
     };
-    let mission = plan::build(a.kind, &area, &params);
+    let (parts, pieces_note) = layout(cfg, a.kind, &rings, &area, &params, a.pieces());
+    let n = parts.len();
 
     // Header from a template DJI Fly wrote.
     let (header, header_note) = match template_header(a)? {
@@ -247,18 +351,35 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
     };
 
     let lim = safety::Limits { buffer_m: a.buffer_m, allow_outside: a.allow_outside, battery_min: a.battery_min };
-    let report = safety::check(&mission, &area, &lim, a.finish == wpml::Finish::Hover);
-    let est = safety::estimate(&mission, &area);
-    let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
+    let checked: Vec<Checked> = parts.iter().map(|p| check_part(p, &area, &lim, a.finish == wpml::Finish::Hover)).collect();
 
     let mut s = String::new();
-    let _ = writeln!(s, "{} mission over {label} ({:.1} acres)", capital(a.kind.name()), acres(&area, county_acres));
-    let _ = writeln!(s, "  Points:     {}", mission.wps.len());
-    let _ = writeln!(s, "  Distance:   {:.0} ft ({:.0} m)", est.distance_m / FT, est.distance_m);
-    let _ = writeln!(s, "  Time:       about {} on the route; about {} with the climb and the trip out and back (conservative)", minutes(est.route_s), minutes(est.total_s));
-    let _ = writeln!(s, "  Highest:    {:.0} ft above take-off", max_alt / FT);
+    if n == 1 {
+        let _ = writeln!(s, "{} mission over {label} ({:.1} acres)", capital(a.kind.name()), acres(&area, county_acres));
+    } else {
+        let _ = writeln!(s, "{} missions over {label} ({:.1} acres): {n} separate flights, one per piece, largest first", capital(a.kind.name()), acres(&area, county_acres));
+    }
+    if let Some(note) = &pieces_note {
+        let _ = writeln!(s, "  Pieces:     {note}");
+    }
+    for (i, (part, c)) in parts.iter().zip(&checked).enumerate() {
+        let (mission, est) = (&part.mission, &c.est);
+        if n > 1 {
+            let _ = writeln!(s, "Part {} of {n} ({:.1} acres)", i + 1, part.m2 / pieces::M2_PER_ACRE);
+        }
+        let _ = writeln!(s, "  Points:     {}", mission.wps.len());
+        let _ = writeln!(s, "  Distance:   {:.0} ft ({:.0} m)", est.distance_m / FT, est.distance_m);
+        let _ = writeln!(s, "  Time:       about {} on the route; about {} with the climb and the trip out and back (conservative)", minutes(est.route_s), minutes(est.total_s));
+        let _ = writeln!(s, "  Battery:    about {:.0} % of the {:.0} min you trust", 100.0 * est.total_s / (a.battery_min * 60.0).max(1.0), a.battery_min);
+        if !mission.transit.is_empty() {
+            let k = mission.transit.len();
+            let what = if c.transit_out > 0 { safety::transit_note(c.transit_out) } else { format!("{k} transit leg{} between pieces, no capture", if k == 1 { "" } else { "s" }) };
+            let _ = writeln!(s, "  Transit:    {what}");
+        }
+        let _ = writeln!(s, "  Highest:    {:.0} ft above take-off", c.max_alt / FT);
+    }
     let _ = writeln!(s, "  Speed:      {speed_mph:.0} mph");
-    let _ = writeln!(s, "  Aimed at:   {:.5}, {:.5} ({target_note})", mission.target.0, mission.target.1);
+    let _ = writeln!(s, "  Aimed at:   {:.5}, {:.5} ({target_note})", parts[0].mission.target.0, parts[0].mission.target.1);
     let _ = writeln!(s, "  At the end: {}", match a.finish { wpml::Finish::Hover => "hover", wpml::Finish::Rth => "fly home", wpml::Finish::Land => "land" });
     match &header_note {
         Some(f) => {
@@ -270,22 +391,25 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
     }
     print!("{s}");
 
-    for h in &report.hard {
+    let tag = |i: usize| if n > 1 { format!("part {}: ", i + 1) } else { String::new() };
+    let hard: Vec<String> = checked.iter().enumerate().flat_map(|(i, c)| c.report.hard.iter().map(move |h| format!("{}{h}", tag(i)))).collect();
+    let blocks: Vec<String> = checked.iter().enumerate().flat_map(|(i, c)| c.report.blocks.iter().map(move |b| format!("{}{b}", tag(i)))).collect();
+    for h in &hard {
         eprintln!("CANNOT WRITE: {h}");
     }
-    if !report.hard.is_empty() {
+    if !hard.is_empty() {
         bail!("nothing was written; this cannot be overridden");
     }
-    for w in &report.warns {
+    for w in dedup(checked.iter().flat_map(|c| c.report.warns.iter().cloned())) {
         eprintln!("Warning: {w}");
     }
-    if !report.blocks.is_empty() {
+    if !blocks.is_empty() {
         if a.i_understand {
-            for b in &report.blocks {
+            for b in &blocks {
                 eprintln!("OVERRIDDEN with --i-understand: {b}");
             }
         } else {
-            for b in &report.blocks {
+            for b in &blocks {
                 eprintln!("REFUSED: {b}");
             }
             bail!("nothing was written. Change the plan, or add --i-understand if you have read the above and accept the risk");
@@ -298,21 +422,28 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
     }
     let now_ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let opts = wpml::Opts { finish: a.finish, poi_heading: a.poi_heading, now_ms };
-    let bytes = wpml::kmz(&mission, &header, &opts)?;
-    std::fs::write(&out, &bytes).with_context(|| format!("writing {}", out.display()))?;
-    // Read it back, as DJI Fly will.
-    let back = wpml::parse_kmz(&bytes)?;
-    if back.wps.len() != mission.wps.len() {
-        bail!("internal error: the written file holds {} points, expected {}", back.wps.len(), mission.wps.len());
+    for (i, (part, c)) in parts.iter().zip(&checked).enumerate() {
+        let (mission, pa) = (&part.mission, part.area(&area));
+        let kmz = part_path(&out, i, n);
+        let bytes = wpml::kmz(mission, &header, &opts)?;
+        std::fs::write(&kmz, &bytes).with_context(|| format!("writing {}", kmz.display()))?;
+        // Read it back, as DJI Fly will.
+        let back = wpml::parse_kmz(&bytes)?;
+        if back.wps.len() != mission.wps.len() {
+            bail!("internal error: the written file holds {} points, expected {}", back.wps.len(), mission.wps.len());
+        }
+        let gj = kmz.with_extension("geojson");
+        std::fs::write(&gj, serde_json::to_string_pretty(&preview::geojson(mission, pa, &c.one_line))?)?;
+        let png = kmz.with_extension("png");
+        let part_label = if n > 1 { format!(" - part {} of {n}", i + 1) } else { String::new() };
+        preview::png(mission, pa, &format!("{} mission - {label}{part_label}", capital(a.kind.name())), &c.one_line, &png)?;
+        println!("{} {}", if i == 0 { "Wrote" } else { "     " }, kmz.display());
+        println!("      {}", gj.display());
+        println!("      {}", png.display());
     }
-    let gj = out.with_extension("geojson");
-    let one_line = format!("{} points, {:.0} ft, about {}, up to {:.0} ft", mission.wps.len(), est.distance_m / FT, minutes(est.total_s), max_alt / FT);
-    std::fs::write(&gj, serde_json::to_string_pretty(&preview::geojson(&mission, &area, &one_line))?)?;
-    let png = out.with_extension("png");
-    preview::png(&mission, &area, &format!("{} mission - {label}", capital(a.kind.name())), &one_line, &png)?;
-    println!("Wrote {}", out.display());
-    println!("      {}", gj.display());
-    println!("      {}", png.display());
+    if n > 1 {
+        println!("Each part is its own flight: swap each KMZ into its own placeholder mission, and change batteries between them if you need to.");
+    }
     println!("Next: put the KMZ into a placeholder mission on the controller (dji-offload how mission), and check the route on the map in DJI Fly before you fly it.");
     Ok(())
 }
@@ -433,14 +564,20 @@ fn inspect_cmd(kmz: &Path) -> Result<()> {
 /// the KMZ or anything on a controller.
 pub struct DryRun {
     pub summary: String,
-    pub png: PathBuf,
+    /// One picture per flight (`-part1`, `-part2`... when a parcel in pieces is split).
+    pub pngs: Vec<PathBuf>,
 }
 
 /// Plan a mission with the default settings and draw its preview to `png`
-/// (used by the MCP server). `parcel` is an APN or a KML/KMZ/GeoJSON file.
-pub fn dry_run(cfg: &Config, parcel: &str, kind: &str, alt_ft: Option<f64>, speed_mph: Option<f64>, png: &Path) -> Result<DryRun> {
+/// (used by the MCP server). `parcel` is an APN or a KML/KMZ/GeoJSON file;
+/// `pieces` is auto, merge or split (default auto).
+pub fn dry_run(cfg: &Config, parcel: &str, kind: &str, alt_ft: Option<f64>, speed_mph: Option<f64>, pieces: Option<&str>, png: &Path) -> Result<DryRun> {
     use clap::ValueEnum;
     let kind = Kind::from_str(kind, true).map_err(|_| anyhow::anyhow!("unknown kind `{kind}`; use orbit, perimeter, grid or reveal"))?;
+    let mode = match pieces {
+        None => pieces::Pieces::Auto,
+        Some(p) => pieces::Pieces::from_str(p, true).map_err(|_| anyhow::anyhow!("unknown pieces `{p}`; use auto, merge or split"))?,
+    };
     for (name, v) in [("alt_ft", alt_ft), ("speed_mph", speed_mph)] {
         if let Some(v) = v
             && (!v.is_finite() || v <= 0.0)
@@ -467,32 +604,51 @@ pub fn dry_run(cfg: &Config, parcel: &str, kind: &str, alt_ft: Option<f64>, spee
         grid_angle: None,
         record: true,
     };
-    let mission = plan::build(kind, &area, &params);
+    let (parts, pieces_note) = layout(cfg, kind, &rings, &area, &params, mode);
+    let n = parts.len();
     let lim = safety::Limits { buffer_m: 0.0, allow_outside: false, battery_min: 25.0 };
-    let report = safety::check(&mission, &area, &lim, true);
-    let est = safety::estimate(&mission, &area);
-    let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
-    let one_line = format!("{} points, {:.0} ft, about {}, up to {:.0} ft", mission.wps.len(), est.distance_m / FT, minutes(est.total_s), max_alt / FT);
+    let checked: Vec<Checked> = parts.iter().map(|p| check_part(p, &area, &lim, true)).collect();
     let mut s = String::new();
-    let _ = writeln!(s, "{} mission over {label} ({:.1} acres): {one_line}", capital(kind.name()), acres(&area, county_acres));
+    if n == 1 {
+        let _ = writeln!(s, "{} mission over {label} ({:.1} acres): {}", capital(kind.name()), acres(&area, county_acres), checked[0].one_line);
+    } else {
+        let _ = writeln!(s, "{} missions over {label} ({:.1} acres): {n} separate flights, one per piece, largest first", capital(kind.name()), acres(&area, county_acres));
+        for (i, (part, c)) in parts.iter().zip(&checked).enumerate() {
+            let _ = writeln!(s, "Part {} of {n} ({:.1} acres): {}; about {:.0} % of a 25 min battery", i + 1, part.m2 / pieces::M2_PER_ACRE, c.one_line, 100.0 * c.est.total_s / 1500.0);
+        }
+    }
+    if let Some(note) = &pieces_note {
+        let _ = writeln!(s, "Pieces: {note}.");
+    }
     let _ = writeln!(s, "Speed {speed:.0} mph; at the end: hover. Dry run: no mission file was written and nothing was sent to a controller.");
-    for h in &report.hard {
-        let _ = writeln!(s, "CANNOT WRITE: {h}");
+    let tag = |i: usize| if n > 1 { format!("part {}: ", i + 1) } else { String::new() };
+    let mut ok = true;
+    for (i, c) in checked.iter().enumerate() {
+        for h in &c.report.hard {
+            let _ = writeln!(s, "CANNOT WRITE: {}{h}", tag(i));
+        }
+        for b in &c.report.blocks {
+            let _ = writeln!(s, "REFUSED: {}{b}", tag(i));
+        }
+        ok &= c.report.hard.is_empty() && c.report.blocks.is_empty();
     }
-    for b in &report.blocks {
-        let _ = writeln!(s, "REFUSED: {b}");
-    }
-    for w in &report.warns {
+    for w in dedup(checked.iter().flat_map(|c| c.report.warns.iter().cloned())) {
         let _ = writeln!(s, "Warning: {w}");
     }
-    if report.hard.is_empty() && report.blocks.is_empty() {
+    if ok {
         let _ = writeln!(s, "Safety checks passed. To write the file, run `dji-offload mission plan` yourself and check the route in DJI Fly.");
     }
     if let Some(dir) = png.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    preview::png(&mission, &area, &format!("{} mission - {label}", capital(kind.name())), &one_line, png)?;
-    Ok(DryRun { summary: s, png: png.to_path_buf() })
+    let mut pngs = Vec::new();
+    for (i, (part, c)) in parts.iter().zip(&checked).enumerate() {
+        let p = part_path(png, i, n);
+        let part_label = if n > 1 { format!(" - part {} of {n}", i + 1) } else { String::new() };
+        preview::png(&part.mission, part.area(&area), &format!("{} mission - {label}{part_label}", capital(kind.name())), &c.one_line, &p)?;
+        pngs.push(p);
+    }
+    Ok(DryRun { summary: s, pngs })
 }
 
 #[cfg(test)]
@@ -523,6 +679,8 @@ mod tests {
             no_record: false,
             poi_heading: false,
             i_understand: false,
+            merge: false,
+            split: false,
         }
     }
 
@@ -573,6 +731,176 @@ mod tests {
         a.speed_mph = Some(60.0);
         a.i_understand = true;
         assert!(plan_cmd(&cfg, &a).is_err() && !hard.exists());
+    }
+
+    /// A fictional parcel file holding these rings as separate polygons.
+    fn multi(dir: &Path, name: &str, rings: &[Ring]) -> PathBuf {
+        let polys: Vec<serde_json::Value> = rings.iter().map(|r| serde_json::json!([r.iter().map(|&(lon, lat)| serde_json::json!([lon, lat])).collect::<Vec<_>>()])).collect();
+        let f = dir.join(name);
+        std::fs::write(&f, serde_json::json!({"type": "MultiPolygon", "coordinates": polys}).to_string()).unwrap();
+        f
+    }
+
+    fn grid_params(area: &geom::Area) -> plan::Params {
+        plan::Params {
+            alt_m: 200.0 * FT,
+            speed_ms: 10.0 * MPH,
+            target: area.centroid,
+            radius_m: None,
+            points: 24,
+            from_bearing: None,
+            offset_m: -25.0 * FT,
+            front_overlap: 75.0,
+            side_overlap: 65.0,
+            grid_angle: None,
+            record: true,
+        }
+    }
+
+    fn grid_layout(rings: &[Ring], mode: pieces::Pieces) -> (geom::Area, Vec<Part>, Option<String>) {
+        let area = geom::Area::new(rings).unwrap();
+        let (parts, note) = layout(&Config::default(), Kind::Grid, rings, &area, &grid_params(&area), mode);
+        (area, parts, note)
+    }
+
+    #[test]
+    fn two_small_close_pieces_are_one_grid_with_a_transit_leg_and_no_capture_on_it() {
+        use pieces::tests::square;
+        // two 60 m squares (0.9 acre each), 40 m apart
+        let rings = vec![square(0.0, 0.0, 60.0), square(100.0, 0.0, 60.0)];
+        let (area, parts, note) = grid_layout(&rings, pieces::Pieces::Auto);
+        assert_eq!(parts.len(), 1, "{note:?}");
+        assert!(note.unwrap().contains("one flight over all of them"));
+        let m = &parts[0].mission;
+        assert_eq!(m.transit.len(), 1, "one leg joins the two pieces");
+        let (a, b) = (geom::Area::new(&rings[..1]).unwrap(), geom::Area::new(&rings[1..]).unwrap());
+        let on = |x: &geom::Area| m.wps.iter().filter(|w| x.inside(x.xy(w.lat, w.lon))).count();
+        assert!(on(&a) > 0 && on(&b) > 0, "both pieces are covered ({} and {} points)", on(&a), on(&b));
+        assert_eq!(on(&a) + on(&b), m.wps.len(), "every point (and so every photo) is over one of the pieces");
+        let t = m.transit[0];
+        let (p, q) = (&m.wps[t], &m.wps[t + 1]);
+        assert!(a.inside(a.xy(p.lat, p.lon)) != a.inside(a.xy(q.lat, q.lon)), "the transit leg goes from one piece to the other");
+        assert!(geom::dist(area.xy(p.lat, p.lon), area.xy(q.lat, q.lon)) < 120.0, "it starts from the nearer end");
+
+        let lim = safety::Limits { buffer_m: 0.0, allow_outside: false, battery_min: 25.0 };
+        let c = check_part(&parts[0], &area, &lim, true);
+        assert!(c.report.blocks.is_empty() && c.report.hard.is_empty(), "the transit leg is allowed: {:?}", c.report.blocks);
+        assert_eq!(c.transit_out, 1);
+        assert!(c.one_line.contains("1 transit leg over neighbouring land, no capture"), "{}", c.one_line);
+        assert!(c.report.warns.iter().any(|w| w.contains("1 transit leg over neighbouring land")));
+
+        // The same leg without the transit mark is still refused.
+        let mut bare = parts[0].mission.clone();
+        bare.transit.clear();
+        assert!(safety::check(&bare, &area, &lim, true).blocks.iter().any(|b| b.contains("leave the parcel")));
+
+        // Written as one KMZ, the transit end points take their photos over the parcel and nothing else is added.
+        let d = tempfile::tempdir().unwrap();
+        let out = d.path().join("g.kmz");
+        let mut args = args(&multi(d.path(), "two-small.geojson", &rings), &out);
+        args.kind = Kind::Grid;
+        plan_cmd(&Config::default(), &args).unwrap();
+        assert!(out.is_file() && !part_path(&out, 0, 2).exists());
+        assert_eq!(wpml::parse_kmz(&std::fs::read(&out).unwrap()).unwrap().wps.len(), m.wps.len());
+        let gj: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.with_extension("geojson")).unwrap()).unwrap();
+        assert_eq!(gj["features"][1]["properties"]["transit_legs"], serde_json::json!([t]));
+    }
+
+    #[test]
+    fn big_or_far_apart_pieces_are_one_mission_each() {
+        use pieces::tests::square;
+        // two 640 m squares, about 100 acres each, 20 m apart
+        let (_, parts, note) = grid_layout(&[square(0.0, 0.0, 640.0), square(660.0, 0.0, 640.0)], pieces::Pieces::Auto);
+        assert_eq!(parts.len(), 2);
+        assert!(note.unwrap().contains("over 5 acres"));
+        assert!(parts.iter().all(|p| p.mission.transit.is_empty() && !p.mission.wps.is_empty()));
+
+        // two small squares 400 m apart, different sizes: written as -part1 (the larger) and -part2
+        let d = tempfile::tempdir().unwrap();
+        let rings = vec![square(0.0, 0.0, 50.0), square(450.0, 0.0, 70.0)];
+        let out = d.path().join("far.kmz");
+        let mut a = args(&multi(d.path(), "far.geojson", &rings), &out);
+        a.kind = Kind::Grid;
+        plan_cmd(&Config::default(), &a).unwrap();
+        let (p1, p2) = (d.path().join("far-part1.kmz"), d.path().join("far-part2.kmz"));
+        assert!(!out.exists());
+        for p in [&p1, &p2] {
+            assert!(p.is_file() && p.with_extension("geojson").is_file() && p.with_extension("png").is_file(), "{}", p.display());
+        }
+        let big = geom::Area::new(&rings[1..]).unwrap();
+        let first = wpml::parse_kmz(&std::fs::read(&p1).unwrap()).unwrap();
+        assert!(first.wps.iter().all(|w| big.inside(big.xy(w.lat, w.lon))), "part 1 is the larger piece");
+        let second = wpml::parse_kmz(&std::fs::read(&p2).unwrap()).unwrap();
+        assert!(second.wps.iter().all(|w| !big.inside(big.xy(w.lat, w.lon))));
+        assert_eq!(part_path(Path::new("x/m.kmz"), 1, 2), Path::new("x/m-part2.kmz"));
+    }
+
+    #[test]
+    fn merge_and_split_flags_override_and_settings_move_the_line() {
+        use pieces::tests::square;
+        let small = vec![square(0.0, 0.0, 60.0), square(100.0, 0.0, 60.0)];
+        assert_eq!(grid_layout(&small, pieces::Pieces::Split).1.len(), 2, "--split");
+        let far = vec![square(0.0, 0.0, 60.0), square(400.0, 0.0, 60.0)];
+        let (area, parts, _) = grid_layout(&far, pieces::Pieces::Merge);
+        assert_eq!(parts.len(), 1, "--merge");
+        assert_eq!(parts[0].mission.transit.len(), 1);
+        let lim = safety::Limits { buffer_m: 0.0, allow_outside: false, battery_min: 25.0 };
+        assert!(check_part(&parts[0], &area, &lim, true).report.blocks.is_empty());
+
+        let cfg = Config { mission_merge_max_gap_m: 30.0, ..Config::default() };
+        let area = geom::Area::new(&small).unwrap();
+        assert_eq!(layout(&cfg, Kind::Grid, &small, &area, &grid_params(&area), pieces::Pieces::Auto).0.len(), 2, "a 40 m gap is over a 30 m setting");
+
+        // The flags reach the command line.
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            plan: PlanArgs,
+        }
+        let p = Cli::try_parse_from(["x", "lot.geojson", "--kind", "grid", "--split"]).unwrap().plan;
+        assert_eq!(p.pieces(), pieces::Pieces::Split);
+        assert_eq!(Cli::try_parse_from(["x", "lot.geojson", "--kind", "grid", "--merge"]).unwrap().plan.pieces(), pieces::Pieces::Merge);
+        assert!(Cli::try_parse_from(["x", "lot.geojson", "--kind", "grid", "--merge", "--split"]).is_err());
+    }
+
+    #[test]
+    fn a_parcel_with_a_hole_is_one_grid_that_skips_the_hole() {
+        use pieces::tests::square;
+        let rings = vec![square(0.0, 0.0, 200.0), square(80.0, 80.0, 40.0)];
+        let (area, parts, note) = grid_layout(&rings, pieces::Pieces::Auto);
+        assert_eq!(parts.len(), 1);
+        assert!(note.is_none(), "one piece needs no note");
+        let m = &parts[0].mission;
+        assert!(m.transit.is_empty() && m.wps.len() > 10);
+        assert!(m.wps.iter().all(|w| area.inside(area.xy(w.lat, w.lon))), "no photo point in the hole");
+    }
+
+    #[test]
+    fn other_kinds_over_pieces_say_they_cover_the_largest() {
+        use pieces::tests::square;
+        let rings = vec![square(0.0, 0.0, 60.0), square(300.0, 0.0, 120.0)];
+        let area = geom::Area::new(&rings).unwrap();
+        let (parts, note) = layout(&Config::default(), Kind::Orbit, &rings, &area, &grid_params(&area), pieces::Pieces::Auto);
+        assert_eq!(parts.len(), 1);
+        assert!(note.unwrap().contains("covers the largest only"));
+    }
+
+    #[test]
+    fn dry_run_splits_and_draws_one_picture_per_part() {
+        use pieces::tests::square;
+        let d = tempfile::tempdir().unwrap();
+        let f = multi(d.path(), "two.geojson", &[square(0.0, 0.0, 60.0), square(100.0, 0.0, 60.0)]);
+        let cfg = Config::default();
+        let png = d.path().join("p").join("m.png");
+        let one = dry_run(&cfg, &f.display().to_string(), "grid", None, None, None, &png).unwrap();
+        assert_eq!(one.pngs, vec![png.clone()]);
+        assert!(one.summary.contains("1 transit leg over neighbouring land, no capture") && one.summary.contains("Safety checks passed"), "{}", one.summary);
+        let two = dry_run(&cfg, &f.display().to_string(), "grid", None, None, Some("split"), &png).unwrap();
+        assert_eq!(two.pngs.len(), 2);
+        assert!(two.pngs.iter().all(|p| p.is_file()));
+        assert!(two.summary.contains("Part 2 of 2") && two.summary.contains("largest first"), "{}", two.summary);
+        assert!(dry_run(&cfg, &f.display().to_string(), "grid", None, None, Some("both"), &png).is_err());
     }
 
     #[test]

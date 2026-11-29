@@ -703,6 +703,10 @@ fn plan_mission_is_a_dry_run_with_a_picture() {
     assert_eq!(before, after, "no .kmz or any other file next to the parcel");
     let bad = call(ctx_for(&f), "plan_mission", json!({"parcel": "999-12-345A", "kind": "spiral"}));
     assert!(is_error(&bad));
+    let split = call(ctx_for(&f), "plan_mission", json!({"parcel": gj.display().to_string(), "kind": "grid", "pieces": "split"}));
+    assert!(!is_error(&split), "one piece: split changes nothing: {}", result_text(&split));
+    let bad = call(ctx_for(&f), "plan_mission", json!({"parcel": gj.display().to_string(), "kind": "grid", "pieces": "both"}));
+    assert!(is_error(&bad), "pieces is auto, merge or split");
     let apn = call(ctx_for(&f), "plan_mission", json!({"parcel": "999-12-345A", "kind": "orbit"}));
     assert!(is_error(&apn), "no parcel database in the fixture");
 }

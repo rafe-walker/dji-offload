@@ -39,7 +39,7 @@ Claude can only open folders **inside your drone destination folder** (the one i
 - **get_picks**: reads the flight's current `picks.json` (shots, stills, captions and who picked them). Look only.
 - **render_cut**: makes a video from a plan or from the picks (30 s, 60 s or vertical). Takes a few minutes. Without confirm it runs the same checks as a real render and lists each clip with the in and out times it will use, plus any picks left out to fit.
 - **share_set**: makes the public-safe picture set for your website and posts, with camera details removed. Pictures with people, faces or plates are marked "needs review". Without confirm it lists the pictures it would use (the camera's photos and the grabbed stills). A file that is not there, or a flight with no pictures, is an error.
-- **plan_mission**: plans a waypoint mission and shows the route as a picture. It is a **dry run**: it never writes a mission file and never touches the controller.
+- **plan_mission**: plans a waypoint mission and shows the route as a picture. It is a **dry run**: it never writes a mission file and never touches the controller. For a grid over a parcel in separate pieces, `pieces` picks one flight (`merge`), one per piece (`split`, one picture each) or lets the size and gap decide (`auto`, the default; see `dji-offload how mission`).
 - **morning_drafts**: what the overnight `nightly` job made: the newest morning review (draft videos with their length, stills, captions) with file paths, and whether each night worked. It checks the review against the folder: drafts or stills made later, files that are gone, and a `picks.json` redone since are listed under "stale". Empty captions say "none generated". Look only; it changes nothing.
 
 ## The safety covers

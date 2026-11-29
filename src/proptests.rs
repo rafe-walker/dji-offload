@@ -378,7 +378,7 @@ proptest! {
 
 const KEYS: &[&str] = &[
     "wipe", "ask-job", "watermark", "checks", "rename", "overlay", "report-photos", "brand-name", "brand-color", "gap", "split-distance", "low-space", "eject", "parcels",
-    "log-utc-offset", "rc-cache-warn", "dlogm-lut", "edit-copies", "destination",
+    "log-utc-offset", "rc-cache-warn", "dlogm-lut", "edit-copies", "destination", "mission-merge-max-acres", "mission-merge-max-gap-m",
 ];
 
 fn setting() -> impl Strategy<Value = (String, String)> {

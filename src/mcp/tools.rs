@@ -269,6 +269,7 @@ fn all() -> Vec<Tool> {
                     "kind": {"type": "string", "enum": ["orbit", "perimeter", "grid", "reveal"]},
                     "alt_ft": {"type": "number", "exclusiveMinimum": 0, "description": "Height above take-off in feet (default 200; the Part 107 limit is 400)."},
                     "speed_mph": {"type": "number", "exclusiveMinimum": 0},
+                    "pieces": {"type": "string", "enum": ["auto", "merge", "split"], "description": "A grid over a parcel in separate pieces: auto (default; one flight when every piece is small and close, from the mission-merge settings), merge (one flight joined by transit legs, no photos on them) or split (one flight per piece, largest first, one picture each)."},
                 })
             },
             required: &["parcel", "kind"],
@@ -1033,8 +1034,12 @@ fn plan_mission(ctx: &Ctx, a: &Value, _p: &Progress) -> Result<Vec<Value>> {
     let kind = str_arg(a, "kind").unwrap_or_default();
     let slug: String = raw.chars().rev().take(24).collect::<Vec<_>>().into_iter().rev().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     let png = state_dir()?.join("mcp-previews").join(format!("mission-{kind}-{slug}.png"));
-    let r = mission::dry_run(&cfg, &parcel, kind, a.get("alt_ft").and_then(Value::as_f64), a.get("speed_mph").and_then(Value::as_f64), &png)?;
-    Ok(vec![text(r.summary), image_content(&r.png)?])
+    let r = mission::dry_run(&cfg, &parcel, kind, a.get("alt_ft").and_then(Value::as_f64), a.get("speed_mph").and_then(Value::as_f64), str_arg(a, "pieces"), &png)?;
+    let mut out = vec![text(r.summary)];
+    for p in &r.pngs {
+        out.push(image_content(p)?);
+    }
+    Ok(out)
 }
 
 /// The newest time the overnight job finished a flight or a whole run.
