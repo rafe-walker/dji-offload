@@ -435,7 +435,7 @@ pub fn run_with(on_line: impl FnMut(bool, &str) + 'static) -> Result<RunOutcome>
 
 /// The notification text for a finished run: the report lines without the
 /// per-file error detail and the storage/tip lines (those get their own note).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // used by the menu-bar app
+#[cfg(test)]
 pub fn summarize(lines: &[(bool, String)]) -> String {
     let keep: Vec<&str> = lines
         .iter()
