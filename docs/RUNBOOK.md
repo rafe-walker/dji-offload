@@ -925,3 +925,51 @@ in `src/mission/mod.rs`) needs the controller plugged in and is not built.
 - Output: H.264 High yuv420p, `+faststart`, `-map_metadata -1` and bitexact (no
   maker/model); `h264_videotoolbox` on a Mac when available, else libx264
   crf 18; run under `nice`. Default `<flight>/Cuts/<preset>_<timestamp>.mp4`.
+
+## 9. Overnight drafts (`dji-offload nightly`)
+
+Code: `src/nightly/` (`mod.rs` the job, `review.rs` the page, `taste.rs` the
+votes), `src/gui/morning.rs` (the window), `macos.rs` (the LaunchAgent).
+
+- **Selection.** The ledger's flights (folder = `destination/<date>/<folder>`)
+  that have a video, are not `ok` in `<state>/nightly.json`, and are newer than
+  the last finished run (one day of slack); on a first run, the last 7 days.
+  Failed flights are retried on later nights (3 tries). `--flight` names one
+  flight and ignores the window and the battery/disk checks; `--force` redoes
+  flights. `nightly.json` holds `last_success` and per-flight `ok`/`error`,
+  attempts and the review date.
+- **Per flight** (each step is this binary run under `nice -n 10`, so an error
+  stays inside its flight): `shots` (if the index is not current), `see`,
+  `ai pick` (falls back to `ai pick --heuristic`; an existing `picks.json` is
+  reused unless `--force`), `cut --picks ... --preset gbp30|vertical15` and
+  `yt60` when the index has at least 60 s of usable shots (not take-off,
+  landing or transit, 3 s or longer), `stills --at T` for up to 6 picked
+  stills. Drafts render to `<name>.partial.mp4` and are renamed when done, so
+  a killed run leaves nothing half-written and finished files are kept.
+- **Skips.** The whole run is skipped, with a log line, on battery power
+  (`pmset -g batt`) or when free space on the Drafts or Drone folder is below
+  `low-space`; a flight loop also stops if the disk fills mid-run. A skipped
+  run does not move `last_success`. A dry run writes nothing.
+- **Output.** `<drafts-dir>/<date>/index.html` + `review.json`, and per flight
+  `gbp30.mp4`, `vertical15.mp4`, `yt60.mp4`, `overview.jpg`, `stills/`.
+  Several runs on one date merge by flight. Per run, a summary in
+  `<state>/nightly-runs/<timestamp>.json` (last 30 kept). Estimated AI cost per
+  flight is the change in this month's `ai-usage.csv` total around `ai pick`.
+  A notification "Morning drafts ready: N flights" follows a run that drafted.
+- **Window.** Menu item "Morning drafts…" opens the newest `review.json` on a
+  `morning://` scheme: the page, and files only by number from the review's own
+  list (`/f/<n>`, Range for video); strict CSP; the page script never builds
+  markup. A vote (`{t:"vote", f, k, i, v, note}` by position in the review)
+  appends one line to `<state>/taste.md`, which `ai pick` reads; only the short
+  flight label (`Flight-1`) is written, never the folder name. The window
+  adds `UserEvent::Morning` in `gui/mod.rs`; `events.rs` is untouched.
+- **Schedule.** `install --nightly [--at HH:MM]` writes
+  `~/Library/LaunchAgents/io.github.rafe-walker.dji-offload.nightly.plist`
+  (`StartCalendarInterval`, `Nice 10`, `LowPriorityIO`, `ProcessType
+  Background`; log `~/Library/Logs/dji-offload-nightly.log`) and loads it, from
+  the binary copied to `<state>/bin`. `uninstall --nightly` removes only it;
+  plain `uninstall` removes it too.
+- **Self-hosted runner (optional, off by default).** `ops/mac-runner/` has an
+  installer for a GitHub Actions runner on the Mac and a workflow template for
+  a PRIVATE ops repo that runs `dji-offload nightly` on a schedule. Never
+  register it against a public repo; the installer refuses.

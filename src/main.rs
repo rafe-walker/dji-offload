@@ -33,6 +33,7 @@ mod media;
 mod menu_ids;
 mod mission;
 mod naming;
+mod nightly;
 mod offload;
 mod outputs;
 mod overlay;
@@ -126,9 +127,20 @@ enum Cmd {
         /// and shows the copy in a panel (replaces the mount agent).
         #[arg(long)]
         menubar: bool,
+        /// Instead: add the overnight drafts job (`nightly`) as a launchd
+        /// agent; nothing else is changed.
+        #[arg(long)]
+        nightly: bool,
+        /// With --nightly: what time to run, 24-hour (default 02:30).
+        #[arg(long, requires = "nightly", default_value = "02:30")]
+        at: String,
     },
     /// Remove the launchd agents. Copied footage is never touched.
-    Uninstall,
+    Uninstall {
+        /// Remove only the overnight drafts agent.
+        #[arg(long)]
+        nightly: bool,
+    },
     /// The menu-bar app (macOS): watches for the drone and shows each copy
     /// in a floating panel and a live map.
     Menubar {
@@ -416,6 +428,20 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AiCmd,
     },
+    /// Overnight drafts: for each flight offloaded since the last run, refresh
+    /// the shot index, draw sheets, pick shots, render drafts and stills, and
+    /// write a morning review in the Drafts folder.
+    Nightly {
+        /// Say what would be done; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Only this flight (a folder, or just its name), whatever the window or the battery.
+        #[arg(long)]
+        flight: Option<PathBuf>,
+        /// Redo flights that were already drafted.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -684,7 +710,12 @@ fn main() -> Result<()> {
             println!("Deleted {n} files from {}.", src.mount.display());
             Ok(())
         }
-        Cmd::Install { no_shortcut, menubar } => {
+        Cmd::Install { nightly: true, at, .. } => {
+            let plist = macos::install_nightly(&state_dir()?, &at)?;
+            println!("Installed the nightly drafts agent: {} (runs `dji-offload nightly` daily at {at}; log: ~/Library/Logs/dji-offload-nightly.log)", plist.display());
+            Ok(())
+        }
+        Cmd::Install { no_shortcut, menubar, .. } => {
             let plist = if menubar { macos::install_menubar(&state_dir()?, true)? } else { macos::install(&state_dir()?)? };
             println!("Installed launchd agent: {}", plist.display());
             if no_shortcut {
@@ -702,7 +733,12 @@ fn main() -> Result<()> {
             println!("Plug in the drone to test. Copies go to {}.", Config::load()?.destination.display());
             Ok(())
         }
-        Cmd::Uninstall => {
+        Cmd::Uninstall { nightly: true } => {
+            macos::uninstall_nightly()?;
+            println!("Removed the nightly drafts agent. Your drafts and footage were not touched.");
+            Ok(())
+        }
+        Cmd::Uninstall { nightly: false } => {
             macos::uninstall()?;
             macos::remove_shortcut()?;
             println!("Removed the launchd agent. Your footage and settings were not touched.");
@@ -974,6 +1010,7 @@ fn main() -> Result<()> {
                 "not installed (dji-offload install)"
             };
             println!("Auto-run:      {auto}");
+            println!("Nightly:       {}", if macos::nightly_installed() { "installed (drafts overnight)" } else { "not installed (dji-offload install --nightly)" });
             for d in offload::destinations(&cfg) {
                 println!("Destination:   {}", d.display());
             }
@@ -1013,6 +1050,7 @@ fn main() -> Result<()> {
             AiCmd::BatchStatus { flight } => ai::cmd::run_batch_status(&flight),
             AiCmd::BatchCollect { flight } => ai::cmd::run_batch_collect(&flight),
         },
+        Cmd::Nightly { dry_run, flight, force } => nightly::run_cmd(&nightly::Opts { dry_run, flight, force }),
     }
 }
 
