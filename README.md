@@ -200,6 +200,7 @@ back, `uninstall` removes both.
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
 | `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |
+| `dji-offload cut PLAN.json [-o FILE]` / `cut --picks FILE\|--auto FLIGHT --preset gbp30\|yt60\|vertical15 [--4k] [--plan-only]` | Render an edit list (plan.json) with ffmpeg: trims, speed, D-Log M LUT, crossfades, gold title/end cards, optional music, tall 9:16 pan-crop; presets gbp30 (30 s, 75 MB), yt60, vertical15; H.264, no camera metadata; output in `<flight>/Cuts/` |
 | `dji-offload set anthropic-key [--remove]` | Store an Anthropic API key in the login Keychain (reads stdin, no echo; `ANTHROPIC_API_KEY` overrides) |
 | `dji-offload ai status` | Key present (never shown), models, this month's estimated spend vs budget |
 | `dji-offload ai pick FLIGHT [--model M] [--dry-run] [--heuristic] [--batch]` | Claude looks at the `see` sheets and shot table and writes `.dji-offload/picks.json` (shots, stills, captions); heuristic fallback with no key or over budget. Frames, never GPS/parcels, are sent |

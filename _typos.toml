@@ -1,0 +1,16 @@
+[default.extend-words]
+# Domain terms used in this repo.
+APN = "APN"
+DJI = "DJI"
+WPML = "WPML"
+# PDF stream filter name (FlateDecode).
+Flate = "Flate"
+# MP4/MOV "trak" box (track atom).
+trak = "trak"
+# Prefix in "mis-exposed".
+mis = "mis"
+# Misspelling that is the real upstream field name in a data source.
+Longtitude = "Longtitude"
+
+[files]
+extend-exclude = ["Cargo.lock", "*.ttf", "assets/LICENSE-Roboto.txt"]

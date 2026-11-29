@@ -230,7 +230,7 @@ fn success_parses_structured_output_and_logs_usage() {
     assert!(raw["picks"][0].get("in").is_some() && raw["picks"][0].get("out").is_some() && raw["captions"].get("gbp_post").is_some());
     assert_eq!(f.picks.len(), 3, "unknown shot and too-short pick dropped: {:?}", f.picks);
     assert_eq!(f.picks[0].clip, "DJI_20261128154130_0001_D");
-    assert_eq!((f.picks[1].t_in, f.picks[1].t_out), (26.0, 30.0), "clamped into the shot");
+    assert_eq!((f.picks[1].tin, f.picks[1].out), (26.0, 30.0), "clamped into the shot");
     assert_eq!(f.picks[2].role, "detail");
     assert_eq!(f.stills.len(), 1);
     assert_eq!(f.captions.youtube_description, "", "caption naming the drone is dropped");
@@ -465,8 +465,8 @@ fn heuristic_avoids_ground_and_transit_and_prefers_good_light() {
     assert!(order.windows(2).all(|w| w[0] <= w[1]), "{order:?}");
     for p in &f.picks {
         let s = idx.shots().find(|s| s.id == p.shot).unwrap();
-        assert!(p.t_in >= s.start_s - 0.05 && p.t_out <= s.end_s + 0.05 && p.t_out > p.t_in, "{p:?}");
-        assert!(p.t_out - p.t_in <= 8.1);
+        assert!(p.tin >= s.start_s - 0.05 && p.out <= s.end_s + 0.05 && p.out > p.tin, "{p:?}");
+        assert!(p.out - p.tin <= 6.1);
     }
     assert!(!f.stills.is_empty() && f.stills.len() <= 4);
     assert!(f.stills.iter().all(|s| s.clip.starts_with("DJI_") && !s.clip.ends_with(".MP4")));

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::client::{Block, Req, Tool};
@@ -17,58 +17,14 @@ pub const MAX_TOKENS: u32 = 4096;
 /// More clips than this: the overview plus the first this many sheets.
 pub const MAX_SHEETS: usize = 20;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PickedShot {
-    pub shot: String,
-    pub clip: String,
-    #[serde(rename = "in")]
-    pub t_in: f64,
-    #[serde(rename = "out")]
-    pub t_out: f64,
-    pub role: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PickedStill {
-    pub clip: String,
-    pub t: f64,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Captions {
-    pub gbp_post: String,
-    pub youtube_title: String,
-    pub youtube_description: String,
-    pub x: String,
-    pub bluesky: String,
-    pub alt_text: String,
-}
-
-/// `<flight>/.dji-offload/picks.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PicksFile {
-    pub version: u32,
-    pub flight: String,
-    pub source: String,
-    pub picks: Vec<PickedShot>,
-    pub stills: Vec<PickedStill>,
-    pub captions: Captions,
-}
+pub use crate::cut::picks::{Captions, Pick as PickedShot, Picks as PicksFile, StillPick as PickedStill};
 
 pub fn picks_path(flight: &Path) -> PathBuf {
-    flight.join(".dji-offload").join("picks.json")
+    PicksFile::path(flight)
 }
 
 pub fn write(flight: &Path, p: &PicksFile) -> Result<PathBuf> {
-    let path = picks_path(flight);
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    crate::imaging::write_atomic(&path, &serde_json::to_vec_pretty(p)?)?;
-    Ok(path)
+    p.save(flight)
 }
 
 fn stem(clip: &str) -> String {
@@ -93,7 +49,7 @@ fn light_score(l: Option<Light>) -> f64 {
 }
 
 fn usable(s: &Shot) -> bool {
-    !matches!(s.kind, Move::Takeoff | Move::Landing | Move::Transit) && s.dur_s >= 2.0
+    !matches!(s.kind, Move::Takeoff | Move::Landing | Move::Transit) && s.dur_s >= 3.0
 }
 
 /// 0..1 quality of a shot by itself: how clear the move is, how smooth,
@@ -118,8 +74,7 @@ fn role_of(m: Move) -> &'static str {
 
 fn window_len(m: Move) -> f64 {
     match m {
-        Move::Orbit => 7.0,
-        Move::Reveal | Move::PullBack => 6.0,
+        Move::Orbit | Move::Reveal | Move::PullBack => 6.0,
         Move::TopDown => 5.0,
         _ => 4.0,
     }
@@ -128,7 +83,7 @@ fn window_len(m: Move) -> f64 {
 /// The best stretch of a shot: centred, at most `window_len` seconds.
 fn window(s: &Shot) -> (f64, f64) {
     let len = window_len(s.kind);
-    if s.dur_s <= len + 1.0 {
+    if s.dur_s <= len {
         (s.start_s, s.end_s)
     } else {
         let a = s.start_s + (s.dur_s - len) / 2.0;
@@ -149,15 +104,31 @@ pub fn heuristic(idx: &ShotIndex, flight: &str, n_picks: usize) -> PicksFile {
         chosen.push(left.remove(i));
     }
     let best = chosen.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i);
+    let mut roles: Vec<&str> = chosen.iter().map(|(s, _)| role_of(s.kind)).collect();
+    if let Some(b) = best.filter(|_| chosen.len() >= 3) {
+        roles[b] = "hero";
+    }
+    if chosen.len() >= 3 {
+        // chronological order decides the opener and the closer
+        let mut chrono: Vec<usize> = (0..chosen.len()).collect();
+        chrono.sort_by(|a, b| chosen[*a].0.clip.cmp(&chosen[*b].0.clip).then(chosen[*a].0.start_s.total_cmp(&chosen[*b].0.start_s)));
+        if !roles.contains(&"establish") && let Some(i) = chrono.iter().copied().find(|i| Some(*i) != best) {
+            roles[i] = "establish";
+        }
+        let closer = chrono.iter().rev().copied().find(|i| chosen[*i].0.kind == Move::PullBack && Some(*i) != best && roles[*i] != "establish").or_else(|| chrono.iter().rev().copied().find(|i| Some(*i) != best && roles[*i] != "establish"));
+        if let Some(c) = closer {
+            roles[c] = "closer";
+        }
+    }
     let mut picks: Vec<(usize, PickedShot)> = chosen
         .iter()
         .enumerate()
         .map(|(i, (s, sc))| {
-            let role = if Some(i) == best && chosen.len() >= 3 { "hero" } else { role_of(s.kind) };
+            let role = roles[i];
             let (a, b) = window(s);
             let r = format!("{} in {}, score {:.2}{}", s.kind.label(), s.light.map(|l| l.label()).unwrap_or("unknown light"), sc, s.on_target.map(|t| format!(", {:.0}% on target", t * 100.0)).unwrap_or_default());
             let order = ROLES.iter().position(|x| *x == role).unwrap_or(3);
-            (order, PickedShot { shot: s.id.clone(), clip: stem(&s.clip), t_in: round1(a), t_out: round1(b), role: role.into(), reason: r })
+            (order, PickedShot { shot: s.id.clone(), clip: stem(&s.clip), tin: round1(a), out: round1(b), role: role.into(), reason: r })
         })
         .collect();
     picks.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.shot.cmp(&b.1.shot)));
@@ -350,7 +321,7 @@ pub fn validate(v: &Value, idx: &ShotIndex, flight: &str, source: &str) -> Resul
             continue;
         }
         let role = if ROLES.contains(&p.role.as_str()) { p.role } else { "detail".into() };
-        picks.push(PickedShot { shot: s.id.clone(), clip: stem(&s.clip), t_in: round1(a), t_out: round1(b), role, reason: p.reason.trim().chars().take(240).collect() });
+        picks.push(PickedShot { shot: s.id.clone(), clip: stem(&s.clip), tin: round1(a), out: round1(b), role, reason: p.reason.trim().chars().take(240).collect() });
     }
     if picks.is_empty() {
         bail!("the answer had no usable picks");
