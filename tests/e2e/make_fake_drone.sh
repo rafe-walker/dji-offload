@@ -11,13 +11,13 @@ mkdir -p "$d"
 # Two photos, 40 s apart, a little way from each other.
 n=0
 for spec in "154001 31.9100 110.0100" "154041 31.9102 110.0098"; do
-  set -- $spec
+  read -r stamp lat lon <<<"$spec"
   n=$((n + 1))
-  f="$d/DJI_20261128$1_000${n}_D.JPG"
+  f="$d/DJI_20261128${stamp}_000${n}_D.JPG"
   ffmpeg -v error -y -f lavfi -i "testsrc=size=320x240:rate=1" -frames:v 1 "$f"
   exiftool -q -overwrite_original \
-    -DateTimeOriginal="2026:11:28 15:${1:2:2}:${1:4:2}" \
-    -GPSLatitude="$2" -GPSLatitudeRef=N -GPSLongitude="$3" -GPSLongitudeRef=W \
+    -DateTimeOriginal="2026:11:28 15:${stamp:2:2}:${stamp:4:2}" \
+    -GPSLatitude="$lat" -GPSLatitudeRef=N -GPSLongitude="$lon" -GPSLongitudeRef=W \
     -GPSAltitude=1559 -GPSAltitudeRef=0 "$f"
 done
 

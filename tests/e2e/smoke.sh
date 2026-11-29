@@ -45,7 +45,7 @@ snapshot > "$T/guard.before"
 
 # ---- the fake drone ----
 "$here/make_fake_drone.sh" "$DRONE"
-find "$DRONE" -type f | sort | while read -r f; do echo "$(sum "$f") ${f#$DRONE/}"; done > "$T/drone.sums"
+find "$DRONE" -type f | sort | while read -r f; do echo "$(sum "$f") ${f#"$DRONE"/}"; done > "$T/drone.sums"
 [ "$(wc -l < "$T/drone.sums")" -eq 6 ] || fail "fake drone should have 6 files"
 
 # ---- settings ----
@@ -53,7 +53,8 @@ dji set parcels off >/dev/null
 dji set eject off >/dev/null
 dji set destination "$DEST" >/dev/null
 dji set low-space 0 >/dev/null
-dji status | grep -q "$DEST" || fail "status does not show the destination"
+status="$(dji status)"
+case "$status" in *"$DEST"*) ;; *) fail "status does not show the destination";; esac
 ok "settings"
 
 # ---- a dry run copies nothing ----
@@ -68,7 +69,7 @@ echo "$out" | grep -q "copied and verified" || fail "no 'copied and verified' li
 echo "$out" | grep -q "6 files" || fail "expected 6 files copied"
 
 flights=("$DEST"/2026-11-28/Flight-*)
-[ "${#flights[@]}" -eq 1 ] && [ -d "${flights[0]}" ] || fail "expected exactly one dated flight folder, got: ${flights[*]}"
+if [ "${#flights[@]}" -ne 1 ] || [ ! -d "${flights[0]}" ]; then fail "expected exactly one dated flight folder, got: ${flights[*]}"; fi
 F="${flights[0]}"
 case "$(basename "$F")" in Flight-1_15[0-9][0-9]) ;; *) fail "unexpected flight folder name $(basename "$F")";; esac
 ok "flight folder $(basename "$F")"
@@ -87,7 +88,7 @@ ok "source untouched"
 
 # Reports and sidecars.
 for f in shoot-info.txt field-checks.txt map.kml; do [ -s "$F/$f" ] || fail "$f missing or empty"; done
-grep -q "Photos: 2" "$F/shoot-info.txt" && grep -q "Videos: 2" "$F/shoot-info.txt" || fail "shoot-info.txt counts wrong: $(head -3 "$F/shoot-info.txt")"
+if ! grep -q "Photos: 2" "$F/shoot-info.txt" || ! grep -q "Videos: 2" "$F/shoot-info.txt"; then fail "shoot-info.txt counts wrong: $(head -3 "$F/shoot-info.txt")"; fi
 grep -q "Geotagged files: 4" "$F/shoot-info.txt" || fail "expected 4 geotagged files"
 grep -q "31\.910" "$F/shoot-info.txt" || fail "centre should be near 31.91"
 grep -q "</kml>" "$F/map.kml" || fail "map.kml is not complete"
@@ -121,7 +122,8 @@ if command -v ffmpeg >/dev/null; then
 fi
 
 # ---- help pages and version ----
-dji --version | grep -q "dji-offload" || fail "--version"
+ver="$(dji --version)"
+case "$ver" in dji-offload*) ;; *) fail "--version printed: $ver";; esac
 dji help-topics >/dev/null
 dji how offload >/dev/null
 ok "version and help"
