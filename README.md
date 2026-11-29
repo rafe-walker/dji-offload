@@ -85,6 +85,26 @@ for any DJI drone anywhere.
 - **Tells you when it's done.** A notification shows how many files and GB were
   verified, then the drone is ejected so it's safe to unplug.
 
+## Flight logs
+
+The controller (DJI RC 2) keeps a flight record for every flight. `dji-offload logs`
+archives them, decodes them and adds the numbers footage does not have
+(true flight time, distance, max height and speed, battery, warnings) to a
+running `~/Drone/flights.csv`, one row per flight.
+
+```sh
+brew install libmtp          # once, for pulling over USB
+dji-offload logs set-key     # once: paste your DJI app key (stored in the macOS Keychain)
+dji-offload logs run         # pull, import, decode, match, export
+```
+
+Logs are copied (verified) into `~/Drone/flight-logs/FlightRecord/` and onto
+every mounted marked drive under `<drive>/Drone/flight-logs/`. Nothing on the
+controller or in the source folder is ever changed or deleted. Decoding fetches
+each log's keychains from DJI once and caches them in
+`~/Drone/flight-logs/keychains/`, so later decodes are offline. Details,
+privacy notes and troubleshooting: [docs/RUNBOOK.md](docs/RUNBOOK.md#flight-logs-dji-offload-logs).
+
 ## Install (macOS 11+, Apple Silicon or Intel)
 
 ```sh
@@ -136,6 +156,9 @@ back, `uninstall` removes both.
 | `dji-offload mark-backup PATH` / `unmark-backup PATH` | Backup mode: sweep the Mac onto this drive whenever it is plugged in |
 | `dji-offload backup [--to PATH] [--dry-run]` | Run a backup sweep now |
 | `dji-offload wipe [--yes]` | Delete files from the drone that are verified on every destination |
+| `dji-offload logs run` | Pull from the controller if attached, import, decode, match to flights, rebuild `flights.csv` |
+| `dji-offload logs pull` / `import [DIR]` / `decode` / `match` / `export` / `status` | The same steps one at a time |
+| `dji-offload logs set-key` | Store the DJI app key in the Keychain (reads stdin) |
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
 | `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |

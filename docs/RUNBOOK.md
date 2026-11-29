@@ -293,6 +293,75 @@ prefix.
 
 Nothing in the report or its metadata names the aircraft or camera.
 
+### Flight logs (`dji-offload logs`)
+The RC 2 records every flight in a `FlightRecord_YYYY-MM-DD_[HH-MM-SS].txt`
+file (older app versions: `DJIFlightRecord_...`). Version 14 logs are
+encrypted; decoding uses the `dji-log-parser` library (pinned in Cargo.toml).
+
+| Step | Command | What it does |
+| --- | --- | --- |
+| pull | `logs pull` | Lists the controller with the libmtp tools and downloads only logs not already archived |
+| import | `logs import [DIR]` | Registers logs by BLAKE3 hash and copies them into the archive and onto marked drives |
+| decode | `logs decode` | Fetches keychains (once per log), writes a 10 Hz CSV and a summary |
+| match | `logs match` | Matches each log to a flight and rebuilds `flights.csv` |
+| all | `logs run` | All of the above; a missing controller is not an error |
+
+**Pulling over USB (read-only).** Needs `brew install libmtp`. Plug in the
+RC 2, unlock it, and pick file transfer (MTP) on its USB prompt. Close OpenMTP
+and Android File Transfer first: only one program can talk to the controller.
+The tool runs `mtp-detect` (is a device there?), `mtp-folders` (find the
+`FlightRecord` folders), `mtp-files` (list files with their folder and size)
+and `mtp-getfile ID PATH` for each new log, then imports them. A download is
+kept only if its size matches the listing. Without libmtp, or without a
+controller, `logs pull` says so and `logs run` carries on. The manual route:
+copy the files off with OpenMTP into `~/Drone/flight-logs/FlightRecord/` and run
+`dji-offload logs import`.
+
+**Where files go** (under the main destination, `~/Drone` by default):
+
+- `flight-logs/FlightRecord/`: the archived log files (and the same folder under
+  `<drive>/Drone/flight-logs/` on each mounted marked drive; a drive plugged in
+  later catches up on the next import or run).
+- `flight-logs/keychains/<hash>.json`: the cached decryption keychains
+  (mode 600, also mirrored to marked drives). With these, a log decodes offline
+  and a revoked key cannot strand old logs.
+- `flight-logs/decoded/<name>.csv`: per-log telemetry at about 10 Hz
+  (time, position, height, speed, battery, photo/video/warning/RTH flags; no
+  serial numbers).
+- `flights.csv`: one row per flight with the matched log's start/end (local and
+  UTC), minutes, distance, max height, max speed, max distance from home, home
+  point, battery start/end % and serial, app version, aircraft model, warning
+  and RTH counts, photo/video counts from the log, parcel, client and folder.
+  Logs that match no flight get their own row (`match` = `log-only`) with the
+  parcel at the track centre. Rebuilt by `logs run`, `logs match`, `logs export`
+  and after every offload (a silent no-op until a log has been decoded).
+
+**The DJI app key.** Decoding needs a developer key from developer.dji.com
+(CREATE APP, type Open API). Store it once with `dji-offload logs set-key`; the
+key is read from stdin (never an argument) and kept in the macOS Keychain as a
+generic password, service `dji-log-parser-api-key`. `DJI_API_KEY` in the
+environment also works and wins. The key is never printed or written to a log.
+Note that the `security` tool receives it as its `-w` value, so it is briefly
+visible in the process list on a shared machine.
+
+**Matching.** Log times are UTC; flights are local camera time. The offset comes
+from `set log-utc-offset MINUTES` (default -420, Arizona has no daylight
+saving), because DJI logs carry no time zone. A log matches a flight when their
+time ranges overlap, with 2 minutes of slack. If several flights qualify, the one
+whose centre is nearest the log's home point wins, else the larger overlap.
+`logs status` shows counts and whether the key and tools are present.
+
+**Photo and video counts** come from camera state changes in the log (a photo
+is counted each time the photo flag turns on), not from the parser's own photo
+count, which over-counts.
+
+**Privacy.** The only network call is the keychain request in `decode`; it sends
+the log's encrypted key blocks and your app key to DJI, nothing else. Logs,
+keychains, home points and the aircraft serial (kept only in the ledger, never
+in a CSV) stay on your machines and marked drives. Do not commit or share
+`flight-logs/`: logs contain exact take-off locations. Test fixtures in this
+repository are synthetic.
+
 ### Spreadsheets
 Rebuilt from the ledger after every offload and tag, so they always match:
 - `flight-log.csv`: date, flight, start, end, minutes (first to last file),
@@ -306,7 +375,7 @@ Rebuilt from the ledger after every offload and tag, so they always match:
 | Path | What |
 | --- | --- |
 | `~/Library/Application Support/dji-offload/config.toml` | Settings (below) |
-| `…/dji-offload/ledger.db` | Copied files, flights, file → flight map |
+| `…/dji-offload/ledger.db` | Copied files, flights, file → flight map, flight logs (`flight_logs`, `log_summary`, `log_match`) |
 | `…/dji-offload/parcels.db` | Offline parcels, city limits and public-land layers (≈ 50–100 MB) |
 | `…/dji-offload/bin/dji-offload` | Binary used by the agent |
 | `~/Library/LaunchAgents/io.github.rafe-walker.dji-offload.plist` | Auto-run agent |
