@@ -37,7 +37,8 @@ use wry::{WebView, WebViewBuilder};
 
 use crate::config::{self, Brand, Config, state_dir};
 use crate::events::{Event, FlightInfo, JobChoice, Ui, WipeAnswer};
-use crate::{backup, detect, editcopy, geo, ledger, logs, macos, pipeline, term_ui};
+use crate::menu_ids::{self as mid, WIPE_MODES};
+use crate::{backup, detect, editcopy, geo, help, ledger, logs, macos, pipeline, term_ui};
 use feed::{Ask, GuiUi, Msg, Stamped};
 
 const CSS: &str = include_str!("../../assets/ui/ui.css");
@@ -53,6 +54,8 @@ const AMBER: icon::Rgb = [224, 163, 58];
 enum View {
     Panel,
     Map,
+    Help,
+    About,
 }
 
 /// A mounted volume, as the watcher saw it.
@@ -92,6 +95,8 @@ enum Ipc {
     OpenFolder,
     ShowPanel,
     ShowMap,
+    /// Open one of the fixed About-window links, by key.
+    Link { which: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,7 +209,6 @@ struct Menus {
     login: CheckMenuItem,
 }
 
-const WIPE_MODES: [&str; 3] = ["never", "ask", "always"];
 
 struct App {
     proxy: EventLoopProxy<UserEvent>,
@@ -216,6 +220,8 @@ struct App {
     pending_jobs: Option<(usize, Sender<Vec<Option<JobChoice>>>)>,
     panel: Option<Web>,
     map: Option<Web>,
+    help: Option<Web>,
+    about: Option<Web>,
     busy: Option<Busy>,
     /// A flight-log pull is running (it runs beside an offload, so not in `busy`).
     logs_busy: bool,
@@ -267,6 +273,8 @@ pub fn run(demo: bool) -> Result<()> {
         pending_jobs: None,
         panel: None,
         map: None,
+        help: None,
+        about: None,
         busy: None,
         logs_busy: false,
         handled: BTreeSet::new(),
@@ -290,6 +298,10 @@ pub fn run(demo: bool) -> Result<()> {
                     app.map = None;
                 } else if app.panel.as_ref().is_some_and(|w| w.window.id() == window_id) {
                     app.close_panel();
+                } else if app.help.as_ref().is_some_and(|w| w.window.id() == window_id) {
+                    app.help = None;
+                } else if app.about.as_ref().is_some_and(|w| w.window.id() == window_id) {
+                    app.about = None;
                 }
             }
             _ => {}
@@ -393,6 +405,8 @@ fn page(view: View, brand: &Brand) -> String {
     let tpl = match view {
         View::Panel => PANEL_HTML,
         View::Map => MAP_HTML,
+        View::Help => return help::help_page(&brand_css(brand)),
+        View::About => return help::about_page(&brand_css(brand)),
     };
     tpl.replace("/*CSS*/", CSS).replace("/*BRAND*/", &brand_css(brand)).replace("/*UIJS*/", UI_JS)
 }
@@ -449,30 +463,32 @@ impl App {
     fn build_menu(&self) -> Result<Menus> {
         let cfg = Config::load().unwrap_or_default();
         let menu = Menu::new();
-        let status = MenuItem::with_id("status", "Watching for the drone", false, None);
-        let show_panel = MenuItem::with_id("show_panel", "Show panel", true, None);
-        let show_map = MenuItem::with_id("show_map", "Show live map…", true, None);
-        let open_folder = MenuItem::with_id("open_folder", "Open Drone folder", true, None);
-        let backup_now = MenuItem::with_id("backup_now", "Back up now", true, None);
+        let status = MenuItem::with_id(mid::STATUS, "Watching for the drone", false, None);
+        let show_panel = MenuItem::with_id(mid::SHOW_PANEL, "Show panel", true, None);
+        let show_map = MenuItem::with_id(mid::SHOW_MAP, "Show live map…", true, None);
+        let open_folder = MenuItem::with_id(mid::OPEN_FOLDER, "Open Drone folder", true, None);
+        let backup_now = MenuItem::with_id(mid::BACKUP_NOW, "Back up now", true, None);
         let wipe_menu = Submenu::new("Clear drone after copy", true);
         let mode = cfg.wipe_after_offload.to_lowercase();
-        let wipe = [("Never", 0), ("Ask", 1), ("Always", 2)].map(|(label, i)| CheckMenuItem::with_id(format!("wipe:{}", WIPE_MODES[i]), label, true, mode == WIPE_MODES[i], None));
+        let wipe = [("Never", 0), ("Ask", 1), ("Always", 2)].map(|(label, i)| CheckMenuItem::with_id(format!("{}{}", mid::WIPE_PREFIX, WIPE_MODES[i]), label, true, mode == WIPE_MODES[i], None));
         wipe_menu.append_items(&[&wipe[0], &wipe[1], &wipe[2]])?;
-        let eject = CheckMenuItem::with_id("eject", "Eject when done", true, cfg.eject_when_done, None);
+        let eject = CheckMenuItem::with_id(mid::EJECT, "Eject when done", true, cfg.eject_when_done, None);
         let drives = Submenu::new("Backup drive", true);
-        let parcels = MenuItem::with_id("parcels", "Update parcel data", true, None);
+        let parcels = MenuItem::with_id(mid::PARCELS, "Update parcel data", true, None);
         let logs_menu = Submenu::new("Flight logs", true);
-        let logs_pull = MenuItem::with_id("logs_pull", "Pull from controller", true, None);
-        logs_menu.append_items(&[&logs_pull, &MenuItem::with_id("logs_csv", "Open flights.csv", true, None), &MenuItem::with_id("logs_dir", "Open log folder", true, None)])?;
-        let settings = MenuItem::with_id("settings", "Open settings file", true, None);
-        let login = CheckMenuItem::with_id("login", "Start at login", true, macos::menubar_installed(), None);
-        let quit = MenuItem::with_id("quit", "Quit", true, None);
+        let logs_pull = MenuItem::with_id(mid::LOGS_PULL, "Pull from controller", true, None);
+        logs_menu.append_items(&[&logs_pull, &MenuItem::with_id(mid::LOGS_CSV, "Open flights.csv", true, None), &MenuItem::with_id(mid::LOGS_DIR, "Open log folder", true, None)])?;
+        let settings = MenuItem::with_id(mid::SETTINGS, "Open settings file", true, None);
+        let login = CheckMenuItem::with_id(mid::LOGIN, "Start at login", true, macos::menubar_installed(), None);
+        let help_item = MenuItem::with_id(mid::HELP, "Help\u{2026}", true, None);
+        let about_item = MenuItem::with_id(mid::ABOUT, "About Drone Offload", true, None);
+        let quit = MenuItem::with_id(mid::QUIT, "Quit", true, None);
         let sep = PredefinedMenuItem::separator;
         menu.append_items(&[&status, &sep(), &show_panel, &show_map, &open_folder, &backup_now, &logs_menu, &sep(), &wipe_menu, &eject, &drives, &sep(), &parcels, &settings, &login])?;
         if self.demo {
-            menu.append_items(&[&sep(), &MenuItem::with_id("demo", "Play the demo again", true, None)])?;
+            menu.append_items(&[&sep(), &MenuItem::with_id(mid::DEMO, "Play the demo again", true, None)])?;
         }
-        menu.append_items(&[&sep(), &quit])?;
+        menu.append_items(&[&sep(), &help_item, &about_item, &sep(), &quit])?;
         Ok(Menus { menu, status, flights: Vec::new(), backup_now, wipe, eject, drives, drive_items: Vec::new(), parcels, logs_pull, login })
     }
 
@@ -669,6 +685,8 @@ impl App {
         let slot = match view {
             View::Panel => &mut self.panel,
             View::Map => &mut self.map,
+            View::Help => &mut self.help,
+            View::About => &mut self.about,
         };
         if slot.is_none() {
             match make_web(view, target, &self.brand, &self.proxy) {
@@ -681,9 +699,18 @@ impl App {
         }
         if let Some(w) = slot {
             w.window.set_visible(true);
-            if focus || view == View::Map {
+            if focus || view != View::Panel {
                 w.window.set_focus();
             }
+        }
+    }
+
+    fn slot(&mut self, view: View) -> &mut Option<Web> {
+        match view {
+            View::Panel => &mut self.panel,
+            View::Map => &mut self.map,
+            View::Help => &mut self.help,
+            View::About => &mut self.about,
         }
     }
 
@@ -706,21 +733,20 @@ impl App {
             Ipc::Ready => {
                 let opts = serde_json::json!({ "brand": self.brand.name });
                 let history = serde_json::to_string(&self.history).unwrap_or_else(|_| "[]".into());
-                let slot = match view {
-                    View::Panel => &mut self.panel,
-                    View::Map => &mut self.map,
-                };
-                if let Some(w) = slot {
+                if let Some(w) = self.slot(view) {
                     w.ready = true;
-                    let _ = w.view.evaluate_script(&format!("dj.init({opts}, {history})"));
+                    // Help and About are static pages: nothing to replay.
+                    if matches!(view, View::Panel | View::Map) {
+                        let _ = w.view.evaluate_script(&format!("dj.init({opts}, {history})"));
+                    }
                 }
             }
             Ipc::Close => match view {
                 View::Panel => self.close_panel(),
-                View::Map => self.map = None,
+                View::Map | View::Help | View::About => *self.slot(view) = None,
             },
             Ipc::Drag => {
-                if let Some(w) = if view == View::Panel { &self.panel } else { &self.map } {
+                if let Some(w) = self.slot(view).as_ref() {
                     let _ = w.window.drag_window();
                 }
             }
@@ -729,6 +755,14 @@ impl App {
             Ipc::OpenFolder => open(&self.run_folder()),
             Ipc::ShowPanel => self.show(View::Panel, target, true),
             Ipc::ShowMap => self.show(View::Map, target, true),
+            // Only the fixed addresses of the About window, never one the page supplies.
+            Ipc::Link { which } => {
+                if view == View::About
+                    && let Some(url) = help::link_url(&which)
+                {
+                    open(Path::new(url));
+                }
+            }
         }
     }
 
@@ -780,9 +814,11 @@ impl App {
             }
         };
         match id {
-            "show_panel" => self.show(View::Panel, target, true),
-            "show_map" => self.show(View::Map, target, true),
-            "open_folder" => {
+            mid::SHOW_PANEL => self.show(View::Panel, target, true),
+            mid::SHOW_MAP => self.show(View::Map, target, true),
+            mid::HELP => self.show(View::Help, target, true),
+            mid::ABOUT => self.show(View::About, target, true),
+            mid::OPEN_FOLDER => {
                 let root = Config::load().map(|c| c.destination).unwrap_or_default();
                 if root.is_dir() {
                     open(&root);
@@ -790,37 +826,37 @@ impl App {
                     macos::notify("Drone offload", &format!("{} does not exist yet; it is made at the first offload.", root.display()));
                 }
             }
-            "backup_now" => self.backup_now(),
-            "logs_pull" => self.pull_logs(),
-            "logs_csv" => open_if_there(&logs_paths(|c| c.destination.join("flights.csv")), "flights.csv", "It is made once flight logs are decoded (Pull from controller)."),
-            "logs_dir" => open_if_there(&logs_paths(|c| logs::Paths::from_config(c).root), "The log folder", "It is made at the first pull."),
-            "eject" => notify_err(
+            mid::BACKUP_NOW => self.backup_now(),
+            mid::LOGS_PULL => self.pull_logs(),
+            mid::LOGS_CSV => open_if_there(&logs_paths(|c| c.destination.join("flights.csv")), "flights.csv", "It is made once flight logs are decoded (Pull from controller)."),
+            mid::LOGS_DIR => open_if_there(&logs_paths(|c| logs::Paths::from_config(c).root), "The log folder", "It is made at the first pull."),
+            mid::EJECT => notify_err(
                 "Eject when done",
                 Config::load().and_then(|mut c| {
                     let on = !c.eject_when_done;
                     c.set("eject", if on { "on" } else { "off" }).map(drop)
                 }),
             ),
-            "parcels" => self.update_parcels(),
-            "settings" => {
+            mid::PARCELS => self.update_parcels(),
+            mid::SETTINGS => {
                 if let Ok(p) = config::config_path() {
                     let _ = Config::load(); // writes the file if it is missing
                     let _ = Command::new("open").arg("-t").arg(p).spawn();
                 }
             }
-            "login" => self.toggle_login(),
-            "demo" => {
+            mid::LOGIN => self.toggle_login(),
+            mid::DEMO => {
                 if self.busy.is_none() {
                     self.start_offload(target);
                 }
             }
-            "quit" => {
+            mid::QUIT => {
                 self.answer_wipe(WipeAnswer::Keep);
                 self.answer_jobs(Vec::new());
                 self.quit = true;
             }
             _ => {
-                if let Some(mode) = id.strip_prefix("wipe:") {
+                if let Some(mode) = id.strip_prefix(mid::WIPE_PREFIX) {
                     notify_err("Clear drone after copy", Config::load().and_then(|mut c| c.set("wipe", mode).map(drop)));
                 } else if let Some((action, path)) = id.split_once('\t') {
                     self.drive_action(action, Path::new(path));
@@ -835,10 +871,10 @@ impl App {
     fn drive_action(&mut self, action: &str, path: &Path) {
         let Some(v) = self.volumes.iter().find(|v| v.path == path && !v.source).cloned() else { return };
         let r = match action {
-            "mirror" if v.mirror => detect::unmark_destination(&v.path).map(|_| format!("Offloads are no longer copied to {}.", v.name)),
-            "mirror" => detect::mark_destination(&v.path).map(|_| format!("Every offload is now also copied to {} and checked there before the drone is cleared.", v.name)),
-            "sweep" if v.backup => backup::unmark(&v.path).map(|_| format!("Backup sweeps no longer go to {}.", v.name)),
-            "sweep" => backup::mark(&v.path).map(|_| {
+            mid::MIRROR if v.mirror => detect::unmark_destination(&v.path).map(|_| format!("Offloads are no longer copied to {}.", v.name)),
+            mid::MIRROR => detect::mark_destination(&v.path).map(|_| format!("Every offload is now also copied to {} and checked there before the drone is cleared.", v.name)),
+            mid::SWEEP if v.backup => backup::unmark(&v.path).map(|_| format!("Backup sweeps no longer go to {}.", v.name)),
+            mid::SWEEP => backup::mark(&v.path).map(|_| {
                 // Marking is not plugging in: no sweep starts by itself now.
                 if let Some(s) = &mut self.seen_backups {
                     s.insert(v.path.clone());
@@ -998,8 +1034,8 @@ impl App {
         for v in drives {
             let p = v.path.display();
             let sub = Submenu::new(&v.name, true);
-            let mirror = CheckMenuItem::with_id(format!("mirror\t{p}"), "Copy every offload here", true, v.mirror, None);
-            let sweep = CheckMenuItem::with_id(format!("sweep\t{p}"), "Back up all drone files here", !v.mirror, v.backup, None);
+            let mirror = CheckMenuItem::with_id(format!("{}\t{p}", mid::MIRROR), "Copy every offload here", true, v.mirror, None);
+            let sweep = CheckMenuItem::with_id(format!("{}\t{p}", mid::SWEEP), "Back up all drone files here", !v.mirror, v.backup, None);
             let _ = sub.append_items(&[&mirror, &sweep]);
             let _ = m.drives.append(&sub);
             m.drive_items.push(sub);
@@ -1098,6 +1134,8 @@ fn make_web(view: View, target: &EventLoopWindowTarget<UserEvent>, brand: &Brand
                 .with_always_on_top(true)
                 .with_visible_on_all_workspaces(true)
         }
+        View::Help => wb.with_title("Drone Offload Help").with_inner_size(LogicalSize::new(980.0, 700.0)).with_min_inner_size(LogicalSize::new(720.0, 480.0)),
+        View::About => wb.with_title("About Drone Offload").with_inner_size(LogicalSize::new(440.0, 640.0)).with_resizable(false),
         View::Map => wb.with_title("Live map").with_inner_size(LogicalSize::new(1280.0, 800.0)).with_min_inner_size(LogicalSize::new(900.0, 600.0)),
     };
     let window = wb.build(target)?;

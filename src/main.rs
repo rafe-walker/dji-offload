@@ -14,6 +14,7 @@ mod flights;
 mod geo;
 #[cfg(target_os = "macos")]
 mod gui;
+mod help;
 mod imaging;
 mod jobs;
 mod kml;
@@ -22,6 +23,7 @@ mod ledger;
 mod logs;
 mod macos;
 mod media;
+mod menu_ids;
 mod naming;
 mod offload;
 mod outputs;
@@ -226,6 +228,13 @@ enum Cmd {
     },
     /// Show settings, destinations and parcel database age.
     Status,
+    /// List the built-in help topics (one plain-language page per feature).
+    HelpTopics,
+    /// Print a help page in the terminal: `how offload`, `how clear-drone`.
+    How {
+        /// A topic from `help-topics` (a part of the name is enough).
+        topic: String,
+    },
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
     /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
     /// `set destination /Volumes/T7/Drone`.
@@ -582,6 +591,14 @@ fn main() -> Result<()> {
         Cmd::EditCopies { flight, force } => editcopy::run_cmd(&Config::load()?, flight, force),
         Cmd::Set { key, value } => {
             println!("{}", Config::load()?.set(&key, &value)?);
+            Ok(())
+        }
+        Cmd::HelpTopics => {
+            print!("{}", help::topics_text());
+            Ok(())
+        }
+        Cmd::How { topic } => {
+            print!("{}", help::how_text(&topic)?);
             Ok(())
         }
         Cmd::Status => {

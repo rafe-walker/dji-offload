@@ -1,0 +1,42 @@
+---
+id: settings
+title: Settings
+group: App and settings
+order: 610
+commands: [set]
+menu: [settings]
+---
+# Settings
+
+Settings are the app's **preference switches**. Most of them can be changed with one short command, no editing needed.
+
+## How to do it
+
+```
+dji-offload set wipe ask
+dji-offload set eject off
+dji-offload set gap 10
+dji-offload set destination /Volumes/Example/Drone
+```
+
+The common ones:
+
+- `wipe` (never, ask, always): clear the drone after a copy.
+- `eject` (on, off): eject when done.
+- `gap` (minutes) and `split-distance` (metres): where flights are split.
+- `low-space` (GB): warn when a drive gets this low.
+- `parcels`, `overlay`, `checks`, `rename`, `edit-copies` (on, off).
+- `ask-job` (ask, never), `watermark`, `report-photos`, `brand-*`.
+- `rc-cache-warn` (GB), `dlogm-lut`, `log-utc-offset`, `destination`.
+
+In the menu, **Open settings file** opens the full file in a text editor.
+
+## What you'll see
+
+A one-line confirmation of the new value. The file is `config.toml` in `~/Library/Application Support/dji-offload`.
+
+## If something goes wrong
+
+- **It says the setting is unknown.** The message lists the valid names. Check the spelling.
+- **It says to use on or off.** That setting only takes on or off.
+- **A bad edit in the file.** Fix the line it names, or delete the file; a fresh one is written next time.

@@ -191,6 +191,15 @@ Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.
 How it works, operations and troubleshooting: [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
+## Help
+
+Every feature has a short, plain-language how-to page in [docs/help](docs/help):
+what it is (with an everyday comparison), how to do it, what you will see, and
+what to try if something goes wrong. The same pages are built into the program:
+`dji-offload help-topics` lists them, `dji-offload how offload` prints one, and
+the menu-bar app's **Help...** opens a searchable window. **About Drone
+Offload** in the same menu shows the version and licences.
+
 ## Data sources
 
 - Parcels: Cochise County Assessor, `Cad_Parcel_TaxInfo` public feature
