@@ -61,7 +61,7 @@ impl Place {
 /// Cochise APNs come back as `99912345A`; the county writes them `999-12-345A`.
 pub fn format_apn(raw: &str) -> String {
     let s = raw.trim();
-    if s.len() < 6 || !s[..5].chars().all(|c| c.is_ascii_digit()) {
+    if s.len() < 6 || !s.get(..5).is_some_and(|h| h.chars().all(|c| c.is_ascii_digit())) {
         return s.to_string();
     }
     format!("{}-{}-{}", &s[..3], &s[3..5], &s[5..])
@@ -125,21 +125,25 @@ pub(crate) fn encode(rings: &[Ring]) -> Vec<u8> {
     b
 }
 
+/// Rings back from [`encode`]. A truncated or corrupt blob gives the rings
+/// that were complete, never a panic or a huge allocation.
 pub(crate) fn decode(b: &[u8]) -> Vec<Ring> {
-    let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
-    let f64_at = |i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+    let u32_at = |i: usize| Some(u32::from_le_bytes(b.get(i..i.checked_add(4)?)?.try_into().ok()?) as usize);
+    let f64_at = |i: usize| Some(f64::from_le_bytes(b.get(i..i.checked_add(8)?)?.try_into().ok()?));
     let mut out = Vec::new();
-    if b.len() < 4 {
-        return out;
-    }
-    let n = u32_at(0);
+    let Some(n) = u32_at(0) else { return out };
     let mut i = 4;
     for _ in 0..n {
-        let m = u32_at(i);
+        let Some(m) = u32_at(i) else { break };
         i += 4;
+        // Each point is 16 bytes: a count bigger than what is left is corrupt.
+        if m > (b.len() - i) / 16 {
+            break;
+        }
         let mut r = Vec::with_capacity(m);
         for _ in 0..m {
-            r.push((f64_at(i), f64_at(i + 8)));
+            let (Some(x), Some(y)) = (f64_at(i), f64_at(i + 8)) else { return out };
+            r.push((x, y));
             i += 16;
         }
         out.push(r);

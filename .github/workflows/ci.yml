@@ -86,3 +86,112 @@ jobs:
         run: |
           gh release upload "$GITHUB_REF_NAME" --clobber \
             dji-offload-macos-universal.tar.gz dji-offload-macos-universal.tar.gz.sha256
+
+  # The menu-bar app's panels are HTML and JavaScript (assets/ui). These tests
+  # load each page in jsdom, feed it the same messages the Rust side sends
+  # and check what shows. They also guard the strict CSP and the rule that
+  # event text is only ever set as text, never as HTML.
+  ui-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tests/ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tests/ui/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  # Line coverage of the Rust tests. Written to the job summary and kept as an
+  # lcov artifact; no outside service, no token.
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg)
+      - name: Run the tests with coverage
+        run: cargo llvm-cov --locked --no-report
+      - name: Write lcov and summary
+        run: |
+          ignore='(^|/)(proptests|testutil)\.rs$'
+          cargo llvm-cov report --locked --lcov --output-path lcov.info --ignore-filename-regex "$ignore"
+          cargo llvm-cov report --locked --summary-only --ignore-filename-regex "$ignore" | tee summary.txt
+          {
+            echo "## Test coverage"
+            echo
+            echo '```'
+            cat summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcov
+          path: lcov.info
+          if-no-files-found: error
+
+  # The real binary on a real Mac: the full test suite with real ffmpeg and
+  # exiftool (see, stills and editcopy tests run their tools instead of
+  # skipping), then a smoke run against a fake drone, then the .app bundle is
+  # built, signed and checked with codesign (a macOS-only test in bundle.rs).
+  e2e-macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: brew-ffmpeg-exiftool-${{ runner.arch }}-v1
+          restore-keys: brew-ffmpeg-exiftool-${{ runner.arch }}-
+      - name: Install ffmpeg and exiftool
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: |
+          brew install ffmpeg exiftool
+          ffmpeg -version | head -1
+          exiftool -ver
+      - run: cargo build --locked --release
+      - name: Full test suite (real ffmpeg, signed bundle)
+        run: cargo test --locked
+      - name: Smoke test with a fake drone
+        env:
+          BIN: target/release/dji-offload
+        run: tests/e2e/smoke.sh
+      - name: The release binary is a real Mach-O and runs
+        run: |
+          file target/release/dji-offload
+          target/release/dji-offload --version
+
+  # The crate must build with the Rust version Cargo.toml promises. The job
+  # reads `rust-version` from Cargo.toml, so bumping it there moves the check.
+  msrv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read rust-version
+        id: msrv
+        run: |
+          v="$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' Cargo.toml | head -1)"
+          test -n "$v" || { echo "Cargo.toml has no rust-version"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Minimum supported Rust: $v" >> "$GITHUB_STEP_SUMMARY"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - run: rustc --version
+      - run: cargo build --locked
+      - run: cargo test --locked --no-run

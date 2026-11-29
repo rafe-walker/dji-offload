@@ -53,16 +53,15 @@ fn children(buf: &[u8]) -> Vec<(&[u8], &[u8])> {
         let (hdr, len) = match size {
             0 => (8, buf.len() - at),
             1 => match be64(buf, at + 8) {
-                Some(l) => (16, l as usize),
+                Some(l) => (16, usize::try_from(l).unwrap_or(usize::MAX)),
                 None => break,
             },
             n => (8, n as usize),
         };
-        if len < hdr || at + len > buf.len() {
-            break;
-        }
-        out.push((kind, &buf[at + hdr..at + len]));
-        at += len;
+        // `len` comes from the file: a lying 64-bit size must not wrap around.
+        let Some(end) = at.checked_add(len).filter(|&e| len >= hdr && e <= buf.len()) else { break };
+        out.push((kind, &buf[at + hdr..end]));
+        at = end;
     }
     out
 }
@@ -187,7 +186,7 @@ fn srt_time(s: &str) -> Option<u64> {
     let s = s.trim().replace(',', ".");
     let mut it = s.split(':');
     let (h, m, sec) = (it.next()?.parse::<u64>().ok()?, it.next()?.parse::<u64>().ok()?, it.next()?.parse::<f64>().ok()?);
-    Some(h * 3_600_000 + m * 60_000 + (sec * 1000.0).round() as u64)
+    Some(h.saturating_mul(3_600_000).saturating_add(m.saturating_mul(60_000)).saturating_add((sec * 1000.0).round() as u64))
 }
 
 /// One subtitle block of a `.SRT`: a video frame (or a few) with its telemetry.

@@ -207,3 +207,28 @@ mod tests {
         assert!(remove(&[apps]).unwrap().is_empty());
     }
 }
+
+/// The real thing, on a real Mac: build the bundle around a real executable,
+/// sign it and let `codesign` verify it (CI's `e2e-macos` job runs this).
+#[cfg(all(test, target_os = "macos"))]
+mod macos_signing_tests {
+    use super::*;
+
+    #[test]
+    fn a_built_bundle_signs_and_verifies() {
+        let d = tempfile::tempdir().unwrap();
+        let apps = d.path().join("Applications");
+        fs::create_dir_all(&apps).unwrap();
+        let me = std::env::current_exe().unwrap();
+        let app = create(&me, &apps, env!("CARGO_PKG_VERSION"), None).unwrap();
+        sign(&app).expect("ad-hoc signing works on macOS");
+        let out = Command::new("codesign").args(["--verify", "--deep", "--strict", "--verbose=2"]).arg(&app).output().unwrap();
+        assert!(out.status.success(), "codesign --verify failed: {}", String::from_utf8_lossy(&out.stderr));
+        // Signing again (an upgrade over an existing bundle) still verifies.
+        sign(&app).unwrap();
+        assert!(Command::new("codesign").args(["--verify", "--deep", "--strict"]).arg(&app).status().unwrap().success());
+        let info = Command::new("codesign").args(["-dv"]).arg(&app).output().unwrap();
+        let text = String::from_utf8_lossy(&info.stderr).to_string();
+        assert!(text.contains("Identifier="), "{text}");
+    }
+}
