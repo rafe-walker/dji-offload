@@ -39,6 +39,8 @@ mod pointing;
 mod records;
 mod report;
 mod report_pdf;
+mod see;
+mod shots;
 mod space;
 mod stills;
 mod target;
@@ -230,6 +232,85 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Cut a flight's clips into shots from the telemetry alone (orbit,
+    /// reveal, pull-back, top-down, pan, hover, transit, climb, take-off and
+    /// landing), each with height, speed, smoothness, sun and light, and how
+    /// much shows the target. Saved in the flight's .dji-offload/shots.json:
+    /// `shots ~/Drone/2026-11-28/Flight-1_1541`.
+    Shots {
+        /// The flight folder (or just its name, e.g. Flight-1_1541).
+        folder: PathBuf,
+        /// Print the whole index as JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Don't read any frames (no sharpness; faster).
+        #[arg(long)]
+        no_frames: bool,
+    },
+    /// Search a flight's shots, in words or with options:
+    /// `find Flight-1_1541 "smoothest backlit reveal toward the house after 4pm"`,
+    /// `find Flight-1_1541 --move reveal --light golden --smooth 0.7 --target --top 3`.
+    Find {
+        /// The flight folder (or just its name).
+        folder: PathBuf,
+        /// What to look for, in plain words.
+        query: Vec<String>,
+        /// Camera moves, comma-separated (orbit, reveal, pull-back, top-down, pan, hover, transit, climb, descend, takeoff, landing).
+        #[arg(long = "move", value_delimiter = ',')]
+        moves: Vec<String>,
+        /// Light: golden, blue, daylight, harsh, night (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        light: Vec<String>,
+        /// Sun direction: backlit, side-lit, front-lit (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        lit: Vec<String>,
+        /// Smoothness at least this (0 to 1).
+        #[arg(long)]
+        smooth: Option<f64>,
+        /// Shows the target (the picked building, else the parcel centre) for at least half the shot.
+        #[arg(long)]
+        target: bool,
+        /// Looks at the main parcel for at least half the shot.
+        #[arg(long)]
+        parcel: bool,
+        /// At least this many seconds long.
+        #[arg(long)]
+        min_secs: Option<f64>,
+        /// Starts at or after this time of day (4pm, 16:30).
+        #[arg(long)]
+        after: Option<String>,
+        /// Starts before this time of day.
+        #[arg(long)]
+        before: Option<String>,
+        /// Order: best, smooth, target, sharp, long or time.
+        #[arg(long)]
+        sort: Option<String>,
+        /// Show only the first N.
+        #[arg(long)]
+        top: Option<usize>,
+        /// Print the matching shots as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Index the flight again even if shots.json is up to date.
+        #[arg(long)]
+        rebuild: bool,
+    },
+    /// One dense picture of a clip: a contact sheet of 24 frames picked
+    /// where the shot or the view changes, captioned with height, speed,
+    /// heading, gimbal and sharpness, over strips of speed, gimbal, jitter,
+    /// on-parcel and the shots. For a flight folder: one per clip plus an
+    /// overview with one row per clip. Needs ffmpeg for the frames:
+    /// `see DJI_0042_D.MP4`, `see ~/Drone/2026-11-28/Flight-1_1541`.
+    See {
+        /// A clip, or a flight folder (or just its name).
+        target: PathBuf,
+        /// Where to write the picture (.jpg or .png); a .see.json goes beside it.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Don't read any frames (telemetry strips only).
+        #[arg(long)]
+        no_frames: bool,
+    },
     /// Show settings, destinations and parcel database age.
     Status,
     /// List the built-in help topics (one plain-language page per feature).
@@ -301,6 +382,68 @@ fn photo_names(dir: &std::path::Path, photos: &[PathBuf], wanted: &[String]) -> 
         }
     }
     Ok(out)
+}
+
+/// What indexing a flight's shots needs: its folder, parcel, target, logs, tools.
+struct ShotEnv {
+    dir: PathBuf,
+    site: Option<naming::Site>,
+    choices: target::Choices,
+    logs: Option<pointing::LogLookup>,
+    ffmpeg: Option<PathBuf>,
+    lut: Option<PathBuf>,
+    offset: i32,
+}
+
+impl ShotEnv {
+    /// For a flight folder (a path, or a name the ledger knows).
+    fn new(cfg: &Config, folder: &std::path::Path) -> Result<ShotEnv> {
+        let found = ledger::Ledger::open(&state_dir()?.join("ledger.db")).ok().and_then(|l| find_flight(cfg, &l, folder).ok());
+        let (dir, rings) = match found {
+            Some((_, place, dir)) => {
+                let rings = open_lookup(cfg).and_then(|lk| lk.geometry(&place.main()?.apn).ok().flatten());
+                (dir, rings)
+            }
+            None if folder.is_dir() => (folder.to_path_buf(), None),
+            None => bail!("{} is not a flight folder (and no flight by that name is in the ledger)", folder.display()),
+        };
+        let logs = pointing::LogLookup::open(&logs::Paths::from_config(cfg).decoded_dir(), cfg.log_utc_offset_minutes);
+        Ok(ShotEnv {
+            site: rings.as_deref().and_then(naming::Site::new),
+            choices: target::Choices::load(&dir).unwrap_or_default(),
+            dir,
+            logs: (!logs.is_empty()).then_some(logs),
+            ffmpeg: stills::find_tool("ffmpeg"),
+            lut: (!cfg.dlogm_lut.is_empty()).then(|| PathBuf::from(&cfg.dlogm_lut)),
+            offset: cfg.log_utc_offset_minutes,
+        })
+    }
+
+    fn aim(&self) -> Option<target::Aim<'_>> {
+        target::Aim::for_flight(&self.choices, self.site.as_ref())
+    }
+
+    fn opts<'a>(&'a self, aim: Option<&'a target::Aim<'a>>, no_frames: bool) -> shots::IndexOpts<'a> {
+        let target_label = aim.map(|a| if a.explicit { format!("picked ({})", self.choices.label()) } else { "parcel centre".to_string() });
+        shots::IndexOpts {
+            logs: self.logs.as_ref(),
+            aim,
+            target_label,
+            utc_offset_min: self.offset,
+            ffmpeg: self.ffmpeg.clone(),
+            lut: self.lut.clone(),
+            no_frames,
+        }
+    }
+
+    fn notes(&self) {
+        if self.logs.is_none() {
+            eprintln!("note: no decoded flight logs, so camera pitch and heading may be missing (run `dji-offload logs run`)");
+        }
+        if self.site.is_none() && self.choices.target.is_none() {
+            eprintln!("note: no parcel or target for this flight, so on-target and on-parcel are left out");
+        }
+    }
 }
 
 fn build_ctx<'a>(
@@ -594,6 +737,81 @@ fn main() -> Result<()> {
         Cmd::Logs { cmd } => logs::run_cmd(cmd),
         Cmd::Stills { clip, at, out, lut } => stills::run(&stills::Opts { clip, at, out, lut }, &Config::load()?),
         Cmd::EditCopies { flight, force } => editcopy::run_cmd(&Config::load()?, flight, force),
+        Cmd::Shots { folder, json, no_frames } => {
+            let cfg = Config::load()?;
+            let env = ShotEnv::new(&cfg, &folder)?;
+            env.notes();
+            let aim = env.aim();
+            let idx = shots::index_flight(&env.dir, &env.opts(aim.as_ref(), no_frames), &|n| eprintln!("  {n}"));
+            let path = idx.save(&env.dir)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&idx)?);
+            } else {
+                println!("{}", shots::summary(&idx));
+                print!("{}", shots::table(&idx.shots().collect::<Vec<_>>()));
+                println!("Saved {}", path.display());
+            }
+            Ok(())
+        }
+        Cmd::Find { folder, query, moves, light, lit, smooth, target, parcel, min_secs, after, before, sort, top, json, rebuild } => {
+            use shots::find::{Filter, Sort, parse_clock, parse_query};
+            let mut f = Filter { smooth, target, parcel, min_secs, top, ..Default::default() };
+            for m in &moves {
+                let m = shots::Move::parse(m).with_context(|| format!("unknown move `{m}`"))?;
+                f.include_ground |= m.is_ground();
+                f.moves.push(m);
+            }
+            for l in &light {
+                f.light.push(shots::sun::Light::parse(l).with_context(|| format!("unknown light `{l}`; use golden, blue, daylight, harsh or night"))?);
+            }
+            for l in &lit {
+                f.lit.push(shots::sun::Lit::parse(l).with_context(|| format!("unknown sun direction `{l}`; use backlit, side-lit or front-lit"))?);
+            }
+            let clock = |s: &str| parse_clock(s).with_context(|| format!("`{s}` is not a time of day; use 4pm or 16:30"));
+            f.after = after.as_deref().map(clock).transpose()?;
+            f.before = before.as_deref().map(clock).transpose()?;
+            if let Some(s) = sort {
+                f.sort = Sort::parse(&s)?;
+            }
+            parse_query(&query.join(" "), &mut f)?;
+            let cfg = Config::load()?;
+            let env = ShotEnv::new(&cfg, &folder)?;
+            let clips = grab::find_clips(&env.dir);
+            let idx = match shots::ShotIndex::load(&env.dir).filter(|i| !rebuild && i.is_current(&clips)) {
+                Some(i) => i,
+                None => {
+                    eprintln!("Indexing the shots of {} first…", env.dir.display());
+                    env.notes();
+                    let aim = env.aim();
+                    let i = shots::index_flight(&env.dir, &env.opts(aim.as_ref(), false), &|n| eprintln!("  {n}"));
+                    i.save(&env.dir)?;
+                    i
+                }
+            };
+            let hits = f.apply(idx.shots());
+            if json {
+                println!("{}", serde_json::to_string_pretty(&hits)?);
+            } else if hits.is_empty() {
+                println!("No shots match. {}", shots::summary(&idx));
+            } else {
+                print!("{}", shots::table(&hits));
+                println!("Look closer: dji-offload see {}", shell_quote(&env.dir.join(&hits[0].clip)));
+            }
+            Ok(())
+        }
+        Cmd::See { target: what, out, no_frames } => {
+            let cfg = Config::load()?;
+            let flight = if what.is_file() { what.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")) } else { what.clone() };
+            let env = ShotEnv::new(&cfg, &flight)?;
+            env.notes();
+            let aim = env.aim();
+            let target = if what.is_file() { what.clone() } else { env.dir.clone() };
+            let o = see::Opts { target, out, index: env.opts(aim.as_ref(), no_frames) };
+            for p in see::run(&o, &|l| eprintln!("{l}"))? {
+                println!("{}", p.display());
+            }
+            Ok(())
+        }
         Cmd::Set { key, value } => {
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())

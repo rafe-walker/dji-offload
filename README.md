@@ -194,6 +194,9 @@ back, `uninstall` removes both.
 | `dji-offload logs set-key` | Store the DJI app key in the Keychain (reads stdin) |
 | `dji-offload edit-copies [FLIGHT] [--force]` | Make `Ready to edit/<clip>.mov` copies of D-Log M clips with DJI's LUT (for iMovie, which cannot apply a LUT). Needs ffmpeg and `set dlogm-lut`; runs by itself after each offload, in the background |
 | `dji-offload stills CLIP --at 0:12.4,1:03 [--out DIR] [--lut FILE]` | Pull full-resolution JPEG frames out of a video clip (needs `brew install ffmpeg`; `exiftool` adds GPS, time and heading). D-Log M clips get DJI's official LUT (`set dlogm-lut FILE`) |
+| `dji-offload shots FLIGHT [--json] [--no-frames]` | Cut every clip into shots from the telemetry alone (orbit, reveal, pull-back, top-down, pan, hover, transit, climb/descend, take-off/landing) with height, speed, smoothness, sun and light, target/parcel coverage and sharpness; saved to `.dji-offload/shots.json` |
+| `dji-offload find FLIGHT ["words"] [--move M] [--light L] [--lit L] [--smooth X] [--target] [--parcel] [--after T] [--before T] [--sort S] [--top N] [--json]` | Search the shot index, e.g. `find Flight-1_1541 "smoothest backlit reveal toward the house after 4pm"` |
+| `dji-offload see CLIP\|FLIGHT [--out FILE] [--no-frames]` | One dense 1600-px picture per clip: 24 frames picked where the shot or view changes, captioned with telemetry, over speed/gimbal/jitter/on-parcel/shot strips, plus a `.see.json`; for a flight, an overview with one row per clip (frames need ffmpeg) |
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
 | `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
 | `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |

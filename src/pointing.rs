@@ -44,6 +44,26 @@ struct LogSample {
     pitch: f64,
     gyaw: f64,
     heading: f64,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    height: Option<f64>,
+    speed: Option<f64>,
+}
+
+/// Everything the log knows at one instant (pointing plus where the
+/// aircraft was and how fast it flew). Optional columns are `None` in a
+/// log that lacks them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LogRow {
+    /// UTC unix seconds.
+    pub utc: f64,
+    pub pointing: Pointing,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    /// Height above take-off, metres.
+    pub height_m: Option<f64>,
+    /// Horizontal speed, m/s.
+    pub speed_ms: Option<f64>,
 }
 
 /// One decoded log's samples, in time order.
@@ -57,12 +77,25 @@ struct Cols {
     pitch: usize,
     gyaw: usize,
     heading: usize,
+    lat: Option<usize>,
+    lon: Option<usize>,
+    height: Option<usize>,
+    speed: Option<usize>,
 }
 
 fn columns(header: &str) -> Option<Cols> {
     let names: Vec<&str> = header.trim().split(',').collect();
     let at = |n: &str| names.iter().position(|c| *c == n);
-    Some(Cols { utc: at("utc")?, pitch: at("gimbal_pitch")?, gyaw: at("gimbal_yaw")?, heading: at("heading")? })
+    Some(Cols {
+        utc: at("utc")?,
+        pitch: at("gimbal_pitch")?,
+        gyaw: at("gimbal_yaw")?,
+        heading: at("heading")?,
+        lat: at("lat"),
+        lon: at("lon"),
+        height: at("height_m"),
+        speed: at("h_speed_ms"),
+    })
 }
 
 fn norm360(a: f64) -> f64 {
@@ -78,7 +111,41 @@ fn lerp_angle(a: f64, b: f64, w: f64) -> f64 {
 fn row(line: &str, c: &Cols) -> Option<LogSample> {
     let f: Vec<&str> = line.split(',').collect();
     let num = |i: usize| f.get(i)?.trim().parse::<f64>().ok().filter(|v| v.is_finite());
-    Some(LogSample { utc: num(c.utc)?, pitch: num(c.pitch)?, gyaw: norm360(num(c.gyaw)?), heading: norm360(num(c.heading)?) })
+    let opt = |i: Option<usize>| i.and_then(num);
+    let (lat, lon) = match (opt(c.lat), opt(c.lon)) {
+        (Some(la), Some(lo)) if crate::coverage::valid_fix(la, lo).is_some() => (Some(la), Some(lo)),
+        _ => (None, None),
+    };
+    Some(LogSample {
+        utc: num(c.utc)?,
+        pitch: num(c.pitch)?,
+        gyaw: norm360(num(c.gyaw)?),
+        heading: norm360(num(c.heading)?),
+        lat,
+        lon,
+        height: opt(c.height),
+        speed: opt(c.speed),
+    })
+}
+
+fn lerp_opt(a: Option<f64>, b: Option<f64>, w: f64) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a + (b - a) * w),
+        (a, b) => if w < 0.5 { a.or(b) } else { b.or(a) },
+    }
+}
+
+impl LogSample {
+    fn row(&self) -> LogRow {
+        LogRow {
+            utc: self.utc,
+            pointing: Pointing { gimbal_pitch: self.pitch, gimbal_yaw: self.gyaw, heading: self.heading },
+            lat: self.lat,
+            lon: self.lon,
+            height_m: self.height,
+            speed_ms: self.speed,
+        }
+    }
 }
 
 impl LogTrack {
@@ -103,20 +170,32 @@ impl LogTrack {
 
     /// Pointing at `utc` (unix seconds): interpolated between the two samples
     /// around it, or the nearest sample, and only when one is within 0.5 s.
+    #[cfg(test)]
     pub fn at(&self, utc: f64) -> Option<Pointing> {
+        self.row_at(utc).map(|r| r.pointing)
+    }
+
+    /// Everything the log has at `utc`, by the same rule as [`LogTrack::at`].
+    pub fn row_at(&self, utc: f64) -> Option<LogRow> {
         let s = &self.samples;
         let hi = s.partition_point(|x| x.utc <= utc);
         let prev = hi.checked_sub(1).map(|i| s[i]);
         let next = s.get(hi).copied();
         let near = |x: &LogSample| (x.utc - utc).abs() <= MAX_GAP_S;
-        let p = |x: &LogSample| Pointing { gimbal_pitch: x.pitch, gimbal_yaw: x.gyaw, heading: x.heading };
         match (prev, next) {
             (Some(a), Some(b)) if near(&a) && near(&b) && b.utc - a.utc <= MAX_BRACKET_S && b.utc > a.utc => {
                 let w = (utc - a.utc) / (b.utc - a.utc);
-                Some(Pointing {
-                    gimbal_pitch: a.pitch + (b.pitch - a.pitch) * w,
-                    gimbal_yaw: lerp_angle(a.gyaw, b.gyaw, w),
-                    heading: lerp_angle(a.heading, b.heading, w),
+                Some(LogRow {
+                    utc,
+                    pointing: Pointing {
+                        gimbal_pitch: a.pitch + (b.pitch - a.pitch) * w,
+                        gimbal_yaw: lerp_angle(a.gyaw, b.gyaw, w),
+                        heading: lerp_angle(a.heading, b.heading, w),
+                    },
+                    lat: lerp_opt(a.lat, b.lat, w),
+                    lon: lerp_opt(a.lon, b.lon, w),
+                    height_m: lerp_opt(a.height, b.height, w),
+                    speed_ms: lerp_opt(a.speed, b.speed, w),
                 })
             }
             (a, b) => {
@@ -125,7 +204,7 @@ impl LogTrack {
                     .flatten()
                     .filter(near)
                     .min_by(|x, y| (x.utc - utc).abs().total_cmp(&(y.utc - utc).abs()))?;
-                Some(p(&best))
+                Some(best.row())
             }
         }
     }
@@ -207,13 +286,23 @@ impl LogLookup {
 
     /// Pointing at a UTC instant (unix seconds).
     pub fn at_utc(&self, utc: f64) -> Option<Pointing> {
+        self.row_utc(utc).map(|r| r.pointing)
+    }
+
+    /// Everything the logs have at a UTC instant (unix seconds).
+    pub fn row_utc(&self, utc: f64) -> Option<LogRow> {
         self.entries
             .iter()
             .filter(|e| e.span.0 - MAX_GAP_S <= utc && utc <= e.span.1 + MAX_GAP_S)
             .find_map(|e| {
                 let track = e.track.get_or_init(|| fs::read_to_string(&e.path).ok().and_then(|t| LogTrack::from_csv(&t)));
-                track.as_ref()?.at(utc)
+                track.as_ref()?.row_at(utc)
             })
+    }
+
+    /// Everything the logs have at a camera local clock time.
+    pub fn row_local(&self, local: NaiveDateTime) -> Option<LogRow> {
+        self.row_utc(self.local_to_utc(local))
     }
 
     /// Pointing at a camera local clock time (what the `.SRT` timestamps are).
@@ -274,6 +363,23 @@ mod tests {
         // too far either side
         assert!(t.at(T0 as f64 + 1.6).is_none());
         assert!(t.at(T0 as f64 - 0.6).is_none());
+    }
+
+    #[test]
+    fn rows_carry_position_height_and_speed() {
+        let t = LogTrack::from_csv(&csv(&ramp())).unwrap();
+        let r = t.row_at(T0 as f64 + 0.25).unwrap();
+        assert!((r.pointing.gimbal_pitch - -12.5).abs() < 1e-6, "{r:?}");
+        assert_eq!((r.lat, r.lon), (Some(31.91), Some(-110.01)));
+        assert_eq!((r.height_m, r.speed_ms), (Some(10.0), Some(1.0)));
+        // an old log without those columns still gives pointing
+        let old = "utc,gimbal_pitch,gimbal_yaw,heading\n1700000000.0,-5,10,10\n";
+        let r = LogTrack::from_csv(old).unwrap().row_at(T0 as f64).unwrap();
+        assert_eq!((r.lat, r.height_m, r.speed_ms), (None, None, None));
+        assert_eq!(r.pointing.gimbal_pitch, -5.0);
+        // a zero fix is not a position
+        let zero = "utc,lat,lon,gimbal_pitch,gimbal_yaw,heading\n1700000000.0,0,0,-5,10,10\n";
+        assert_eq!(LogTrack::from_csv(zero).unwrap().row_at(T0 as f64).unwrap().lat, None);
     }
 
     #[test]

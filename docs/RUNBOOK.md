@@ -612,6 +612,51 @@ How it works:
   are saved without GPS (the tray says so). No `.SRT` or flight log: grabbing
   works, without the GPS / heading chips.
 
+### Shot index (`dji-offload shots`, `find`)
+Every clip is cut into shots from telemetry only, no pixels:
+- **Series**: the `.SRT` (position, height above take-off, local time) is
+  resampled to 10 Hz and joined by time to the decoded flight log (gimbal
+  pitch/yaw, aircraft heading, horizontal speed; `log-utc-offset` maps the
+  camera clock to UTC). Velocity, climb rate, camera turn and tilt rates come
+  from ±0.5 s differences; **jitter** is the 0.2 s turn/tilt rate against its
+  2 s median.
+- **Moves**: per sample, then a 2 s majority filter, runs under 2 s folded
+  into a neighbour, then each run checked as a whole. Take-off/landing: the
+  start/end of a clip below 2 m until 5 m. Top-down: moving with the gimbal at
+  −75° or lower. Hover/pan/climb/descend: not moving (< 0.7 m/s), pan when
+  the camera turns ≥ 5°/s and ≥ 20° in all, climb/descend ≥ 0.6 m/s and
+  ≥ 3 m. Orbit: the direction of travel turns ≥ 1.5°/s and a circle fit
+  (5–1000 m radius, RMS under 20% of it, ≥ 45° of arc, camera within 45° of
+  the centre) holds. Reveal: forward with the gimbal tilting up ≥ 1°/s and
+  ≥ 8° overall. Pull-back: backwards and climbing ≥ 3 m. Else transit.
+  Confidence is the share of samples agreeing (orbits also by fit quality).
+- **Per shot**: mean height and speed, pitch at start/end, turn, smoothness
+  `exp(−RMS jitter / 5°/s)` (first/last 0.5 s and worst 5% left out), sun
+  elevation/azimuth (NOAA solar position, no network) → light (night < −6°,
+  blue hour −6…−4°, golden hour −4…6°, daylight, midday harsh > 50°) and
+  backlit / side-lit / front-lit (camera within 60° of the sun / 60–120° /
+  sun behind), on-target and on-parcel fractions (the target scoring of
+  `target`, sampled once a second), and sharpness (the Still Grabber's
+  per-frame cache when present, else three ffmpeg frames at 320 px).
+- Saved to `<flight>/.dji-offload/shots.json` (`schema` `dji-offload/shots`,
+  `version` 1); `find` reuses it while the clips' names and sizes match.
+  `find` filters by move, light, sun direction, smoothness, target, parcel,
+  length and time of day, from options or plain words; take-off/landing only
+  when asked for.
+
+### One picture per clip (`dji-offload see`)
+- 24 frames (6 × 4): one at the start of each shot (longest first, up to 12),
+  the rest at even steps of accumulated view change (camera turn + tilt +
+  ground flow = speed over height), so busy stretches get more frames.
+- Each frame is read with ffmpeg from the Still Grabber proxy when it matches
+  the clip and LUT, else the original with the D-Log M LUT; captions: number,
+  timecode, move, height ft, speed mph, camera heading, gimbal pitch,
+  sharpness. Strips at 2 Hz: speed, gimbal pitch, jitter, on-parcel, shots.
+- 1600 px wide JPEG (or PNG with `--out x.png`) in `<flight>/.dji-offload/see/`
+  with a `.see.json` sidecar (`dji-offload/see` v1) of the same numbers;
+  `see FLIGHT` adds `flight.see.jpg`, one row of 8 frames per clip. Without
+  ffmpeg (or with `--no-frames`) the frames are grey and the strips still drawn.
+
 ### Spreadsheets
 Rebuilt from the ledger after every offload and tag, so they always match:
 - `flight-log.csv`: date, flight, start, end, minutes (first to last file),
@@ -632,6 +677,8 @@ Rebuilt from the ledger after every offload and tag, so they always match:
 | `~/Library/Logs/dji-offload.log` | Output of every automatic run |
 | `<flight folder>/.dji-offload/choices.json` | The flight's target, label, cover, featured and left-out photos |
 | `<flight folder>/choose.html`, `.dji-offload/thumbs/` | Photo chooser written by `report` (internal, never delivered) |
+| `<flight folder>/.dji-offload/shots.json` | Shot index written by `shots` / `find` |
+| `<flight folder>/.dji-offload/see/` | `see` pictures and their `.see.json` sidecars |
 
 `config.toml` keys and defaults:
 
