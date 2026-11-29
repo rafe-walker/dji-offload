@@ -192,7 +192,7 @@ jobs:
           test -n "$v" || { echo "Cargo.toml has no rust-version"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Minimum supported Rust: $v" >> "$GITHUB_STEP_SUMMARY"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - run: rustc --version
