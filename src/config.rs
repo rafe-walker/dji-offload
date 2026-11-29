@@ -93,6 +93,9 @@ pub struct Config {
     pub report_photos: usize,
     /// Your business, for client reports.
     pub brand: Brand,
+    /// Minutes east of UTC used to show controller-log times as local time.
+    /// DJI logs carry UTC only; Arizona has no daylight saving, so -420.
+    pub log_utc_offset_minutes: i32,
 }
 
 impl Default for Config {
@@ -118,6 +121,7 @@ impl Default for Config {
             rename_delivery: true,
             report_photos: 24,
             brand: Brand::default(),
+            log_utc_offset_minutes: -420,
         }
     }
 }
@@ -232,11 +236,18 @@ impl Config {
                 }
                 format!("Brand {field} set")
             }
+            "log-utc-offset" => {
+                self.log_utc_offset_minutes = value.parse().context("log-utc-offset is minutes east of UTC, e.g. -420")?;
+                if !(-840..=840).contains(&self.log_utc_offset_minutes) {
+                    anyhow::bail!("log-utc-offset must be between -840 and 840 minutes");
+                }
+                format!("Flight-log local time is UTC{:+} min", self.log_utc_offset_minutes)
+            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, low-space, eject, parcels or destination"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, low-space, eject, parcels, log-utc-offset or destination"),
         };
         self.save()?;
         Ok(msg)

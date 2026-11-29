@@ -389,7 +389,10 @@ pub(crate) fn rebuild_records(cfg: &Config, ledger: &ledger::Ledger) -> Result<(
         let job = ledger.job(flight.date, flight.num)?.unwrap_or_default();
         rows.push(records::Row { flight, place, job, dir });
     }
-    records::rebuild(&cfg.destination, &rows)
+    records::rebuild(&cfg.destination, &rows)?;
+    // flights.csv (controller logs); silent no-op until a log has been decoded
+    let _ = crate::logs::export::refresh(cfg, ledger);
+    Ok(())
 }
 
 /// Backup sweep onto every marked backup drive (or just `to`).

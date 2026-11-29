@@ -14,6 +14,7 @@ mod imaging;
 mod jobs;
 mod kml;
 mod ledger;
+mod logs;
 mod macos;
 mod media;
 mod naming;
@@ -123,6 +124,11 @@ enum Cmd {
         /// Pick with the same dialog shown after an offload.
         #[arg(long)]
         ask: bool,
+    },
+    /// Controller flight logs: pull, import, decode, match, running flights.csv.
+    Logs {
+        #[command(subcommand)]
+        cmd: logs::LogsCmd,
     },
     /// Show settings, destinations and parcel database age.
     Status,
@@ -318,6 +324,7 @@ fn main() -> Result<()> {
             println!("Spreadsheets updated in {}", cfg.destination.display());
             Ok(())
         }
+        Cmd::Logs { cmd } => logs::run_cmd(cmd),
         Cmd::Set { key, value } => {
             println!("{}", Config::load()?.set(&key, &value)?);
             Ok(())

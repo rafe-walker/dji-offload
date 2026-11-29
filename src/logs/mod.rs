@@ -1,0 +1,330 @@
+//! Controller flight logs: pull them off the RC 2, archive them, decode them,
+//! match them to offloaded flights and keep `~/Drone/flights.csv` current.
+//!
+//! Network is used in exactly one place: `decode` asks DJI for each log's
+//! keychains once and caches them next to the archive.
+
+pub mod archive;
+pub mod decode;
+pub mod export;
+pub mod keys;
+pub mod matching;
+pub mod mtp;
+mod parser;
+pub mod store;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, bail};
+use clap::Subcommand;
+
+use crate::config::{Config, state_dir};
+use crate::ledger::Ledger;
+
+use store::Store;
+
+#[derive(Subcommand)]
+pub enum LogsCmd {
+    /// Register flight logs in a folder (default: ~/Drone/flight-logs/FlightRecord)
+    /// and copy them into the archive and onto marked drives. Sources are never deleted.
+    Import { dir: Option<PathBuf> },
+    /// Copy new logs off a connected DJI RC 2 over USB (needs `brew install libmtp`), then import them.
+    Pull,
+    /// Decode logs not yet decoded (asks DJI for keychains once per log; offline afterwards).
+    Decode {
+        /// Decode every log again, from the cached keychains.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Match decoded logs to offloaded flights by time, then rebuild flights.csv.
+    Match,
+    /// Pull (if a controller is attached), import, decode, match and export.
+    Run,
+    /// Rebuild ~/Drone/flights.csv from what is already decoded and matched.
+    Export,
+    /// Show the log archive, decode and match counts.
+    Status,
+    /// Store the DJI app key in the macOS Keychain. Reads the key from stdin, never from an argument.
+    SetKey,
+}
+
+/// Where the log archive lives. Mirrors are the `flight-logs` folders on
+/// mounted mark-drive destinations.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub root: PathBuf,
+    pub mirrors: Vec<PathBuf>,
+}
+
+impl Paths {
+    pub fn from_config(cfg: &Config) -> Self {
+        let dests = crate::offload::destinations(cfg);
+        Paths {
+            root: cfg.destination.join("flight-logs"),
+            mirrors: dests.iter().skip(1).map(|d| d.join("flight-logs")).collect(),
+        }
+    }
+    /// Archived log files.
+    pub fn records_dir(&self) -> PathBuf {
+        self.root.join("FlightRecord")
+    }
+    pub fn keychains_dir(&self) -> PathBuf {
+        self.root.join("keychains")
+    }
+    pub fn decoded_dir(&self) -> PathBuf {
+        self.root.join("decoded")
+    }
+}
+
+fn do_import(store: &Store, paths: &Paths, dir: &Path) -> Result<()> {
+    let r = archive::import(store, paths, dir)?;
+    println!(
+        "Import from {}: {} new, {} already known{}{}.",
+        dir.display(),
+        r.new,
+        r.known,
+        if r.skipped > 0 { format!(", {} other files ignored", r.skipped) } else { String::new() },
+        if r.mirrored > 0 { format!("; {} copies to marked drives", r.mirrored) } else { String::new() },
+    );
+    for e in &r.errors {
+        eprintln!("  error: {e}");
+    }
+    if !r.errors.is_empty() {
+        bail!("{} file(s) could not be imported", r.errors.len());
+    }
+    Ok(())
+}
+
+/// Returns false if the controller could not be reached (not an error for `run`).
+fn do_pull(store: &Store, paths: &Paths, tools: &mtp::Tools) -> Result<bool> {
+    let staging = state_dir()?.join("log-staging");
+    let rep = match mtp::pull(tools, &staging, &|n, s| store.knows_name_size(n, s).unwrap_or(false)) {
+        Ok(r) => r,
+        Err(e @ (mtp::PullError::MissingTools(_) | mtp::PullError::NoDevice)) => {
+            println!("{e}");
+            return Ok(false);
+        }
+        Err(e) => bail!("{e}"),
+    };
+    println!(
+        "Controller: {}. {} logs on it, {} already archived, {} downloaded.",
+        rep.device, rep.listed, rep.skipped_known, rep.downloaded
+    );
+    for e in &rep.errors {
+        eprintln!("  error: {e}");
+    }
+    let imported = do_import(store, paths, &staging);
+    // Staging holds only our own temporary copies; the controller is never written to.
+    if imported.is_ok() {
+        remove_staged(&staging);
+    }
+    imported?;
+    Ok(true)
+}
+
+fn remove_staged(staging: &Path) {
+    if let Ok(rd) = std::fs::read_dir(staging) {
+        for e in rd.flatten() {
+            if archive::is_log_name(&e.file_name().to_string_lossy()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+fn do_decode(store: &Store, paths: &Paths, force: bool) -> Result<()> {
+    let todo = if force { store.logs()?.len() } else { store.undecoded()?.len() };
+    if todo == 0 {
+        println!("Decode: nothing to do.");
+        return Ok(());
+    }
+    let rep = decode::decode_all(store, paths, &parser::DjiParser, &keys::api_key, force)?;
+    println!("Decode: {} decoded, {} keychain request(s) to DJI, {} failed.", rep.decoded, rep.fetched, rep.failed.len());
+    for (name, why) in &rep.failed {
+        eprintln!("  {name}: {why}");
+    }
+    Ok(())
+}
+
+fn do_match(cfg: &Config, ledger: &Ledger, store: &Store) -> Result<()> {
+    let logs = store.summaries()?;
+    let flights = ledger.all_flights()?;
+    let mut rows = matching::match_logs(&logs, &flights, cfg.log_utc_offset_minutes);
+    let lookup = crate::pipeline::open_lookup(cfg, &state_dir()?);
+    if let Some(l) = &lookup {
+        for m in rows.iter_mut().filter(|m| m.flight.is_none()) {
+            if let Some(c) = logs.iter().find(|s| s.hash == m.hash).and_then(|s| s.centre) {
+                m.place = l.place(&[c]).ok();
+            }
+        }
+    }
+    store.replace_matches(&rows)?;
+    let matched = rows.iter().filter(|m| m.flight.is_some()).count();
+    println!("Match: {matched} of {} logs matched to a flight, {} unmatched (flight without footage).", rows.len(), rows.len() - matched);
+    Ok(())
+}
+
+fn do_export(cfg: &Config, ledger: &Ledger) -> Result<()> {
+    let changed = export::rebuild(cfg, ledger)?;
+    println!("{} {}", if changed { "Updated" } else { "Up to date:" }, cfg.destination.join("flights.csv").display());
+    Ok(())
+}
+
+fn do_status(cfg: &Config, store: &Store, paths: &Paths) -> Result<()> {
+    let logs = store.logs()?;
+    let sums = store.summaries()?;
+    let matches = store.matches()?;
+    println!("Log archive:   {} ({} logs)", paths.records_dir().display(), logs.len());
+    for m in &paths.mirrors {
+        println!("Mirror:        {}", m.display());
+    }
+    println!("Decoded:       {} of {}", sums.len(), logs.len());
+    println!("Matched:       {} to a flight, {} unmatched", matches.iter().filter(|m| m.flight.is_some()).count(), matches.iter().filter(|m| m.flight.is_none()).count());
+    println!("Undecoded:     {}", logs.len() - sums.len().min(logs.len()));
+    println!("Local time:    UTC{:+} min (dji-offload set log-utc-offset N)", cfg.log_utc_offset_minutes);
+    println!("DJI app key:   {}", if keys::key_present() { "found" } else { "not set (dji-offload logs set-key)" });
+    match mtp::Tools::default().resolve() {
+        Ok(_) => println!("libmtp tools:  installed"),
+        Err(m) => println!("libmtp tools:  missing {} (brew install libmtp)", m.join(", ")),
+    }
+    Ok(())
+}
+
+pub fn run_cmd(cmd: LogsCmd) -> Result<()> {
+    if let LogsCmd::SetKey = cmd {
+        keys::set_key_from_stdin()?;
+        println!("Stored in the Keychain as service `{}`.", keys::SERVICE);
+        return Ok(());
+    }
+    let cfg = Config::load()?;
+    let ledger = Ledger::open(&state_dir()?.join("ledger.db"))?;
+    let store = Store::new(&ledger)?;
+    let paths = Paths::from_config(&cfg);
+    match cmd {
+        LogsCmd::Import { dir } => do_import(&store, &paths, &dir.unwrap_or_else(|| paths.records_dir())),
+        LogsCmd::Pull => {
+            if !do_pull(&store, &paths, &mtp::Tools::default())? {
+                bail!("could not pull from the controller");
+            }
+            Ok(())
+        }
+        LogsCmd::Decode { force } => do_decode(&store, &paths, force),
+        LogsCmd::Match => {
+            do_match(&cfg, &ledger, &store)?;
+            do_export(&cfg, &ledger)
+        }
+        LogsCmd::Export => do_export(&cfg, &ledger),
+        LogsCmd::Status => do_status(&cfg, &store, &paths),
+        LogsCmd::Run => {
+            // A missing controller is normal (logs may already be copied in by hand).
+            do_pull(&store, &paths, &mtp::Tools::default())?;
+            if paths.records_dir().is_dir() {
+                do_import(&store, &paths, &paths.records_dir())?;
+            }
+            do_decode(&store, &paths, false)?;
+            do_match(&cfg, &ledger, &store)?;
+            do_export(&cfg, &ledger)
+        }
+        LogsCmd::SetKey => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flights::Flight;
+    use crate::geo::Place;
+    use crate::testutil::parcel_db;
+    use chrono::NaiveDateTime;
+    use decode::fake::{FakeParser, track};
+    use std::cell::Cell;
+    use std::fs;
+    use std::rc::Rc;
+
+    fn t(s: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap()
+    }
+
+    /// Whole pipeline on fictional data: import two logs, decode with the fake
+    /// parser, match against a ledger flight, export flights.csv.
+    #[test]
+    fn import_decode_match_export() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = Config { destination: d.path().join("Drone"), volumes_root: d.path().join("Volumes"), ..Config::default() };
+        let ledger = Ledger::open(&d.path().join("ledger.db")).unwrap();
+        let store = Store::new(&ledger).unwrap();
+        let paths = Paths::from_config(&cfg);
+
+        // 1_700_000_000 = 2023-11-14 22:13:20 UTC = 15:13:20 local (UTC-7)
+        ledger
+            .save_flight(
+                &Flight { date: t("2023-11-14 15:13:00").date(), num: 1, start: t("2023-11-14 15:13:30"), end: t("2023-11-14 15:13:50"), folder: Some("Flight-1_1513".into()) },
+                &Place { centre: Some((31.9102, -110.01)), geotagged: 1, ..Default::default() },
+            )
+            .unwrap();
+
+        let inc = d.path().join("incoming");
+        fs::create_dir_all(&inc).unwrap();
+        fs::write(inc.join("FlightRecord_2023-11-14_[15-13-20].txt"), "1700000000\none").unwrap(); // matches flight 1
+        fs::write(inc.join("FlightRecord_2023-11-20_[09-00-00].txt"), "1700470800\ntwo").unwrap(); // no flight, near the fictional parcel
+        do_import(&store, &paths, &inc).unwrap();
+        // re-import: nothing new
+        assert_eq!(archive::import(&store, &paths, &inc).unwrap().new, 0);
+
+        let fetches = Rc::new(Cell::new(0));
+        let parser = FakeParser { version: 14, fetches: fetches.clone(), samples: track() };
+        let key = || -> Result<String> { Ok("test-key".into()) };
+        let rep = decode::decode_all(&store, &paths, &parser, &key, false).unwrap();
+        assert_eq!((rep.decoded, rep.failed.len()), (2, 0));
+
+        // parcel lookup for the unmatched log (fictional parcel around 31.91, -110.01)
+        let lookup = parcel_db(d.path());
+        let logs = store.summaries().unwrap();
+        let mut rows = matching::match_logs(&logs, &ledger.all_flights().unwrap(), cfg.log_utc_offset_minutes);
+        for m in rows.iter_mut().filter(|m| m.flight.is_none()) {
+            let c = logs.iter().find(|s| s.hash == m.hash).and_then(|s| s.centre).unwrap();
+            m.place = Some(lookup.place(&[c]).unwrap());
+        }
+        store.replace_matches(&rows).unwrap();
+        let back = store.matches().unwrap();
+        assert_eq!(back.iter().filter(|m| m.flight.is_some()).count(), 1);
+        let loose = back.iter().find(|m| m.flight.is_none()).unwrap();
+        assert_eq!(loose.place.as_ref().unwrap().main().unwrap().apn, "999-12-345A");
+
+        assert!(export::rebuild(&cfg, &ledger).unwrap());
+        assert!(!export::rebuild(&cfg, &ledger).unwrap(), "second export changes nothing");
+        let csv = fs::read_to_string(cfg.destination.join("flights.csv")).unwrap();
+        assert_eq!(csv.lines().count(), 3, "{csv}");
+        assert!(csv.contains("2023-11-14,1,15:13,15:13,2023-11-14 15:13:20,"));
+        assert!(csv.contains(",log-only,"));
+        assert!(csv.contains("999-12-345A"));
+        assert!(!csv.contains("FAKE-AIRCRAFT-SERIAL"));
+
+        // the offload hook is quiet and cheap, and refreshes when logs exist
+        fs::remove_file(cfg.destination.join("flights.csv")).unwrap();
+        export::refresh(&cfg, &ledger).unwrap();
+        assert!(cfg.destination.join("flights.csv").exists());
+    }
+
+    #[test]
+    fn the_offload_hook_does_nothing_without_logs() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = Config { destination: d.path().join("Drone"), ..Config::default() };
+        let ledger = Ledger::open(&d.path().join("ledger.db")).unwrap();
+        export::refresh(&cfg, &ledger).unwrap();
+        assert!(!cfg.destination.join("flights.csv").exists());
+    }
+
+    #[test]
+    fn mirrors_follow_marked_drives() {
+        let d = tempfile::tempdir().unwrap();
+        let vols = d.path().join("Volumes");
+        fs::create_dir_all(vols.join("T7")).unwrap();
+        fs::write(vols.join("T7").join(crate::detect::DEST_MARKER), "x").unwrap();
+        let cfg = Config { destination: d.path().join("Drone"), volumes_root: vols.clone(), ..Config::default() };
+        let p = Paths::from_config(&cfg);
+        assert_eq!(p.root, d.path().join("Drone/flight-logs"));
+        assert_eq!(p.mirrors, vec![vols.join("T7/Drone/flight-logs")]);
+        assert_eq!(p.keychains_dir(), p.root.join("keychains"));
+    }
+}

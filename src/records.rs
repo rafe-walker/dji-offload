@@ -51,7 +51,7 @@ fn counts(dir: &Path) -> Counts {
     c
 }
 
-fn csv(fields: &[String]) -> String {
+pub(crate) fn csv(fields: &[String]) -> String {
     fields
         .iter()
         .map(|f| {

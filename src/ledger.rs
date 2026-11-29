@@ -30,6 +30,12 @@ impl Ledger {
         Ok(Self { db })
     }
 
+    /// Raw connection, for modules that keep their own tables in the same file
+    /// (the flight-log tables in `logs::store`).
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.db
+    }
+
     pub fn is_copied(&self, dest: &str, key: &str) -> Result<bool> {
         Ok(self
             .db
