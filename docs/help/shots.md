@@ -35,7 +35,10 @@ Then search it, in plain words or with options:
 ```
 dji-offload find Flight-1_1541 "smoothest backlit reveal toward the house after 4pm"
 dji-offload find Flight-1_1541 --move reveal --light golden --smooth 0.7 --target --top 3
+dji-offload find Flight-1_1541 "slow orbit or reveal longer than 4 s"
 ```
+
+Plain words it understands: the move names, the light, backlit/side-lit/front-lit, smooth or smoothest, **slow** or **fast** (the same words the morning drafts use for a shot's speed), house/target, parcel, after 4pm, before 10:30, morning, afternoon, **longer than 4 s** and **shorter than 10 s**.
 
 Options for `find`: `--move` (orbit, reveal, pull-back, top-down, pan, hover, transit, climb, descend), `--light` (golden, blue, daylight, harsh), `--lit` (backlit, side-lit, front-lit), `--smooth 0.7`, `--target`, `--parcel`, `--min-secs 5`, `--after 4pm`, `--before 10:30`, `--sort` (best, smooth, target, sharp, long, time) and `--top 3`. Add `--json` for a list a program can read.
 
@@ -54,3 +57,5 @@ The list is saved in the flight folder as `.dji-offload/shots.json`, so `find` i
 - **No sharpness.** ffmpeg is not installed. Run `brew install ffmpeg`.
 - **A move is named wrong.** The names come from the numbers, not the picture. Look at the shot with `dji-offload see`.
 - **"did not understand" in find.** Use the words listed in the message, or the options above.
+- **"No shots match".** The line after it says which part of your search no shot meets, and what the flight does have (for example "no shot starts after 16:00 (the shots start between 12:00 and 12:14)"). Drop or change that part.
+- **"leave no time at all".** `after` must be earlier than `before`; a window like after 3:45pm and before 3:40pm can never match.

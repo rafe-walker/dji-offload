@@ -939,10 +939,24 @@ in `src/mission/mod.rs`) needs the controller plugged in and is not built.
 - Tools are thin wrappers over library functions, never a shell-out:
   `list_flights`, `index_flight`, `find_shots`, `see` (JPEG image content,
   longest edge 1568, at most 900 KB, base64), `grab_still` (path + image),
-  `render_cut`, `pick_shots`, `share_set`, `plan_mission`.
+  `render_cut`, `pick_shots`, `get_picks` (read-only `picks.json`), `share_set`,
+  `plan_mission`, `morning_drafts`. `see` and `grab_still`
+  take a clip file name or stem, a 4-digit clip number or a shot id
+  (`0005-03`; `grab_still` then defaults to the middle of the shot).
+  `grab_still` refuses a time past the clip's end and never overwrites: a
+  taken name gets `-2`, `-3`... `find_shots` refuses an empty `after`/`before`
+  window and, when nothing matches, names the conditions no shot meets.
+  `morning_drafts` reports the newest success (newest of `last_success` and the
+  per-flight ok times), draft lengths from the MP4 header, and a `stale` list
+  (missing files, drafts/stills on disk the review does not list, a
+  `picks.json` whose source or pick count differs from the drafts').
 - Gating: `render_cut`, `share_set` and an AI `pick_shots` need `confirm: true`;
   without it they return what would happen (the AI pick returns the request
-  size and estimated cost via the `ai pick --dry-run` path). `plan_mission` is
+  size and estimated cost via the `ai pick --dry-run` path, also when a
+  `picks.json` exists; a non-Claude `model` is refused first). The
+  `render_cut` dry run runs `plan::validate` (MP4 header, then ffprobe) and
+  lists each clip's in/out and the picks dropped to fit the preset. `share_set`
+  lists its files; zero pictures is an error. `plan_mission` is
   dry-run only (summary, safety verdict, preview picture; no KMZ, nothing to the
   controller; the preview PNG goes to `<state dir>/mcp-previews/`).
   An existing

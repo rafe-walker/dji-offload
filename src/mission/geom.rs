@@ -55,6 +55,8 @@ pub struct Area {
     pub outer: Vec<P>,
     pub centroid: P,
     /// Area of the outer ring, square metres.
+    /// (Sizes shown to people use [`Area::land_m2`], which counts every piece.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub area_m2: f64,
 }
 
@@ -86,6 +88,22 @@ impl Area {
             outer.reverse();
         }
         Some(Area { proj, centroid: centroid(&outer), area_m2: signed_area(&outer), outer, rings: local })
+    }
+
+    /// Land area of every piece, holes taken out, square metres. (`area_m2`
+    /// is the largest piece only, which a two-piece parcel under-reports.)
+    pub fn land_m2(&self) -> f64 {
+        self.rings
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                // a ring inside an odd number of other rings is a hole
+                let around = self.rings.iter().enumerate().filter(|(j, o)| *j != i && crate::geo::contains(std::slice::from_ref(*o), r[0].0, r[0].1)).count();
+                let a = signed_area(r).abs();
+                if around % 2 == 1 { -a } else { a }
+            })
+            .sum::<f64>()
+            .max(0.0)
     }
 
     pub fn inside(&self, p: P) -> bool {
@@ -278,6 +296,20 @@ pub(crate) mod tests {
         let p = Proj::new(31.91, -110.01);
         let pts = [(0.0, 0.0), (200.0, 0.0), (200.0, 80.0), (80.0, 80.0), (80.0, 200.0), (0.0, 200.0), (0.0, 0.0)];
         vec![pts.iter().map(|&(x, y)| p.lonlat(x, y)).collect()]
+    }
+
+    #[test]
+    fn land_area_counts_every_piece_and_takes_out_holes() {
+        let p = Proj::new(31.91, -110.01);
+        let ring = |pts: &[(f64, f64)]| -> Ring { pts.iter().map(|&(x, y)| p.lonlat(x, y)).collect() };
+        // two pieces: 200 x 120 (24 000 m²) and 100 x 60 (6 000 m²) apart from it
+        let two = vec![rect_rings()[0].clone(), ring(&[(300.0, 0.0), (400.0, 0.0), (400.0, 60.0), (300.0, 60.0), (300.0, 0.0)])];
+        let a = Area::new(&two).unwrap();
+        assert!((a.area_m2 - 24_000.0).abs() < 50.0, "the largest piece alone: {}", a.area_m2);
+        assert!((a.land_m2() - 30_000.0).abs() < 80.0, "both pieces: {}", a.land_m2());
+        // a 20 x 20 hole in the big piece
+        let holed = vec![rect_rings()[0].clone(), ring(&[(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0)])];
+        assert!((Area::new(&holed).unwrap().land_m2() - 23_600.0).abs() < 50.0);
     }
 
     #[test]

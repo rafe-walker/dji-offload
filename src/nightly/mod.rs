@@ -354,16 +354,6 @@ pub fn usable_secs(idx: &ShotIndex) -> f64 {
     idx.shots().filter(|s| !matches!(s.kind, Move::Takeoff | Move::Landing | Move::Transit) && s.dur_s >= 3.0).map(|s| s.dur_s).sum()
 }
 
-fn speed_word(ms: f64) -> &'static str {
-    if ms < 3.0 {
-        "slow"
-    } else if ms < 9.0 {
-        "steady"
-    } else {
-        "fast"
-    }
-}
-
 /// `orbit 0001-03 (golden hour, slow)`.
 fn describe_pick(idx: Option<&ShotIndex>, shot: &str, role: &str) -> String {
     match idx.and_then(|i| i.shots().find(|s| s.id == shot)) {
@@ -372,7 +362,7 @@ fn describe_pick(idx: Option<&ShotIndex>, shot: &str, role: &str) -> String {
             if let Some(l) = s.light {
                 bits.push(l.label());
             }
-            bits.push(speed_word(s.speed_ms));
+            bits.push(crate::shots::speed_word(s.speed_ms));
             format!("{} {} ({})", s.kind.label(), shot, bits.join(", "))
         }
         None => format!("{role} {shot}"),
@@ -454,7 +444,9 @@ fn draft_flight(host: &dyn Host, env: &Env, f: &FlightRef, out_dir: &Path) -> Re
                 continue;
             }
         }
-        drafts.push(Draft { preset: preset.into(), file: rel, secs: None, picks: pick_text.clone() });
+        // The length is in the file's header (no ffmpeg needed).
+        let secs = crate::video::probe(&final_path).secs.map(|s| (s * 10.0).round() / 10.0);
+        drafts.push(Draft { preset: preset.into(), file: rel, secs, picks: pick_text.clone() });
     }
     if drafts.is_empty() {
         bail!("no draft could be rendered ({})", notes.join("; "));

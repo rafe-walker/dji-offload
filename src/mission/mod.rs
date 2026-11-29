@@ -161,20 +161,26 @@ fn staged_dir(from: Option<PathBuf>) -> Result<PathBuf> {
     })
 }
 
-/// Rings and a label for the parcel argument.
-fn load_parcel(cfg: &Config, spec: &str) -> Result<(Vec<Ring>, String)> {
+/// Rings, a label and the county's acreage (for an APN) for the parcel argument.
+fn load_parcel(cfg: &Config, spec: &str) -> Result<(Vec<Ring>, String, Option<f64>)> {
     let path = Path::new(spec);
     if path.is_file() {
         let label = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "parcel".into());
-        return Ok((input::load(path)?, label));
+        return Ok((input::load(path)?, label, None));
     }
     let apn = crate::geo::format_apn(spec);
     let lk = crate::pipeline::open_lookup(cfg, &state_dir()?)
         .with_context(|| format!("`{spec}` is not a file, and there is no parcel database to look it up in; run `dji-offload parcels update` or give a KML/GeoJSON file"))?;
     match lk.geometry(&apn)? {
-        Some(r) => Ok((r, apn)),
+        Some(r) => Ok((r, apn.clone(), lk.acres(&apn).ok().flatten())),
         None => bail!("no parcel {apn} in the offline database (is the APN right? a KML or GeoJSON file also works)"),
     }
+}
+
+/// The parcel's size: the county's figure for an APN (the same one
+/// `list_flights` and the reports show), else the area of every piece of the outline.
+fn acres(area: &geom::Area, county: Option<f64>) -> f64 {
+    county.filter(|a| a.is_finite() && *a > 0.0).unwrap_or_else(|| area.land_m2() / 4046.856)
 }
 
 fn slug(s: &str) -> String {
@@ -198,7 +204,7 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
     if !(0.0..100.0).contains(&a.front_overlap) || !(0.0..100.0).contains(&a.side_overlap) {
         bail!("overlaps are percentages from 0 to 99");
     }
-    let (rings, label) = load_parcel(cfg, &a.parcel)?;
+    let (rings, label, county_acres) = load_parcel(cfg, &a.parcel)?;
     let area = geom::Area::new(&rings).context("that parcel has no usable outline (needs a polygon of 3 or more points)")?;
 
     // What to aim at.
@@ -246,7 +252,7 @@ fn plan_cmd(cfg: &Config, a: &PlanArgs) -> Result<()> {
     let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
 
     let mut s = String::new();
-    let _ = writeln!(s, "{} mission over {label} ({:.1} acres)", capital(a.kind.name()), area.area_m2 / 4046.856);
+    let _ = writeln!(s, "{} mission over {label} ({:.1} acres)", capital(a.kind.name()), acres(&area, county_acres));
     let _ = writeln!(s, "  Points:     {}", mission.wps.len());
     let _ = writeln!(s, "  Distance:   {:.0} ft ({:.0} m)", est.distance_m / FT, est.distance_m);
     let _ = writeln!(s, "  Time:       about {} on the route; about {} with the climb and the trip out and back (conservative)", minutes(est.route_s), minutes(est.total_s));
@@ -442,7 +448,7 @@ pub fn dry_run(cfg: &Config, parcel: &str, kind: &str, alt_ft: Option<f64>, spee
             bail!("{name} must be a positive number");
         }
     }
-    let (rings, label) = load_parcel(cfg, parcel)?;
+    let (rings, label, county_acres) = load_parcel(cfg, parcel)?;
     let area = geom::Area::new(&rings).context("that parcel has no usable outline (needs a polygon of 3 or more points)")?;
     let speed = speed_mph.unwrap_or(match kind {
         Kind::Orbit | Kind::Reveal => 8.0,
@@ -468,7 +474,7 @@ pub fn dry_run(cfg: &Config, parcel: &str, kind: &str, alt_ft: Option<f64>, spee
     let max_alt = mission.wps.iter().map(|w| w.alt_m).fold(0.0, f64::max);
     let one_line = format!("{} points, {:.0} ft, about {}, up to {:.0} ft", mission.wps.len(), est.distance_m / FT, minutes(est.total_s), max_alt / FT);
     let mut s = String::new();
-    let _ = writeln!(s, "{} mission over {label} ({:.1} acres): {one_line}", capital(kind.name()), area.area_m2 / 4046.856);
+    let _ = writeln!(s, "{} mission over {label} ({:.1} acres): {one_line}", capital(kind.name()), acres(&area, county_acres));
     let _ = writeln!(s, "Speed {speed:.0} mph; at the end: hover. Dry run: no mission file was written and nothing was sent to a controller.");
     for h in &report.hard {
         let _ = writeln!(s, "CANNOT WRITE: {h}");
@@ -518,6 +524,14 @@ mod tests {
             poi_heading: false,
             i_understand: false,
         }
+    }
+
+    #[test]
+    fn acres_prefer_the_county_figure() {
+        let a = geom::Area::new(&geom::tests::rect_rings()).unwrap();
+        assert_eq!(acres(&a, Some(4.0)), 4.0, "the same number list_flights shows");
+        assert!((acres(&a, None) - 24_000.0 / 4046.856).abs() < 0.02, "else the outline");
+        assert!((acres(&a, Some(0.0)) - 24_000.0 / 4046.856).abs() < 0.02, "a zero in the database is not a size");
     }
 
     fn lot(dir: &Path) -> PathBuf {

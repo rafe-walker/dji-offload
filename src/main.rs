@@ -1010,7 +1010,7 @@ fn main() -> Result<()> {
             use shots::find::{Filter, Sort, parse_clock, parse_query};
             let mut f = Filter { smooth, target, parcel, min_secs, top, ..Default::default() };
             for m in &moves {
-                let m = shots::Move::parse(m).with_context(|| format!("unknown move `{m}`"))?;
+                let m = shots::Move::parse_or_list(m)?;
                 f.include_ground |= m.is_ground();
                 f.moves.push(m);
             }
@@ -1027,6 +1027,7 @@ fn main() -> Result<()> {
                 f.sort = Sort::parse(&s)?;
             }
             parse_query(&query.join(" "), &mut f)?;
+            f.check()?;
             let cfg = Config::load()?;
             let env = ShotEnv::new(&cfg, &folder)?;
             let clips = grab::find_clips(&env.dir);
@@ -1045,7 +1046,7 @@ fn main() -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&hits)?);
             } else if hits.is_empty() {
-                println!("No shots match. {}", shots::summary(&idx));
+                println!("No shots match: {}\n{}", f.explain_empty(idx.shots()), shots::summary(&idx));
             } else {
                 print!("{}", shots::table(&hits));
                 println!("Look closer: dji-offload see {}", shell_quote(&env.dir.join(&hits[0].clip)));

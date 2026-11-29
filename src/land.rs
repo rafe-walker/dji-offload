@@ -131,8 +131,11 @@ pub fn plss_label(plssid: &str, section: u32) -> Option<String> {
     let num = |s: &str| s.parse::<u32>().ok().filter(|n| *n > 0);
     let (t, r) = (num(&plssid[4..7])?, num(&plssid[9..12])?);
     let (td, rd) = (plssid[8..9].to_uppercase(), plssid[13..14].to_uppercase());
-    if !(plssid[7..8].bytes().all(|c| c.is_ascii_digit()) && plssid[12..13].bytes().all(|c| c.is_ascii_digit()))
-        || !matches!(td.as_str(), "N" | "S") || !matches!(rd.as_str(), "E" | "W") {
+    let well_formed = plssid[7..8].bytes().all(|c| c.is_ascii_digit())
+        && plssid[12..13].bytes().all(|c| c.is_ascii_digit())
+        && matches!(td.as_str(), "N" | "S")
+        && matches!(rd.as_str(), "E" | "W");
+    if !well_formed {
         return None;
     }
     let half = |c: &str| if c == "2" { "½" } else { "" };

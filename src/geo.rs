@@ -392,6 +392,21 @@ impl Lookup {
         Ok(found.then_some(rings))
     }
 
+    /// The county's acreage for an APN (the figure `list_flights` and the
+    /// reports show), from the first feature that carries one.
+    pub fn acres(&self, apn: &str) -> Result<Option<f64>> {
+        let key: String = apn.trim().chars().filter(|c| *c != '-').collect::<String>().to_uppercase();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        let mut st = self.db.prepare_cached("SELECT acres FROM parcels WHERE UPPER(REPLACE(TRIM(apn), '-', '')) = ?1 AND acres IS NOT NULL")?;
+        let mut rows = st.query(params![key])?;
+        Ok(match rows.next()? {
+            Some(r) => Some(r.get(0)?),
+            None => None,
+        })
+    }
+
     pub fn city(&self, lat: f64, lon: f64) -> Result<Option<String>> {
         let mut st = self.db.prepare_cached(
             "SELECT c.name, c.geom FROM cities_rt r JOIN cities c ON c.id = r.id
@@ -532,5 +547,8 @@ mod tests {
         assert!(contains(&g, -110.012345, 31.912345));
         assert_eq!(l.geometry("99912345a").unwrap(), Some(g));
         assert_eq!(l.geometry("999-99-999").unwrap(), None);
+        assert_eq!(l.acres("999-12-345A").unwrap(), Some(4.01));
+        assert_eq!(l.acres("99912345a").unwrap(), Some(4.01));
+        assert_eq!(l.acres("999-99-999").unwrap(), None);
     }
 }

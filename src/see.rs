@@ -83,6 +83,20 @@ pub struct Pick {
     pub sharpness: Option<f64>,
 }
 
+/// A clip's main moves for the overview label: each move once, the one with
+/// the most seconds first (take-off and landing left out).
+pub fn main_moves<'a>(shots: impl Iterator<Item = &'a Shot>, n: usize) -> Vec<&'static str> {
+    let mut secs: Vec<(crate::shots::Move, f64)> = Vec::new();
+    for s in shots.filter(|x| !x.kind.is_ground()) {
+        match secs.iter_mut().find(|(m, _)| *m == s.kind) {
+            Some(e) => e.1 += s.dur_s,
+            None => secs.push((s.kind, s.dur_s)),
+        }
+    }
+    secs.sort_by(|a, b| b.1.total_cmp(&a.1));
+    secs.into_iter().take(n).map(|(m, _)| m.label()).collect()
+}
+
 impl Pick {
     pub fn caption(&self) -> (String, String) {
         let l1 = format!("#{} {}  {}", self.index, self.timecode, self.kind.map(|m| m.label().to_uppercase()).unwrap_or_default());
@@ -540,10 +554,7 @@ pub fn render_overview(title: &str, rows: &[Row]) -> RgbImage {
         if dur > 0.0 {
             draw_text(&mut img, GAP as i32, y as i32 + 42, &format!("avg {:.0} ft", ft(h.iter().sum::<f64>() / dur)), 12.0, DIM);
         }
-        let mut best: Vec<&Shot> = s.shots.iter().filter(|x| !x.kind.is_ground()).collect();
-        best.sort_by(|a, b| b.dur_s.total_cmp(&a.dur_s));
-        let mains: Vec<&str> = best.iter().take(2).map(|x| x.kind.label()).collect();
-        draw_text(&mut img, GAP as i32, y as i32 + 58, &mains.join(", "), 12.0, DIM);
+        draw_text(&mut img, GAP as i32, y as i32 + 58, &main_moves(s.shots.iter(), 2).join(", "), 12.0, DIM);
         for (k, &i) in overview_picks(s.picks.len()).iter().enumerate() {
             let x = OVERVIEW_LABEL_W + GAP + k as u32 * (tw + GAP);
             match r.frames.get(i).and_then(|f| f.as_ref()) {
@@ -795,6 +806,16 @@ mod tests {
             let sq = (x / 20 + y / 20) % 2 == 0;
             Rgb([(x * 255 / w) as u8, k, if sq { 220 } else { 30 }])
         })
+    }
+
+    #[test]
+    fn main_moves_name_each_move_once() {
+        let (_, s) = sheet();
+        let base = s.shots[0].clone();
+        let mk = |kind: Move, dur: f64| Shot { kind, dur_s: dur, ..base.clone() };
+        // 4 transit and 3 hover shots: the longest two shots are both transit
+        let v = [mk(Move::Transit, 9.0), mk(Move::Transit, 8.0), mk(Move::Hover, 7.0), mk(Move::Transit, 2.0), mk(Move::Hover, 6.0), mk(Move::Transit, 1.0), mk(Move::Hover, 5.0), mk(Move::Landing, 30.0)];
+        assert_eq!(main_moves(v.iter(), 2), vec!["transit", "hover"], "20 s of transit, then 18 s of hover; landing left out");
     }
 
     #[test]

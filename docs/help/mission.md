@@ -53,7 +53,7 @@ dji-offload mission inspect ~/Desktop/orbit.kmz
 
 ## What you'll see
 
-A plain-English summary: points, distance, time (a cautious guess that includes climbing and the trip out and back), highest point, speed. Then the warnings, then three files beside each other: `orbit.kmz` (for DJI Fly), `orbit.geojson` (open it in any map tool) and `orbit.png` (parcel in gold, route in blue, start green, end red, target ringed).
+A plain-English summary: the parcel's size (for a parcel number, the county's acreage, the same number the flight list shows; for a file, the area of every piece of the outline), points, distance, time (a cautious guess that includes climbing and the trip out and back), highest point, speed. Then the warnings (for example when the lowest point is under 60 ft, where trees, power lines and poles can be in the way), then three files beside each other: `orbit.kmz` (for DJI Fly), `orbit.geojson` (open it in any map tool) and `orbit.png` (parcel in gold, route in blue, start green, end red, target ringed).
 
 The tool refuses to write anything when:
 
