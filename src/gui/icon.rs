@@ -33,10 +33,9 @@ impl Canvas {
         let i = ((y * SIZE + x) * 4) as usize;
         let da = self.px[i + 3] as f32 / 255.0;
         let oa = a + da * (1.0 - a);
-        for c in 0..3 {
-            let s = rgba[c] as f32;
+        for (c, &s) in rgba[..3].iter().enumerate() {
             let d = self.px[i + c] as f32;
-            self.px[i + c] = ((s * a + d * da * (1.0 - a)) / oa).round() as u8;
+            self.px[i + c] = ((s as f32 * a + d * da * (1.0 - a)) / oa).round() as u8;
         }
         self.px[i + 3] = (oa * 255.0).round() as u8;
     }
@@ -138,12 +137,13 @@ mod tests {
 
     const GOLD: Rgb = [201, 168, 76];
 
-    /// (pixels drawn mostly in `fg`, pixels drawn mostly as track).
+    /// (pixels drawn in `fg`, pixels drawn as track). Each ring pixel is
+    /// painted once, so its colour is exact even at the soft edges.
     fn counts(px: &[u8], fg: Rgb) -> (usize, usize) {
         let mut on = 0;
         let mut track = 0;
         for p in px.chunks_exact(4) {
-            if p[3] < 128 {
+            if p[3] == 0 {
                 continue;
             }
             if [p[0], p[1], p[2]] == fg {
@@ -176,7 +176,7 @@ mod tests {
         let share = h_on as f64 / total as f64;
         assert!((share - 0.5).abs() < 0.03, "half ring is {share:.3} filled");
         // The filled half is the right-hand one (clockwise from the top).
-        let right = half.chunks_exact(4).enumerate().filter(|(i, p)| p[3] >= 128 && [p[0], p[1], p[2]] == GOLD && (*i as u32 % SIZE) >= SIZE / 2).count();
+        let right = half.chunks_exact(4).enumerate().filter(|(i, p)| p[3] > 0 && [p[0], p[1], p[2]] == GOLD && (*i as u32 % SIZE) >= SIZE / 2).count();
         assert_eq!(right, h_on);
     }
 

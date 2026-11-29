@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Live map</title>
+<style>
+/*CSS*/
+/*BRAND*/
+html, body { background: var(--bg); overflow: hidden; }
+body { display: flex; flex-direction: column; }
+.top { height: 58px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 22px; border-bottom: 1px solid #1f231c; }
+.top .brand { font-weight: 700; font-size: 15px; letter-spacing: .02em; white-space: nowrap; }
+.top .sep { width: 1px; height: 22px; background: #2b2f2c; }
+.top .sum { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top .state { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); white-space: nowrap; }
+.main { flex: 1; display: flex; min-height: 0; }
+.stage { flex: 1; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.mapbox { flex: 1; min-height: 0; position: relative; border-radius: 14px; overflow: hidden; background: #0f130e; border: 1px solid #1f231c; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; }
+.legend { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; }
+.legend span { font-size: 11px; background: rgba(12, 15, 10, .85); border: 1px solid #2b2f2c; border-radius: 99px; padding: 4px 9px; }
+.empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; text-align: center; padding: 40px; }
+.empty[hidden] { display: none; }
+.rail { width: 380px; flex: none; border-left: 1px solid #1f231c; padding: 18px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.overall .pct { font: 600 22px var(--mono); }
+.overall .bar { height: 8px; margin: 8px 0; }
+.overall .l { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text2); }
+.nowcard { padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: var(--accent-line); }
+.nowcard .t { font-size: 18px; font-weight: 700; }
+.nowcard .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; font-size: 12px; }
+.nowcard .grid .k { color: var(--muted); }
+.nowcard .file { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text2); }
+.nowcard .file .thumb { width: 54px; height: 36px; border-radius: 5px; }
+.nowcard .file .thumb svg { transform: scale(.6); transform-origin: 0 0; }
+.logwrap { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
+.log { list-style: none; margin: 0; font: 11.5px/1.75 var(--mono); color: var(--text2); background: #0f130e; border: 1px solid #1f231c; border-radius: 10px; padding: 10px 12px; flex: 1; overflow-y: auto; -webkit-user-select: text; user-select: text; }
+.log li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log .ts { color: var(--faint); }
+.log .fn { color: var(--accent); }
+.rbtns { display: flex; gap: 10px; }
+.rbtns button { flex: 1; }
+.timeline { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.timeline .ticks { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--muted); }
+.timeline .track { position: relative; height: 26px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.timeline .seg { position: absolute; top: 4px; bottom: 4px; border-radius: 5px; overflow: hidden; background: #3a3220; }
+.timeline .seg[data-s=done] { background: var(--green); }
+.timeline .seg[data-s=wait] { background: var(--line); border: 1px dashed #4a4740; }
+.timeline .seg i { display: block; height: 100%; background: var(--accent); }
+.timeline .note { font-size: 11.5px; color: var(--muted); }
+
+/* map marks: a flight's state colours its dots, path and outline */
+.fl { --c: var(--faint); }
+.fl[data-s=done] { --c: var(--green); }
+.fl[data-s=now], .fl[data-s=part] { --c: var(--accent); }
+.fl .ring { fill: var(--c); fill-opacity: .07; stroke: var(--c); stroke-width: 2; }
+.fl .path { fill: none; stroke: var(--c); stroke-opacity: .4; stroke-width: 1.2; }
+.fl .dot { fill: var(--c); }
+.fl[data-s=wait] .dot { fill: none; stroke: var(--c); stroke-width: 1.2; }
+.fl .ctr { fill: none; stroke: var(--c); stroke-width: 1.4; stroke-dasharray: 3 3; }
+.lbl rect { fill: rgba(12, 15, 10, .86); stroke: var(--c); stroke-opacity: .6; }
+.lbl .a { font: 600 11px -apple-system, sans-serif; fill: var(--c); }
+.fl[data-s=wait] .lbl .a { fill: var(--text2); }
+.lbl .b { font: 11px var(--mono); fill: var(--text2); }
+.pulse { fill: none; stroke: var(--accent); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; animation: pulse 1.4s ease-out infinite; }
+@keyframes pulse { from { transform: scale(1); opacity: .9; } to { transform: scale(3.2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+.cone { fill: var(--accent); fill-opacity: .18; stroke: var(--accent); stroke-opacity: .5; }
+.furn { fill: var(--text); fill-opacity: .85; }
+.scale { stroke: var(--text2); stroke-width: 2; }
+.scale-t { font: 10px -apple-system, sans-serif; fill: var(--text2); }
+</style>
+</head>
+<body>
+<header class="top" id="top"></header>
+<div class="main">
+  <section class="stage">
+    <div class="mapbox" id="mapbox">
+      <svg id="map" role="img" aria-label="Map of the flights: photo positions light up as they are copied"></svg>
+      <div class="legend" aria-hidden="true">
+        <span class="ok">&#9679; copied &amp; checked</span><span class="gold">&#9679; copying</span><span class="muted">&#9675; waiting</span>
+      </div>
+      <div class="empty" id="empty"></div>
+    </div>
+    <div class="timeline" id="timeline"></div>
+  </section>
+  <aside class="rail">
+    <div class="overall" id="overall"></div>
+    <div id="now"></div>
+    <div class="logwrap"><div class="cap">LIVE LOG</div><ol class="log" id="log" aria-live="off"></ol></div>
+    <div class="rbtns" id="rbtns"></div>
+  </aside>
+</div>
+<script>
+/*UIJS*/
+</script>
+<script>
+'use strict';
+(() => {
+  const { h, svg } = dj;
+  const $ = (id) => document.getElementById(id);
+  const M_LAT = 110540, M_LON = 111320; // metres per degree
+
+  // ---- positions of files already copied, one per file (not per copy) ----
+  let dots = [];          // {f, lat, lon, yaw}
+  let seen = new Set();
+  let proj = null;        // current projection; null = rebuild everything
+  let flightEls = [];     // per flight: {g, dots, path, pts, label}
+  let logShown = 0;       // id of the newest log line on screen
+
+  dj.onReset = () => { dots = []; seen = new Set(); proj = null; logShown = 0; $('log').replaceChildren(); };
+  dj.onMsg = (m) => {
+    if (m.t === 'ev' && m.e.type === 'flights') proj = null;
+    if (m.t !== 'ev' || m.e.type !== 'file_done' || m.e.lat == null || m.e.lon == null) return;
+    const key = `${m.e.flight}/${m.e.name}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const d = { f: m.e.flight, lat: m.e.lat, lon: m.e.lon, yaw: m.e.yaw };
+    dots.push(d);
+    if (proj && !addDot(d)) proj = null; // outside the view: refit
+  };
+
+  // ---- projection: local equirectangular around the flights' centre ----
+  function fit(W, H) {
+    const S = dj.S, pts = [];
+    for (const f of S.flights) {
+      for (const r of f.parcel_rings || []) for (const [lon, lat] of r) pts.push([lat, lon]);
+      if (f.centre) pts.push(f.centre);
+    }
+    for (const d of dots) pts.push([d.lat, d.lon]);
+    if (!pts.length) return null;
+    const lat0 = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+    const lon0 = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const kx = Math.cos((lat0 * Math.PI) / 180) * M_LON;
+    const xy = pts.map(([la, lo]) => [(lo - lon0) * kx, (la - lat0) * M_LAT]);
+    const xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const pad = 60;
+    const s = Math.min(4, (W - 2 * pad) / Math.max(1, maxX - minX), (H - 2 * pad) / Math.max(1, maxY - minY)); // px per metre
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    return {
+      W, H, s,
+      at: (lat, lon) => [W / 2 + ((lon - lon0) * kx - cx) * s, H / 2 - ((lat - lat0) * M_LAT - cy) * s],
+    };
+  }
+  const inside = ([x, y]) => x >= 0 && y >= 0 && x <= proj.W && y <= proj.H;
+
+  function addDot(d) {
+    const el = flightEls[d.f];
+    if (!el) return true;
+    const p = proj.at(d.lat, d.lon);
+    if (!inside(p)) return false;
+    el.dots.appendChild(svg('circle', { class: 'dot', cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: 2.7 }));
+    el.pts.push(p);
+    el.path.setAttribute('points', el.pts.map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' '));
+    return true;
+  }
+
+  function labelFor(S, f, i) {
+    const st = dj.flightState(i);
+    const n = dj.files(f), done = Math.floor(dj.flightFrac(i) * n);
+    const a = dj.place(f) || (f.apn ? `No address · ${f.county || 'parcel'}` : `Flight ${f.num}`);
+    const b = [f.apn, st === 'done' ? `${n} checked` : st === 'wait' ? 'waiting' : `${done} / ${n}`].filter(Boolean).join(' · ');
+    return [a, b];
+  }
+
+  function build() {
+    const box = $('mapbox'), W = box.clientWidth, H = box.clientHeight, S = dj.S;
+    const map = $('map');
+    map.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    proj = fit(W, H);
+    flightEls = [];
+    $('empty').hidden = !!proj;
+    if (!proj) {
+      $('empty').textContent = S.started ? 'Waiting for positions from the drone…' : 'No drone connected. The map fills in as photos are copied.';
+      map.replaceChildren();
+      return;
+    }
+    const defs = svg('defs', null, svg('pattern', { id: 'g', width: 50, height: 50, patternUnits: 'userSpaceOnUse' },
+      svg('path', { d: 'M50 0H0V50', fill: 'none', stroke: '#1f241e', 'stroke-width': 1 })));
+    const layers = [defs, svg('rect', { width: W, height: H, fill: 'url(#g)' })];
+    S.flights.forEach((f, i) => {
+      const g = svg('g', { class: 'fl', 'data-s': dj.flightState(i) });
+      let box0 = null;
+      for (const r of f.parcel_rings || []) {
+        const pts = r.map(([lon, lat]) => proj.at(lat, lon));
+        g.appendChild(svg('polygon', { class: 'ring', points: pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ') }));
+        for (const [x, y] of pts) box0 = box0 ? [Math.min(box0[0], x), Math.min(box0[1], y)] : [x, y];
+      }
+      if (f.centre && !(f.parcel_rings || []).length) {
+        const c = proj.at(f.centre[0], f.centre[1]);
+        g.appendChild(svg('circle', { class: 'ctr', cx: c[0], cy: c[1], r: 14 }));
+        box0 = [c[0] - 14, c[1] + 18];
+      }
+      const path = svg('polyline', { class: 'path', points: '' });
+      const dg = svg('g');
+      g.append(path, dg);
+      let label = null;
+      if (box0) {
+        const [a, b] = labelFor(S, f, i);
+        const ta = svg('text', { class: 'a', x: 8, y: 15 }, a), tb = svg('text', { class: 'b', x: 8, y: 29 }, b);
+        const rect = svg('rect', { x: 0, y: 0, rx: 7, width: Math.max(a.length * 6.6, b.length * 6.9) + 16, height: 36 });
+        label = svg('g', { class: 'lbl', transform: `translate(${(box0[0] + 6).toFixed(1)} ${(box0[1] + 6).toFixed(1)})` }, rect, ta, tb);
+      }
+      flightEls[i] = { g, dots: dg, path, pts: [], label, a: label && label.children[1], b: label && label.children[2], rect: label && label.children[0] };
+      layers.push(g);
+    });
+    // Labels above every flight's dots.
+    const labels = svg('g', null, flightEls.filter((e) => e && e.label).map((e) => { e.label.classList.add('fl'); return e.label; }));
+    const cur = svg('g', { id: 'cur' });
+    // North arrow and scale bar.
+    const nice = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+    const metres = nice.reduce((best, m) => (Math.abs(m * proj.s - 100) < Math.abs(best * proj.s - 100) ? m : best), nice[0]);
+    const len = metres * proj.s;
+    const furn = svg('g', null,
+      svg('path', { class: 'furn', d: `M${W - 30} ${H - 48} l7 24 l-7 -5 l-7 5 z` }),
+      svg('text', { class: 'scale-t', x: W - 34, y: H - 52 }, 'N'),
+      svg('path', { class: 'scale', d: `M20 ${H - 20} H${20 + len} M20 ${H - 25} V${H - 15} M${20 + len} ${H - 25} V${H - 15}` }),
+      svg('text', { class: 'scale-t', x: 20, y: H - 30 }, metres >= 1000 ? `${metres / 1000} km` : `${metres} m`));
+    map.replaceChildren(...layers, labels, cur, furn);
+    for (const d of dots) addDot(d);
+  }
+
+  function update() {
+    const S = dj.S;
+    S.flights.forEach((f, i) => {
+      const el = flightEls[i];
+      if (!el) return;
+      const st = dj.flightState(i);
+      el.g.setAttribute('data-s', st);
+      if (el.label) {
+        el.label.setAttribute('data-s', st);
+        const [a, b] = labelFor(S, f, i);
+        el.a.textContent = a;
+        el.b.textContent = b;
+      }
+    });
+    // The newest file: a pulse, and a cone for the camera's heading.
+    const cur = $('cur');
+    if (!cur) return;
+    const L = S.last;
+    if (!L || L.lat == null || S.copyDone) { cur.replaceChildren(); return; }
+    const [x, y] = proj.at(L.lat, L.lon);
+    const kids = [svg('circle', { class: 'pulse', cx: x, cy: y, r: 6 })];
+    if (L.yaw != null) {
+      const r = 46, w = (28 * Math.PI) / 180, a = (L.yaw * Math.PI) / 180;
+      const p = (t) => `${(x + Math.sin(t) * r).toFixed(1)} ${(y - Math.cos(t) * r).toFixed(1)}`;
+      kids.unshift(svg('path', { class: 'cone', d: `M${x.toFixed(1)} ${y.toFixed(1)} L${p(a - w)} L${p(a + w)} Z` }));
+    }
+    cur.replaceChildren(...kids);
+  }
+
+  // ---- header, right rail, timeline ----
+  function top(S) {
+    const v = dj.speed();
+    let state, color;
+    if (!S.started) { state = 'Watching for the drone'; color = '--faint'; }
+    else if (S.end || S.finished) { state = S.finished && S.finished.safe_to_unplug ? 'Done · safe to unplug' : 'Done'; color = '--green'; }
+    else if (S.wipeQ || S.jobsQ) { state = 'Waiting for your answer in the panel'; color = '--amber'; }
+    else if (S.copyDone) { state = 'Finishing up'; color = '--green'; }
+    else { state = S.dests.length ? `Copying${v ? ` · ${Math.round(v / 1e6)} MB/s` : ''}` : 'Reading the drone'; color = '--accent'; }
+    return [h('span', { class: 'dotmark', style: `background:var(${color})` }), state];
+  }
+
+  function overall(S) {
+    const fr = dj.frac(), left = dj.left();
+    return [h('div', { class: 'row', style: 'justify-content:space-between;align-items:baseline' }, h('span', { class: 'cap' }, 'OVERALL'), h('span', { class: 'pct' }, `${Math.floor(fr * 100)}%`)),
+      h('div', { class: 'bar' }, h('i', { style: `width:${(fr * 100).toFixed(1)}%` })),
+      h('div', { class: 'l' }, h('span', null, `${dj.num(S.doneFiles)} / ${dj.num(S.totalFiles)} ${S.dests.length > 1 ? 'copies' : 'files'} · ${dj.gb(S.doneBytes)} / ${dj.gb(S.totalBytes)} GB`),
+        left != null && !S.copyDone ? h('span', { class: 'gold' }, `~${dj.dur(left)} left`) : null)];
+  }
+
+  function nowCard(S) {
+    let i = S.last && !S.copyDone ? S.last.flight : S.flights.findIndex((_, k) => !dj.flightDone(k));
+    const f = S.flights[i];
+    if (!f) {
+      return S.flights.length ? h('div', { class: 'card nowcard' }, h('div', { class: 'cap ok' }, 'ALL FLIGHTS CHECKED'), h('div', { class: 't' }, `${S.flights.length} flight${S.flights.length === 1 ? '' : 's'} copied`)) : null;
+    }
+    const st = dj.flightState(i);
+    const kv = (k, v, mono) => h('div', null, h('div', { class: 'k' }, k), h('div', { class: mono ? 'mono' : null }, v));
+    const L = S.last && S.last.flight === i && !S.copyDone ? S.last : null;
+    let file = null;
+    if (L) {
+      const bits = [`${dj.kindWord(L.kind)[0].toUpperCase()}${dj.kindWord(L.kind).slice(1)} ${dj.fileNo(L.name)}`];
+      if (L.alt_m != null) bits.push(`${Math.round(L.alt_m)} m up`);
+      if (L.yaw != null) bits.push(`facing ${dj.compass(L.yaw)}`);
+      file = h('div', { class: 'file' }, dj.thumb(L.name), bits.join(' · '));
+    }
+    return h('div', { class: 'card nowcard' },
+      h('div', { class: 'cap gold' }, `${st === 'wait' ? 'NEXT' : 'NOW'} · FLIGHT ${f.num}`),
+      h('div', { class: 't' }, f.address || (f.apn ? `Parcel ${f.apn}` : `Flight ${f.num}`)),
+      h('div', { class: 'grid' },
+        kv('APN', f.apn || 'none', !!f.apn),
+        kv('Inside city limits', f.city || (f.county ? `Unincorporated ${f.county}` : 'Unincorporated')),
+        kv('Size', f.acres != null ? `${f.acres.toFixed(1)} acres` : '–'),
+        kv('Flown', `${dj.hm12(f.start)} to ${dj.hm12(f.end)}`)),
+      file);
+  }
+
+  const toMin = (s) => { const m = /^(\d{1,2}):(\d{2})/.exec(s || ''); return m ? +m[1] * 60 + +m[2] : null; };
+  function timeline(S) {
+    const fs = S.flights.map((f, i) => ({ i, a: toMin(f.start), b: toMin(f.end) })).filter((x) => x.a != null && x.b != null);
+    if (!fs.length) return null;
+    const lo = Math.min(...fs.map((x) => x.a)) - 10, hi = Math.max(...fs.map((x) => x.b)) + 10, span = Math.max(1, hi - lo);
+    const fmt = (m) => dj.hm12(`${Math.floor(m / 60) % 24}:${String(Math.round(m % 60)).padStart(2, '0')}`);
+    const ticks = [0, 1, 2, 3].map((k) => h('span', null, fmt(lo + (span * k) / 3)));
+    const segs = fs.map(({ i, a, b }) => {
+      const st = dj.flightState(i);
+      return h('div', { class: 'seg', 'data-s': st, title: `Flight ${S.flights[i].num}`, style: `left:${((a - lo) / span) * 100}%;width:${Math.max(1.5, ((b - a) / span) * 100)}%` },
+        st === 'now' || st === 'part' ? h('i', { style: `width:${(dj.flightFrac(i) * 100).toFixed(1)}%` }) : null);
+    });
+    return [h('div', { class: 'ticks' }, ticks), h('div', { class: 'track' }, segs), h('div', { class: 'note' }, 'Each bar is one flight, from first to last photo.')];
+  }
+
+  function newLogLines(S) {
+    const ol = $('log');
+    for (const l of S.log) {
+      if (l.id <= logShown) continue;
+      logShown = l.id;
+      const f = l.flight != null && S.flights[l.flight] ? h('span', { class: 'fn' }, `F${S.flights[l.flight].num} `) : null;
+      ol.prepend(h('li', null, h('span', { class: 'ts' }, `${dj.clockSec(l.at)} `), f, l.text));
+    }
+    while (ol.children.length > 250) ol.lastChild.remove();
+  }
+
+  // Buttons are made once and only updated, so a click is never lost.
+  const openBtn = h('button', { onclick: () => dj.post({ t: 'open_folder' }) }, 'Open folder');
+  const clearBtn = h('button', { onclick: () => dj.post({ t: 'show_panel' }) }, 'Clear drone');
+  const panelBtn = h('button', { onclick: () => dj.post({ t: 'show_panel' }) }, 'Show panel');
+  $('rbtns').append(openBtn, clearBtn);
+  const brandEl = h('div', { class: 'brand' });
+  const sumEl = h('div', { class: 'sum' });
+  const stateEl = h('div', { class: 'state' });
+  $('top').append(dj.mark('app', 22), brandEl, h('div', { class: 'sep' }), sumEl, h('div', { class: 'grow' }), stateEl, panelBtn);
+
+  let lastSize = '';
+  dj.render = () => {
+    const S = dj.S;
+    brandEl.replaceChildren(`${(dj.brand || 'Drone').toUpperCase()} `, h('span', { class: 'gold' }, 'OFFLOAD'));
+    const bits = [];
+    if (S.started) bits.push(dj.day(S.started));
+    if (S.flights.length) bits.push(`${S.flights.length} flight${S.flights.length === 1 ? '' : 's'}`);
+    if (S.found) bits.push(`${dj.num(S.found.new_files)} files`, `${dj.gb(S.found.new_bytes)} GB`);
+    sumEl.textContent = bits.join(' · ');
+    stateEl.replaceChildren(...top(S));
+    clearBtn.disabled = !S.wipeQ;
+    clearBtn.textContent = S.wipeQ ? 'Clear drone\u2026' : 'Clear drone';
+    clearBtn.title = S.wipeQ ? 'Answer in the panel' : 'Asked in the panel after the copy';
+
+    const box = $('mapbox'), size = `${box.clientWidth}x${box.clientHeight}`;
+    if (!proj || size !== lastSize) { lastSize = size; build(); }
+    if (proj) update();
+    $('overall').replaceChildren(...overall(S));
+    $('now').replaceChildren(...[nowCard(S)].filter(Boolean));
+    $('timeline').replaceChildren(...[timeline(S)].flat().filter(Boolean));
+    newLogLines(S);
+  };
+  window.addEventListener('resize', () => { proj = null; dj.render(); });
+  dj.render();
+})();
+</script>
+</body>
+</html>

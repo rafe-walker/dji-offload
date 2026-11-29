@@ -18,7 +18,9 @@ html, body { background: transparent; overflow: hidden; }
 #body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 #body::-webkit-scrollbar { width: 0; }
 #jobs:empty { display: none; }
-#jobs { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 300px; flex: none; }
+#jobs { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; min-height: 0; }
+body[data-view=done] #body:has(+ #jobs:not(:empty)) { flex: none; }
+#jobs::-webkit-scrollbar { width: 0; }
 #foot { display: flex; flex-direction: column; gap: 10px; }
 #foot .btns { display: flex; gap: 10px; }
 #foot .btns > button { flex: 1; }
@@ -106,7 +108,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
   });
 
   function ring(size, r, w, parts, label) {
-    const c = size / 2, len = 2 * Math.PI * r;
+    const c = size / 2;
     return h('div', { class: 'ringbox', style: `width:${size}px;height:${size}px` },
       svg('svg', { width: size, height: size, viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': label.aria },
         parts.map((p) => svg('circle', {
@@ -115,7 +117,6 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
           transform: `rotate(-90 ${c} ${c})`,
         }))),
       h('div', { class: 'mid' }, h('div', { class: 'pct' }, label.big), h('div', { class: 'lbl' }, label.small)));
-    void len;
   }
 
   // ---- header ----
@@ -262,7 +263,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
     };
     return [
       h('div', { class: 'ask' },
-        ring(104, 44, 9, [{ color: '#3d3420' }, { color: 'var(--amber)', frac: 1 }], { big: dj.gb(q.bytes), small: 'GB ON DRONE', aria: `${dj.gb(q.bytes)} GB on the drone` }),
+        ring(120, 51, 9, [{ color: '#3d3420' }, { color: 'var(--amber)', frac: 1 }], { big: dj.gb(q.bytes), small: 'GB ON DRONE', aria: `${dj.gb(q.bytes)} GB on the drone` }),
         h('h1', { style: 'font-size:22px' }, 'Clear the drone?'),
         h('p', null, q.kept.length
           ? `${dj.num(q.files)} files are safely copied and checked. ${dj.num(q.kept.length)} are not checked everywhere yet and stay on the drone.`
@@ -353,6 +354,7 @@ label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
 
   dj.render = () => {
     const S = dj.S, v = view(S);
+    document.body.dataset.view = v;
     // Header and footer hold buttons: rebuild them only when their text changes.
     const hk = v === 'done' ? JSON.stringify(doneState(S)) : v === 'wipe' ? `${S.wipeQ.files}` : v === 'copy' ? `${!!(S.wipe && !S.wipeDone)}${!!S.copyDone}${!!S.dests.length}` : '';
     dj.section($('head'), `${v}|${S.started}|${hk}`, () => head(S, v));

@@ -328,12 +328,44 @@ feature-service URL and field names in `src/geo.rs`.
 ./dji-offload uninstall    # remove the agent; footage and settings stay
 ```
 
-To upgrade, download the new release and run `install` again.
+To upgrade, download the new release and run `install` again (or
+`install --menubar` in menu-bar mode).
 
 First-run prompts on macOS:
 - **Removable volume access:** allow it. Otherwise the agent sees an empty drive.
 - **Notifications:** they are posted through AppleScript. If none appear,
   enable notifications for *Script Editor* in System Settings → Notifications.
+
+### Menu-bar app (`install --menubar`)
+
+Two ways to run automatically; exactly one is installed at a time:
+
+| Mode | launchd agent | What runs |
+| --- | --- | --- |
+| `install` | `io.github.rafe-walker.dji-offload` (StartOnMount) | `run --auto` on every mount; notifications and dialogs |
+| `install --menubar` | `io.github.rafe-walker.dji-offload.menubar` (RunAtLoad, restarted after a crash but not after Quit) | `menubar`: panel, menu-bar icon, live map |
+
+Each install removes the other agent; `uninstall` removes both. The
+**Start at login** item in the menu switches between them (off goes back to
+the mount agent).
+
+How it works:
+- A watcher looks under `volumes_root` every 2 s. A new drone mount starts
+  one offload (`run --auto` semantics) on a worker thread; the same mount is
+  not offloaded again until it goes away. A newly plugged-in backup drive
+  (`mark-backup`) starts a backup sweep. If the mount agent is installed the
+  app leaves offloads to it.
+- The engine reports through the same event contract as the Terminal
+  (`src/events.rs`). The panel and map are local web views with no network
+  access; a map opened mid-run is replayed the whole run so far.
+- Closing the panel while it asks means **Keep** (the drone is not cleared)
+  and **decide later** for the flights (`dji-offload tag` any time).
+- Only one copy of the app runs (`menubar.lock` in the state folder).
+- Output goes to `~/Library/Logs/dji-offload.log` under launchd.
+
+`dji-offload menubar --demo` plays a fictional run (parcels `999-…`) through
+the real panel, icon and map, including both questions. It never starts the
+engine or touches the drone; the menu's other items are real.
 
 ## 6. Troubleshooting
 

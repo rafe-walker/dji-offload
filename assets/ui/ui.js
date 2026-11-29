@@ -139,7 +139,7 @@ const dj = (() => {
         S.samples.push([at, e.done_bytes]);
         while (S.samples.length > 2 && at - S.samples[0][0] > 4000) S.samples.shift();
         const to = S.dests.length > 1 ? ` · ${destLabel(e.dest)}` : '';
-        log(at, `${kindWord(e.kind)} ${fileNo(e.name)} copied · checked${to}`, e.flight);
+        log(at, `${kindWord(e.kind)} ${fileNo(e.name)} checked${to}`, e.flight);
         break;
       }
       case 'file_failed':

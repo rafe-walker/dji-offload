@@ -33,7 +33,6 @@ mod term_ui;
 mod testutil;
 mod wipe;
 
-use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
@@ -195,18 +194,12 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::MarkDrive { path } => {
-            if !path.is_dir() {
-                bail!("{} is not a mounted drive", path.display());
-            }
-            fs::write(path.join(detect::DEST_MARKER), "dji-offload copies drone footage here\n")?;
+            detect::mark_destination(&path)?;
             println!("Marked. Offloads will also go to {}.", path.join(Config::load()?.external_folder).display());
             Ok(())
         }
         Cmd::UnmarkDrive { path } => {
-            let m = path.join(detect::DEST_MARKER);
-            if m.exists() {
-                fs::remove_file(m)?;
-            }
+            detect::unmark_destination(&path)?;
             println!("Unmarked {}.", path.display());
             Ok(())
         }

@@ -94,6 +94,29 @@ access files on a removable volume: choose **Allow**.
 Optional: `dji-offload mark-drive /Volumes/YourBackupDrive` to copy every
 offload there as well.
 
+## Menu-bar app
+
+```sh
+./dji-offload install --menubar   # start the menu-bar app at login instead of the mount agent
+dji-offload menubar --demo        # see it with a made-up run, no drone needed
+```
+
+The menu-bar app watches for the drone itself. When one is plugged in, a
+floating panel at the top right of the screen shows the copy as it happens
+(progress, speed, time left, each flight with its address and APN), then asks
+before clearing the drone, then asks what the flights were for. It stays
+until you close it. The menu-bar icon turns into a progress ring while
+copying, amber when it is waiting for you, and a green check when the drone
+is safe to unplug. **Show live map** draws each photo position as it lands,
+over the parcel outlines.
+
+The menu also covers the everyday commands: open the Drone folder, back up
+now, clear-the-drone and eject settings, which external drive gets a copy
+(`mark-drive`) or the backup sweep (`mark-backup`), update parcel data, open
+the settings file, and start at login. The app and the mount agent never
+both run: `install --menubar` replaces the agent, plain `install` brings it
+back, `uninstall` removes both.
+
 ## Commands
 
 | Command | What it does |
@@ -109,6 +132,8 @@ offload there as well.
 | `dji-offload backup [--to PATH] [--dry-run]` | Run a backup sweep now |
 | `dji-offload wipe [--yes]` | Delete files from the drone that are verified on every destination |
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
+| `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
+| `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |
 
 Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.

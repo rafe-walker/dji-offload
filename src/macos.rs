@@ -249,3 +249,20 @@ mod tests {
         assert!(s.contains("T\\\" &"), "{s}");
     }
 }
+
+#[cfg(test)]
+mod agent_tests {
+    use super::*;
+
+    #[test]
+    fn the_two_agents_differ_as_intended() {
+        let bin = Path::new("/x/bin/dji-offload");
+        let mount = plist_text(LABEL, bin, &["run", "--auto"], "  <key>StartOnMount</key><true/>").unwrap();
+        assert!(mount.contains("<string>run</string>\n    <string>--auto</string>") && mount.contains("StartOnMount"));
+        let keys = "  <key>RunAtLoad</key><true/>";
+        let mb = plist_text(MENUBAR_LABEL, bin, &["menubar"], keys).unwrap();
+        assert!(mb.contains(&format!("<string>{MENUBAR_LABEL}</string>")) && mb.contains("<string>menubar</string>"));
+        assert!(!mb.contains("StartOnMount"));
+        assert_ne!(plist_for(LABEL).unwrap(), plist_for(MENUBAR_LABEL).unwrap());
+    }
+}
