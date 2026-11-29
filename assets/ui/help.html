@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Drone Offload Help</title>
+<style>
+/*CSS*/
+/*BRAND*/
+html, body { background: var(--bg); overflow: hidden; }
+body { display: flex; -webkit-user-select: text; user-select: text; }
+aside { width: 290px; flex: none; border-right: 1px solid #1f231c; display: flex; flex-direction: column; min-height: 0; }
+.search { padding: 16px 16px 10px; }
+.search input {
+  width: 100%; font: inherit; font-size: 13.5px; color: var(--text); background: var(--card);
+  border: 1px solid var(--line2); border-radius: 10px; min-height: 40px; padding: 0 12px;
+}
+.search input::placeholder { color: var(--faint); }
+#list { flex: 1; overflow-y: auto; padding: 0 10px 16px; display: flex; flex-direction: column; gap: 2px; }
+#list::-webkit-scrollbar, main::-webkit-scrollbar { width: 8px; }
+#list::-webkit-scrollbar-thumb, main::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 99px; }
+.grp { margin: 14px 8px 4px; }
+.topic { text-align: left; min-height: 34px; padding: 0 10px; border: 0; border-radius: 8px; font-size: 13px; color: var(--text2); }
+.topic:hover { background: var(--card); }
+.topic[aria-current=true] { background: var(--card2); color: var(--accent); font-weight: 600; }
+.topic[hidden], .grp[hidden] { display: none; }
+main { flex: 1; min-width: 0; overflow-y: auto; padding: 28px 40px 48px; }
+article { max-width: 680px; line-height: 1.6; font-size: 14px; color: var(--text2); }
+article[hidden] { display: none; }
+article h1 { color: var(--text); margin-bottom: 14px; font-size: 24px; }
+article h2 { margin: 28px 0 8px; font-size: 13px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+article h3 { margin: 18px 0 6px; font-size: 14.5px; color: var(--text); }
+article p { margin: 0 0 12px; }
+article ul, article ol { margin: 0 0 12px; padding-left: 22px; }
+article li { margin-bottom: 4px; }
+article code { font: 12.5px var(--mono); background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; color: var(--text); }
+article pre { margin: 0 0 14px; background: var(--card3); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
+article pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.7; }
+article blockquote { margin: 0 0 14px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--card2); border-radius: 0 8px 8px 0; color: var(--text); }
+article strong { color: var(--text); }
+#none { display: none; padding: 40px; color: var(--muted); }
+body[data-empty="1"] #none { display: block; }
+body[data-empty="1"] article { display: none; }
+</style>
+</head>
+<body>
+<aside>
+  <div class="search"><input id="q" type="search" placeholder="Search help" autocomplete="off" spellcheck="false" aria-label="Search help"></div>
+  <nav id="list"><!--LIST--></nav>
+</aside>
+<main id="main">
+<!--ARTICLES-->
+<div id="none">Nothing matches that. Try one word, like "clear", "map" or "backup".</div>
+</main>
+<script>
+'use strict';
+// The pages are already in the document as escaped HTML; this only shows and
+// hides them. No page text is ever built from a string here.
+const topics = [...document.querySelectorAll('.topic')];
+const caps = [...document.querySelectorAll('.grp')];
+const arts = new Map([...document.querySelectorAll('article')].map((a) => [a.id.slice(2), a]));
+const q = document.getElementById('q');
+const main = document.getElementById('main');
+const haystack = new Map(topics.map((t) => [t.dataset.id, (t.textContent + ' ' + arts.get(t.dataset.id).textContent).toLowerCase()]));
+let current = null;
+
+function show(id) {
+  if (!arts.has(id)) return;
+  current = id;
+  for (const [k, a] of arts) a.hidden = k !== id;
+  for (const t of topics) t.setAttribute('aria-current', String(t.dataset.id === id));
+  main.scrollTop = 0;
+}
+
+function filter() {
+  const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+  let first = null;
+  for (const t of topics) {
+    const hay = haystack.get(t.dataset.id);
+    t.hidden = !words.every((w) => hay.includes(w));
+    if (!t.hidden && !first) first = t.dataset.id;
+  }
+  for (const c of caps) {
+    let n = c.nextElementSibling, any = false;
+    while (n && n.classList.contains('topic')) { if (!n.hidden) any = true; n = n.nextElementSibling; }
+    c.hidden = !any;
+  }
+  document.body.dataset.empty = first ? '0' : '1';
+  if (first && (!current || haystack.get(current) === undefined || topics.find((t) => t.dataset.id === current).hidden)) show(first);
+}
+
+for (const t of topics) t.addEventListener('click', () => show(t.dataset.id));
+q.addEventListener('input', filter);
+q.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { const t = topics.find((x) => !x.hidden); if (t) show(t.dataset.id); }
+  if (e.key === 'Escape') { q.value = ''; filter(); }
+});
+if (topics.length) show(topics[0].dataset.id);
+q.focus();
+</script>
+</body>
+</html>

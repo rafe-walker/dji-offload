@@ -2,13 +2,19 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "wip/**"]
   pull_request:
+  workflow_dispatch:
   release:
     types: [published]
 
 permissions:
   contents: read
+
+# A newer push to the same branch replaces a run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
   test:
@@ -19,9 +25,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # The Still Grabber tests run a real ffmpeg on a synthetic clip.
+      - run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg)
+      - name: Help docs up to date
+        # Fails when a CLI subcommand or tray menu item has no page in
+        # docs/help, a page names something that is gone, or a page lacks a
+        # required section. See CONTRIBUTING.md.
+        run: "cargo test --locked help::"
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 
+  # Tests and lints the macOS-only code (panel, menu bar, live map).
   # macOS runners are sometimes short on capacity; this job reports but
   # never blocks a release.
   test-macos:
@@ -31,7 +45,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
   release:
     if: github.event_name == 'release'

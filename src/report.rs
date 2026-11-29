@@ -11,7 +11,10 @@ use crate::geo::{Place, title_case};
 pub fn folder_name(f: &Flight, place: &Place) -> String {
     match place.main() {
         Some(p) => format!("{}_APN-{}", f.default_folder(), p.apn),
-        None => f.default_folder(),
+        None => match crate::land::folder_suffix(place.land.as_ref(), place.plss.as_deref()) {
+            Some(suffix) => format!("{}_{suffix}", f.default_folder()),
+            None => f.default_folder(),
+        },
     }
 }
 
@@ -59,7 +62,14 @@ pub fn write(dir: &Path, f: &Flight, place: &Place, model: &str, parcel_source: 
         }
         None if place.geotagged == 0 => s += "Parcel (APN):  no GPS in these files\n",
         None if parcel_source.is_none() => s += "Parcel (APN):  parcel database not installed (run `dji-offload parcels update`)\n",
+        None if place.land.is_some() => s += "Parcel (APN):  none (not a county-taxed parcel)\n",
         None => s += "Parcel (APN):  outside the parcel data (not in Cochise County?)\n",
+    }
+    if let Some(l) = &place.land {
+        s += &format!("Land manager:  {}\n", l.line());
+    }
+    if let Some(p) = &place.plss {
+        s += &format!("Legal location: {p}\n");
     }
     if parcel_source.is_some() && place.geotagged > 0 {
         s += &format!("Jurisdiction:  {}\n", place.city_label());
@@ -80,6 +90,9 @@ pub fn write(dir: &Path, f: &Flight, place: &Place, model: &str, parcel_source: 
     s += &format!("\nGeotagged files: {}\n", place.geotagged);
     if let Some(src) = parcel_source {
         s += &format!("Parcel data: Cochise County Assessor, local copy from {src}\n");
+        if place.land.is_some() || place.plss.is_some() {
+            s += "Land data: AZ State Land Dept (State Trust), BLM (Surface Management Agency, PLSS)\n";
+        }
     }
     s += "Written by dji-offload. Parcel data is for reference only; it is not a survey.\n";
     fs::write(dir.join("shoot-info.txt"), s)?;

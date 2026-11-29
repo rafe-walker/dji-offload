@@ -22,23 +22,39 @@ use crate::geo::{Lookup, Place, title_case};
 use crate::imaging::{self, Flagged};
 use crate::naming::{self, Described};
 use crate::report_pdf;
+use crate::target::{self, Aim, Choices};
+use crate::video::{self, VideoReport};
 use crate::jobs::Job;
 
 pub struct FieldReport {
+    /// Photo coverage. Not computed for a flight that is mainly video.
     pub coverage: Option<Coverage>,
     pub flagged: Vec<Flagged>,
     pub photos: Vec<PathBuf>,
+    /// Clips, length, sides filmed and clip problems; `None` with no video.
+    pub video: Option<VideoReport>,
 }
 
 impl FieldReport {
-    /// One line for a notification, e.g. "coverage OK · 2 soft photos (0042, 0043)".
+    /// A flight with at least as many clips as photos: judged on its video.
+    pub fn mainly_video(&self) -> bool {
+        self.video.as_ref().is_some_and(|v| !v.clips.is_empty() && v.clips.len() >= self.photos.len())
+    }
+
+    /// One line for a notification, e.g. "coverage OK · 2 soft photos (0042, 0043)",
+    /// or "8 clips, 11 min, filmed N/E/W sides" for a video flight.
     pub fn headline(&self) -> String {
         let mut parts = Vec::new();
+        let video = self.video.as_ref();
+        if self.mainly_video() {
+            parts.extend(video.map(VideoReport::headline));
+        }
         if let Some(c) = &self.coverage {
             parts.push(if c.has_gaps() { c.summary() } else { "coverage OK".into() });
         }
         if self.flagged.is_empty() {
-            if !self.photos.is_empty() {
+            // Nothing is said about photos on a video flight.
+            if !self.photos.is_empty() && !self.mainly_video() {
                 parts.push("all photos look sharp and well exposed".into());
             }
         } else {
@@ -46,11 +62,17 @@ impl FieldReport {
             let more = if self.flagged.len() > 4 { ", …" } else { "" };
             parts.push(format!("{} to check ({}{more})", plural(self.flagged.len(), "photo", "photos"), names.join(", ")));
         }
+        if !self.mainly_video() {
+            parts.extend(video.map(VideoReport::headline));
+        }
+        parts.extend(video.and_then(VideoReport::flag_line));
         parts.join(" · ")
     }
 
     pub fn needs_attention(&self) -> bool {
-        !self.flagged.is_empty() || self.coverage.as_ref().is_some_and(Coverage::has_gaps)
+        !self.flagged.is_empty()
+            || self.coverage.as_ref().is_some_and(Coverage::has_gaps)
+            || self.video.as_ref().is_some_and(VideoReport::needs_attention)
     }
 }
 
@@ -84,7 +106,7 @@ fn par_each<T: Sync>(items: &[T], f: impl Fn(&T) -> Result<()> + Sync) -> Result
 }
 
 /// `DJI_20260428182706_0042_D.JPG` -> `0042`.
-fn short_name(p: &Path) -> String {
+pub(crate) fn short_name(p: &Path) -> String {
     let n = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
     n.split('_').nth(2).map(str::to_string).unwrap_or(n)
 }
@@ -105,11 +127,19 @@ fn media_in(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
     v
 }
 
+/// The flight folder's photos (JPEGs), in name order.
+pub fn photos_in(dir: &Path) -> Vec<PathBuf> {
+    media_in(dir, &[".JPG", ".JPEG"])
+}
+
 /// Blur/exposure, coverage and the KML map for one flight folder.
-pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Lookup>) -> Result<FieldReport> {
+pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Lookup>, logs: Option<&crate::pointing::LogLookup>) -> Result<FieldReport> {
     let photos = media_in(dir, &[".JPG", ".JPEG"]);
-    let mut shots: Vec<Shot> = photos.iter().filter_map(|p| coverage::read_shot(p)).collect();
-    shots.extend(media_in(dir, &[".MP4", ".MOV"]).iter().filter_map(|p| coverage::read_shot(p)));
+    let videos = media_in(dir, &[".MP4", ".MOV"]);
+    let photo_shots: Vec<Shot> = photos.iter().filter_map(|p| coverage::read_shot(p)).collect();
+    // The map shows every geotagged file; coverage is judged per kind of media.
+    let mut shots = photo_shots.clone();
+    shots.extend(videos.iter().filter_map(|p| coverage::read_shot(p)));
 
     let mut parcels = Vec::new();
     if let Some(l) = lookup {
@@ -120,27 +150,39 @@ pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Look
             }
         }
     }
-    let cov = parcels.first().filter(|_| !shots.is_empty()).map(|(_, _, rings)| coverage::coverage(&shots, rings));
+    let main_rings = parcels.first().map(|(_, _, rings)| rings.as_slice());
+    let video = (!videos.is_empty()).then(|| video::analyze(&videos, main_rings, logs));
+    let mainly_video = video.as_ref().is_some_and(|v| v.clips.len() >= photos.len());
+    // Photo coverage ignores clips, and is not asked of a flight that is mostly video.
+    let cov = main_rings
+        .filter(|_| !photo_shots.is_empty() && !mainly_video)
+        .map(|rings| coverage::coverage(&photo_shots, rings));
     let flagged = imaging::assess(&photos);
     if !shots.is_empty() {
         crate::kml::write_kml(&dir.join("map.kml"), title, &shots, &parcels, cov.as_ref())?;
     }
 
     let mut txt = format!("Field checks for {title}\n\n");
-    match &cov {
-        Some(c) => txt += &format!("Coverage: {}\n", c.summary()),
-        None => txt += "Coverage: not checked (needs GPS, altitude and the parcel database)\n",
+    if let Some(v) = &video {
+        txt += &v.text();
     }
-    if flagged.is_empty() {
-        txt += "Photos: none flagged\n";
-    } else {
-        txt += &format!("Photos to check ({}):\n", flagged.len());
-        for f in &flagged {
-            txt += &format!("  {}  {}\n", f.path.file_name().unwrap_or_default().to_string_lossy(), f.reasons.join(", "));
+    if !photos.is_empty() || video.is_none() {
+        match &cov {
+            Some(c) => txt += &format!("Coverage: {}\n", c.summary()),
+            None if mainly_video => txt += "Photo coverage: not checked on a video flight\n",
+            None => txt += "Coverage: not checked (needs GPS, altitude and the parcel database)\n",
+        }
+        if flagged.is_empty() {
+            txt += "Photos: none flagged\n";
+        } else {
+            txt += &format!("Photos to check ({}):\n", flagged.len());
+            for f in &flagged {
+                txt += &format!("  {}  {}\n", f.path.file_name().unwrap_or_default().to_string_lossy(), f.reasons.join(", "));
+            }
         }
     }
     fs::write(dir.join("field-checks.txt"), txt)?;
-    Ok(FieldReport { coverage: cov, flagged, photos })
+    Ok(FieldReport { coverage: cov, flagged, photos, video })
 }
 
 /// Library samples must be at least this high above take-off.
@@ -181,8 +223,10 @@ fn taken(p: &Path) -> chrono::NaiveDateTime {
     })
 }
 
-/// Describe the photos that will be delivered, numbered in time order.
-fn describe_all(good: &[PathBuf], site: Option<&naming::Site>, prefix: &str) -> Vec<Described> {
+/// Describe the photos that will be delivered, numbered in time order, and
+/// score each against the flight's target (`aim`). Photos that show a
+/// chosen target are named relative to it (`label`).
+fn describe_all(good: &[PathBuf], site: Option<&naming::Site>, prefix: &str, aim: Option<&Aim>, label: &str) -> Vec<Described> {
     let mut v: Vec<(chrono::NaiveDateTime, PathBuf)> = good.iter().map(|p| (taken(p), p.clone())).collect();
     v.sort();
     v.into_iter()
@@ -201,29 +245,49 @@ fn describe_all(good: &[PathBuf], site: Option<&naming::Site>, prefix: &str) -> 
                 height: None,
             });
             let has_fix = shot.lat != 0.0 || shot.lon != 0.0;
-            naming::describe(p, shot, t, site.filter(|_| has_fix), i + 1, prefix)
+            let aim = aim.filter(|_| has_fix);
+            let score = aim.map(|a| a.score(&shot));
+            let on_parcel = aim.and_then(|a| a.on_parcel(&shot));
+            let subject = aim.filter(|a| a.explicit && score.is_some_and(|s| s >= target::SHOWS)).map(|a| {
+                let (lat, lon) = a.latlon();
+                naming::Subject { label, lat, lon }
+            });
+            let mut d = naming::describe(p, shot, t, site.filter(|_| has_fix), subject.as_ref(), i + 1, prefix);
+            d.score = score;
+            d.on_parcel = on_parcel;
+            d
         })
         .collect()
 }
 
-/// The cover photo: the sharpest angled shot aimed at the property,
-/// preferring golden hour; falls back to any delivered photo.
+/// The cover photo: the sharpest angled shot that best shows the target
+/// (or, with nothing to aim at, is aimed at the property), preferring golden
+/// hour; falls back to any delivered photo.
 fn pick_hero(described: &[Described]) -> Option<PathBuf> {
-    let candidates: Vec<&Described> = described
-        .iter()
-        .filter(|d| !d.nadir && d.facing_parcel && d.shot.rel_alt_m.is_none_or(|a| a >= 20.0))
-        .collect();
-    let pool: Vec<&Described> = if candidates.is_empty() { described.iter().collect() } else { candidates };
-    if pool.is_empty() {
-        return None;
-    }
-    let step = (pool.len() / 12).max(1);
+    let high = |d: &&Described| !d.nadir && d.shot.rel_alt_m.is_none_or(|a| a >= 20.0);
+    let score = |d: &Described| d.score.unwrap_or(0.0);
+    let scored = described.iter().any(|d| d.score.is_some());
+    let pool: Vec<&Described> = if scored {
+        let mut v: Vec<&Described> = described.iter().filter(high).filter(|d| score(d) >= target::SHOWS).collect();
+        if v.is_empty() {
+            v = described.iter().collect();
+        }
+        // Image quality is costly to measure: only the dozen best views.
+        v.sort_by(|a, b| score(b).total_cmp(&score(a)));
+        v.truncate(12);
+        v
+    } else {
+        let candidates: Vec<&Described> = described.iter().filter(high).filter(|d| d.facing_parcel).collect();
+        let pool: Vec<&Described> = if candidates.is_empty() { described.iter().collect() } else { candidates };
+        let step = (pool.len() / 12).max(1);
+        pool.into_iter().step_by(step).collect()
+    };
     pool.iter()
-        .step_by(step)
         .filter_map(|d| {
             let q = imaging::quality(&d.path).ok()?;
             let bonus = if d.light == Some("golden hour") { 1.3 } else { 1.0 };
-            Some((q.sharpness * bonus, d.path.clone()))
+            let aim = if scored { 0.5 + score(d) } else { 1.0 };
+            Some((q.sharpness * bonus * aim, d.path.clone()))
         })
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, p)| p)
@@ -232,28 +296,50 @@ fn pick_hero(described: &[Described]) -> Option<PathBuf> {
 
 /// Up to `n` photos for the report: distinct angled views first (from at
 /// least `SAMPLE_MIN_ALT_M` up, near-repeats dropped), then straight-down
-/// frames spread across the flight.
+/// frames spread across the flight. When photos are scored against a
+/// target, only those that show it (or, for straight-down frames, look at
+/// the main parcel) are used, the best views first; if none do, the old
+/// unscored choice is used rather than an empty report.
 fn feature(described: &[Described], n: usize) -> Vec<usize> {
+    let scored = described.iter().any(|d| d.score.is_some());
+    let v = feature_from(described, n, scored);
+    if scored && v.is_empty() { feature_from(described, n, false) } else { v }
+}
+
+fn feature_from(described: &[Described], n: usize, by_target: bool) -> Vec<usize> {
     let spread = |idx: Vec<usize>, k: usize| -> Vec<usize> {
         if idx.len() <= k || k == 0 {
             return idx.into_iter().take(k).collect();
         }
         (0..k).map(|i| idx[i * (idx.len() - 1) / (k - 1).max(1)]).collect()
     };
-    // Highest first, so of two near-repeats the loftier view wins.
-    let mut oblique: Vec<usize> = (0..described.len())
-        .filter(|&i| !described[i].nadir && described[i].shot.rel_alt_m.is_none_or(|a| a >= SAMPLE_MIN_ALT_M))
-        .collect();
-    oblique.sort_by(|&a, &b| alt(&described[b]).total_cmp(&alt(&described[a])));
+    let high = |d: &Described| d.shot.rel_alt_m.is_none_or(|a| a >= SAMPLE_MIN_ALT_M);
+    let score = |i: usize| described[i].score.unwrap_or(0.0);
+    let shows = |d: &Described| !by_target || d.score.is_none_or(|s| s >= target::SHOWS);
+    let mut oblique: Vec<usize> = (0..described.len()).filter(|&i| !described[i].nadir && high(&described[i]) && shows(&described[i])).collect();
+    // Best first, so of two near-repeats the better one wins: the one that
+    // shows the target best, else the loftier view.
+    oblique.sort_by(|&a, &b| {
+        let by_alt = alt(&described[b]).total_cmp(&alt(&described[a]));
+        if by_target { score(b).total_cmp(&score(a)).then(by_alt) } else { by_alt }
+    });
     let mut kept: Vec<usize> = Vec::new();
     for i in oblique {
         if !kept.iter().any(|&j| near_repeat(&described[i], &described[j])) {
             kept.push(i);
         }
     }
+    // Plenty to choose from: keep the best views, then spread them over the
+    // flight (and so around the property) for variety.
+    if by_target {
+        kept.truncate(n.saturating_mul(2).max(1));
+    }
     kept.sort();
     let nadir: Vec<usize> = (0..described.len())
-        .filter(|&i| described[i].nadir && described[i].shot.rel_alt_m.is_none_or(|a| a >= SAMPLE_MIN_ALT_M))
+        .filter(|&i| {
+            let d = &described[i];
+            d.nadir && high(d) && (shows(d) || d.on_parcel == Some(true))
+        })
         .collect();
     let mut v = spread(kept, n);
     let room = n.saturating_sub(v.len());
@@ -301,14 +387,56 @@ fn brand(cfg: &Config) -> report_pdf::Brand {
 /// Files earlier versions put in a Delivery folder that named the camera.
 const LEGACY: [&str; 3] = ["Contact Sheet.pdf", "shoot-info.txt", "map.kml"];
 
-/// Make the client and library outputs for a flight. Returns short notes.
-pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
-    let (dir, flight, place, job, cfg) = (ctx.dir, ctx.flight, ctx.place, ctx.job, ctx.cfg);
-    let mut notes = Vec::new();
+/// What goes into a flight's deliverables once the saved choices
+/// (`.dji-offload/choices.json`) are applied.
+struct Selection {
+    choices: Choices,
+    /// Every JPEG in the flight folder, in name (capture) order.
+    photos: Vec<PathBuf>,
+    /// Photos not delivered, with why: "left out" (chosen) or the field-check reasons.
+    left_out: std::collections::BTreeMap<PathBuf, String>,
+    described: Vec<Described>,
+    /// Indices into `described` given full report pages.
+    featured: Vec<usize>,
+    /// The chosen cover, when it is among the delivered photos.
+    cover: Option<PathBuf>,
+    parcels: Vec<(crate::geo::Parcel, Vec<crate::geo::Ring>)>,
+    /// The chosen target (lat, lon); `None` for the parcel-centre default.
+    target: Option<(f64, f64)>,
+    name: String,
+    /// Saved choices that no longer match a photo.
+    notes: Vec<String>,
+}
+
+impl Selection {
+    fn hero(&self) -> Option<PathBuf> {
+        self.cover.clone().or_else(|| pick_hero(&self.described))
+    }
+}
+
+fn file_of(p: &Path) -> String {
+    p.file_name().unwrap_or_default().to_string_lossy().to_string()
+}
+
+fn select(ctx: &BuildCtx) -> Result<Selection> {
+    let (dir, place, cfg) = (ctx.dir, ctx.place, ctx.cfg);
+    let choices = Choices::load(dir)?;
     let flagged: &[Flagged] = ctx.checks.map(|c| c.flagged.as_slice()).unwrap_or(&[]);
     let photos = media_in(dir, &[".JPG", ".JPEG"]);
-    let bad: std::collections::BTreeSet<&PathBuf> = flagged.iter().map(|f| &f.path).collect();
-    let good: Vec<PathBuf> = photos.iter().filter(|p| !bad.contains(p)).cloned().collect();
+    let mut left_out = std::collections::BTreeMap::new();
+    let mut good = Vec::new();
+    for p in &photos {
+        let n = file_of(p);
+        // Picking a flagged photo as the cover or a feature delivers it anyway.
+        let forced = choices.is_cover(&n) || choices.is_featured(&n);
+        if choices.is_excluded(&n) {
+            left_out.insert(p.clone(), "left out".to_string());
+        } else if let Some(f) = flagged.iter().find(|f| &f.path == p).filter(|_| !forced) {
+            left_out.insert(p.clone(), f.reasons.join(", "));
+        } else {
+            good.push(p.clone());
+        }
+    }
     let main = place.main();
     let address = main.and_then(|p| p.situs.as_deref()).map(title_case);
     let name = address.clone().or_else(|| main.map(|p| format!("APN {}", p.apn))).unwrap_or_else(|| "Aerial photography".into());
@@ -323,20 +451,67 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
     }
     let site = parcels.first().and_then(|(_, rings)| naming::Site::new(rings));
     let prefix = naming::slug(address.as_deref(), main.map(|p| p.apn.as_str()));
-    let described = describe_all(&good, site.as_ref(), &prefix);
+    let aim = Aim::for_flight(&choices, site.as_ref());
+    let described = describe_all(&good, site.as_ref(), &prefix, aim.as_ref(), choices.label());
+    let target = aim.as_ref().filter(|a| a.explicit).map(Aim::latlon);
+
+    let mut notes = Vec::new();
+    let featured = if choices.feature.is_empty() {
+        feature(&described, cfg.report_photos)
+    } else {
+        let v: Vec<usize> = (0..described.len()).filter(|&i| choices.is_featured(&file_of(&described[i].path))).collect();
+        let missing = choices.feature.len().saturating_sub(v.len());
+        if missing > 0 {
+            notes.push(format!("{} no longer in the folder", plural(missing, "chosen featured photo is", "chosen featured photos are")));
+        }
+        if v.is_empty() { feature(&described, cfg.report_photos) } else { v }
+    };
+    let cover = choices.cover.as_ref().and_then(|c| {
+        let hit = described.iter().find(|d| file_of(&d.path).eq_ignore_ascii_case(c)).map(|d| d.path.clone());
+        if hit.is_none() {
+            notes.push(format!("chosen cover {c} is no longer in the folder; picked one automatically"));
+        }
+        hit
+    });
+    Ok(Selection { choices, photos, left_out, described, featured, cover, parcels, target, name, notes })
+}
+
+/// Make the client and library outputs for a flight. Returns short notes.
+pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
+    let (dir, flight, job, cfg) = (ctx.dir, ctx.flight, ctx.job, ctx.cfg);
+    let sel = select(ctx)?;
+    let mut notes = sel.notes.clone();
+    let (described, parcels, name) = (&sel.described, &sel.parcels, &sel.name);
     let file_name = |d: &Described| -> String {
         if cfg.rename_delivery { d.file_name.clone() } else { d.path.file_name().unwrap_or_default().to_string_lossy().to_string() }
     };
 
     if job.client.is_some() {
-        let out = dir.join(format!("Delivery - {} - {}", safe(&name), flight.date));
+        let out = dir.join(format!("Delivery - {} - {}", safe(name), flight.date));
         for f in LEGACY {
             let _ = fs::remove_file(out.join(f));
         }
         let web = out.join("Photos (web)");
         fs::create_dir_all(&web)?;
+        // A delivered name can pass to another photo when the picks change
+        // (numbers shift): drop copies made from a different original, so no
+        // web or parcel-line copy keeps showing a photo that was left out.
+        let previous: std::collections::BTreeMap<String, String> = fs::read_to_string(dir.join("delivery-names.csv"))
+            .unwrap_or_default()
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(','))
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        for d in described {
+            let n = file_name(d);
+            if previous.get(&n).is_some_and(|o| *o != file_of(&d.path)) {
+                let _ = fs::remove_file(web.join(&n));
+                let _ = fs::remove_file(out.join(PARCEL_LINES_DIR).join(parcel_copy_name(&n)));
+            }
+        }
         // Remove web copies from an earlier naming scheme.
-        let want: std::collections::BTreeSet<String> = described.iter().map(&file_name).collect();
+        let want: std::collections::BTreeSet<String> = described.iter().map(file_name).collect();
         for e in fs::read_dir(&web)?.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
             if !want.contains(&n) {
@@ -351,7 +526,7 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
         // Index of what each delivered photo shows.
         let mut idx = String::from("number,file,title,position,details,latitude,longitude\n");
         let mut names = String::from("delivered,original\n");
-        for d in &described {
+        for d in described {
             let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
             idx += &format!(
                 "{},{},{},{},{},{:.6},{:.6}\n",
@@ -380,12 +555,29 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
             .collect();
         let cov = ctx.checks.and_then(|c| c.coverage.as_ref());
         if !shots.is_empty() {
-            crate::kml::write_kml(&out.join(format!("{} - Map.kml", safe(&name))), &name, &shots, &kml_parcels, cov)?;
+            crate::kml::write_kml(&out.join(format!("{} - Map.kml", safe(name))), name, &shots, &kml_parcels, cov)?;
         }
 
-        let report = build_report(ctx, &name, &described, &parcels, &file_name);
-        imaging_report(&out.join(format!("{} - Aerial Report.pdf", safe(&name))), &report)?;
-        let skipped = if bad.is_empty() { String::new() } else { format!(" ({} left out)", plural(bad.len(), "flagged photo", "flagged photos")) };
+        if job.overlay {
+            // Only the photos actually delivered (choices applied), drawn
+            // with the main parcel's outline.
+            let apn = ctx.place.main().map(|p| p.apn.as_str());
+            let main = parcels.iter().find(|(p, _)| Some(p.apn.as_str()) == apn);
+            notes.push(parcel_lines(&out, described, main, cfg, &file_name));
+        }
+
+        let report = build_report(ctx, &sel, &file_name);
+        imaging_report(&out.join(format!("{} - Aerial Report.pdf", safe(name))), &report)?;
+        let chosen = sel.left_out.values().filter(|r| *r == "left out").count();
+        let flagged = sel.left_out.len() - chosen;
+        let mut skipped = Vec::new();
+        if flagged > 0 {
+            skipped.push(format!("{} left out", plural(flagged, "flagged photo", "flagged photos")));
+        }
+        if chosen > 0 {
+            skipped.push(format!("{} you left out", plural(chosen, "photo", "photos")));
+        }
+        let skipped = if skipped.is_empty() { String::new() } else { format!(" ({})", skipped.join(", ")) };
         notes.push(format!("client delivery ready: {} and the report{skipped}", plural(described.len(), "photo", "photos")));
     }
 
@@ -393,7 +585,7 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
         let out = dir.join("Library Sample");
         fs::create_dir_all(&out)?;
         // The same distinct views the report features: angled first.
-        let picks: Vec<&Described> = feature(&described, cfg.library_sample_count).into_iter().map(|i| &described[i]).collect();
+        let picks: Vec<&Described> = feature(described, cfg.library_sample_count).into_iter().map(|i| &described[i]).collect();
         let want: std::collections::BTreeSet<String> = picks.iter().map(|d| format!("SAMPLE_{}", d.file_name)).collect();
         // Drop samples from earlier runs (older names, or named after the
         // camera files) so only the current set is offered.
@@ -413,19 +605,135 @@ pub fn build(ctx: &BuildCtx) -> Result<Vec<String>> {
     Ok(notes)
 }
 
+/// One line on how many photos show the flight's target, and the best ones.
+pub fn target_summary(ctx: &BuildCtx) -> Result<String> {
+    let sel = select(ctx)?;
+    let score = |d: &Described| d.score.unwrap_or(0.0);
+    let mut scored: Vec<&Described> = sel.described.iter().filter(|d| d.score.is_some()).collect();
+    if scored.is_empty() {
+        return Ok("No photo has the position and heading needed to check it against the target.".into());
+    }
+    let what = if sel.target.is_some() { format!("the {}", sel.choices.label()) } else { "the parcel".to_string() };
+    let shows = scored.iter().filter(|d| score(d) >= target::SHOWS).count();
+    scored.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    let best: Vec<String> =
+        scored.iter().take(3).filter(|d| score(d) > 0.0).map(|d| format!("{} ({:.0}%)", file_of(&d.path), score(d) * 100.0)).collect();
+    let mut line = format!("{} of {} show {what}", shows, plural(scored.len(), "photo", "photos"));
+    if !best.is_empty() {
+        line += &format!("; best: {}", best.join(", "));
+    }
+    Ok(line)
+}
+
+/// Long edge of the chooser's thumbnails, pixels.
+const THUMB_PX: u32 = 480;
+
+/// Write `choose.html` in the flight folder (never in the Delivery folder):
+/// every photo as a thumbnail with cover / feature / leave-out controls
+/// that spell out the exact `dji-offload report` command to run. Static,
+/// offline, no network. Thumbnails go in `.dji-offload/thumbs/`.
+pub fn write_chooser(ctx: &BuildCtx) -> Result<PathBuf> {
+    let sel = select(ctx)?;
+    let thumbs = ctx.dir.join(".dji-offload/thumbs");
+    fs::create_dir_all(&thumbs)?;
+    let thumb_name = |p: &Path| format!("{}.jpg", file_of(p));
+    let jobs: Vec<(PathBuf, PathBuf)> = sel.photos.iter().map(|p| (p.clone(), thumbs.join(thumb_name(p)))).collect();
+    // A photo that cannot be decoded simply has no thumbnail.
+    par_each(&jobs, |(src, dst)| {
+        if !dst.exists() {
+            let _ = imaging::web_copy(src, dst, THUMB_PX, 78);
+        }
+        Ok(())
+    })?;
+    let hero = sel.hero();
+    let at: std::collections::HashMap<&PathBuf, usize> = sel.described.iter().enumerate().map(|(i, d)| (&d.path, i)).collect();
+    let photos: Vec<serde_json::Value> = sel
+        .photos
+        .iter()
+        .map(|p| {
+            let n = file_of(p);
+            let i = at.get(p).copied();
+            let d = i.map(|i| &sel.described[i]);
+            serde_json::json!({
+                "file": n,
+                "thumb": thumbs.join(thumb_name(p)).is_file().then(|| thumb_name(p)),
+                "number": d.map(|d| d.number),
+                "title": d.map(|d| d.title.clone()),
+                "meta": d.map(|d| d.meta.clone()),
+                "score": d.and_then(|d| d.score).map(|s| (s * 100.0).round() as i64),
+                "featured": i.is_some_and(|i| sel.featured.contains(&i)),
+                "cover": hero.as_ref() == Some(p),
+                "excluded": sel.choices.is_excluded(&n),
+                "flag": sel.left_out.get(p).filter(|r| r.as_str() != "left out"),
+            })
+        })
+        .collect();
+    let data = serde_json::json!({
+        "folder": ctx.dir.display().to_string(),
+        "title": format!("{} · {}", sel.name, ctx.flight.date),
+        "target": sel.target.map(|(lat, lon)| format!("{} at {lat:.6}, {lon:.6}", sel.choices.label())),
+        "featurePinned": !sel.choices.feature.is_empty(),
+        "coverPinned": sel.cover.is_some(),
+        "photos": photos,
+    });
+    // Inside <script>: no "<", ">" or "&" can end the block or start markup.
+    let json = serde_json::to_string(&data)?.replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026");
+    let out = ctx.dir.join("choose.html");
+    fs::write(&out, CHOOSER_HTML.replacen("/*DATA*/", &json, 1))?;
+    Ok(out)
+}
+
+const CHOOSER_HTML: &str = include_str!("choose.html");
+
+
+/// Subfolder of a client delivery that holds the parcel-line copies.
+const PARCEL_LINES_DIR: &str = "Parcel lines";
+
+/// `<stem>_parcel.jpg`: the parcel-line copy of the delivered photo `delivered`.
+fn parcel_copy_name(delivered: &str) -> String {
+    let stem = Path::new(delivered).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| delivered.to_string());
+    format!("{stem}_parcel.jpg")
+}
+
+/// Write `Parcel lines/<name>_parcel.jpg` for every delivered photo that
+/// shows the main parcel. Photos without pose data, or where the parcel is not
+/// in frame, are skipped. Never fails the build: problems become the note.
+fn parcel_lines(out: &Path, described: &[Described], main: Option<&(crate::geo::Parcel, Vec<crate::geo::Ring>)>, cfg: &Config, file_name: &(dyn Fn(&Described) -> String + Sync)) -> String {
+    let Some((parcel, rings)) = main.filter(|(_, r)| !r.is_empty()) else {
+        return "parcel lines skipped: no parcel outline on file".into();
+    };
+    let dir = out.join(PARCEL_LINES_DIR);
+    let want: std::collections::BTreeSet<String> = described.iter().map(|d| parcel_copy_name(&file_name(d))).collect();
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            if !want.contains(&e.file_name().to_string_lossy().to_string()) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    let accent = crate::config::hex_rgb(&cfg.brand.accent).unwrap_or([0xB0, 0x8D, 0x57]);
+    let results = imaging::par_map(described, |d| -> bool {
+        let dst = dir.join(parcel_copy_name(&file_name(d)));
+        if dst.exists() {
+            return true;
+        }
+        crate::overlay::render(&d.path, &dst, cfg.delivery_long_edge, rings, &parcel.apn, accent).unwrap_or(false)
+    });
+    let made = results.iter().filter(|r| **r).count();
+    if made == 0 {
+        let _ = fs::remove_dir(&dir);
+        return "parcel lines: the parcel is not visible in any photo".into();
+    }
+    format!("parcel lines drawn on {} of {}", made, plural(described.len(), "photo", "photos"))
+}
+
 fn imaging_report(dst: &Path, r: &report_pdf::Report) -> Result<()> {
     report_pdf::write_report(dst, r)
 }
 
-fn build_report(
-    ctx: &BuildCtx,
-    name: &str,
-    described: &[Described],
-    parcels: &[(crate::geo::Parcel, Vec<crate::geo::Ring>)],
-    file_name: &dyn Fn(&Described) -> String,
-) -> report_pdf::Report {
+fn build_report(ctx: &BuildCtx, sel: &Selection, file_name: &dyn Fn(&Described) -> String) -> report_pdf::Report {
     let (flight, place, job, cfg) = (ctx.flight, ctx.place, ctx.job, ctx.cfg);
-    let featured = feature(described, cfg.report_photos);
+    let (name, described, parcels, featured) = (sel.name.as_str(), &sel.described, &sel.parcels, &sel.featured);
     let cov = ctx.checks.and_then(|c| c.coverage.as_ref());
     let mapping = cov.is_some_and(|c| c.kind == coverage::Kind::Mapping);
     let main = place.main();
@@ -449,6 +757,7 @@ fn build_report(
             })
             .collect(),
         footprints: fixes.iter().filter_map(|d| naming::footprint(&d.shot)).take(600).collect(),
+        target: sel.target.map(|(lat, lon)| report_pdf::MapTarget { lon, lat, label: capitalise(sel.choices.label()) }),
     };
 
     // Light at mid-flight.
@@ -481,6 +790,14 @@ fn build_report(
             facts.push(fact("Acreage", format!("{a:.2} acres")));
         }
         facts.push(fact("Jurisdiction", place.city_label()));
+    } else if place.land.is_some() && place.geotagged > 0 {
+        facts.push(fact("Jurisdiction", place.city_label()));
+    }
+    if let Some(l) = &place.land {
+        facts.push(fact("Land manager", l.line()));
+    }
+    if let Some(p) = &place.plss {
+        facts.push(fact("Legal location", p.clone()));
     }
     facts.push(fact("Date flown", date_long.clone()));
     facts.push(fact("Capture window", window.clone()));
@@ -531,7 +848,7 @@ fn build_report(
         integrity.push(format!("Archive fingerprint: {f}"));
     }
 
-    let hero = pick_hero(described);
+    let hero = sel.hero();
     let photos = featured
         .iter()
         .map(|&i| {
@@ -559,6 +876,9 @@ fn build_report(
             subtitle.push(format!("{a:.2} acres"));
         }
         subtitle.push(place.city_label());
+    } else {
+        subtitle.extend(place.land.as_ref().map(|l| l.label.clone()));
+        subtitle.extend(place.plss.clone());
     }
     let b = brand(cfg);
     report_pdf::Report {
@@ -586,5 +906,289 @@ fn capitalise(s: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::naming::Proj;
+    use crate::target::Target;
+    use crate::testutil::{geo_photo, mp4, parcel_db, srt_flight};
+
+    const LAT: f64 = 31.91;
+    const LON: f64 = -110.01;
+
+    /// (lat, lon) `east`/`north` metres from the target.
+    fn off(east: f64, north: f64) -> (f64, f64) {
+        let (lon, lat) = Proj::new(LAT, LON).lonlat(east, north);
+        (lat, lon)
+    }
+
+    fn shot(at: (f64, f64), alt: f64, pitch: f64, yaw: f64) -> Shot {
+        Shot {
+            name: String::new(),
+            lat: at.0,
+            lon: at.1,
+            rel_alt_m: Some(alt),
+            abs_alt_m: None,
+            gimbal_pitch: Some(pitch),
+            gimbal_yaw: Some(yaw),
+            focal_35mm: Some(24.0),
+            width: Some(6000),
+            height: Some(4000),
+        }
+    }
+
+    /// ~190 m square main parcel around the target (fictional APN 999-12-345A).
+    fn small_parcel() -> Vec<crate::geo::Ring> {
+        vec![vec![(-110.011, 31.909), (-110.009, 31.909), (-110.009, 31.911), (-110.011, 31.911), (-110.011, 31.909)]]
+    }
+
+    #[test]
+    fn featured_photos_show_the_target_not_neighbouring_plots() {
+        let site = naming::Site::new(&small_parcel()).unwrap();
+        let aim = Aim::new(LAT, LON, true, Some(&site));
+        let t0 = chrono::NaiveDate::from_ymd_opt(2026, 4, 28).unwrap().and_hms_opt(12, 0, 0).unwrap();
+        // Alternating: a view of the house from one side (40 m up), then a
+        // loftier one from the same orbit turned out over the next plot.
+        let mut shots = Vec::new();
+        for k in 0..6 {
+            let bearing = k as f64 * 60.0;
+            let (sb, cb) = bearing.to_radians().sin_cos();
+            let at = off(150.0 * sb, 150.0 * cb);
+            let toward = (bearing + 180.0) % 360.0;
+            shots.push(shot(at, 40.0, -15.0, toward));
+            shots.push(shot(at, 110.0, -10.0, bearing));
+        }
+        let described: Vec<Described> = shots
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let (score, on) = (aim.score(&s), aim.on_parcel(&s));
+                let path = PathBuf::from(format!("DJI_20260428120{i:03}_{:04}_D.JPG", i + 1));
+                let mut d = naming::describe(path, s, t0 + chrono::Duration::seconds(i as i64), Some(&site), None, i + 1, "P");
+                d.score = Some(score);
+                d.on_parcel = on;
+                d
+            })
+            .collect();
+        let towards = |i: usize| i.is_multiple_of(2);
+        let picked = feature(&described, 4);
+        assert_eq!(picked.len(), 4, "{picked:?}");
+        assert!(picked.iter().all(|&i| towards(i)), "picked a neighbouring plot: {picked:?}");
+        // Without scores (the old behaviour) the loftier off-target views get in.
+        let unscored: Vec<Described> = described.iter().cloned().map(|mut d| {
+            d.score = None;
+            d
+        }).collect();
+        assert!(feature(&unscored, 4).iter().any(|&i| !towards(i)));
+        // Nothing shows the target at all: still a report, not an empty one.
+        let blind: Vec<Described> = described.iter().cloned().map(|mut d| {
+            d.score = Some(0.0);
+            d
+        }).collect();
+        assert_eq!(feature(&blind, 4).len(), 4);
+    }
+
+    /// A client flight folder: six geotagged photos around the target (all
+    /// fictional), with photo 4 looking away from it.
+    fn client_flight() -> (tempfile::TempDir, Lookup, Vec<String>) {
+        let d = tempfile::tempdir().unwrap();
+        let lookup = parcel_db(d.path());
+        let dir = d.path().join("Flight-1_1827");
+        fs::create_dir_all(&dir).unwrap();
+        let views = [
+            (off(-106.0, -106.0), 60.0, -20.0, 45.0),
+            (off(106.0, 106.0), 60.0, -20.0, 225.0),
+            (off(106.0, -106.0), 60.0, -20.0, 315.0),
+            (off(-106.0, -106.0), 60.0, -20.0, 225.0),
+            (off(-106.0, 106.0), 60.0, -20.0, 135.0),
+            (off(0.0, 0.0), 80.0, -90.0, 0.0),
+        ];
+        let mut names = Vec::new();
+        for (k, (at, alt, pitch, yaw)) in views.into_iter().enumerate() {
+            let n = format!("DJI_2026042818270{k}_{:04}_D.JPG", k + 1);
+            fs::write(dir.join(&n), geo_photo(at.0, at.1, alt, pitch, yaw, k as u32)).unwrap();
+            names.push(n);
+        }
+        (d, lookup, names)
+    }
+
+    fn flight() -> Flight {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 4, 28).unwrap();
+        Flight { date: day, num: 1, start: day.and_hms_opt(18, 27, 0).unwrap(), end: day.and_hms_opt(18, 40, 0).unwrap(), folder: Some("Flight-1_1827".into()) }
+    }
+
+    #[test]
+    fn report_follows_the_target_and_saved_choices() {
+        let (d, lookup, names) = client_flight();
+        let dir = d.path().join("Flight-1_1827");
+        let place = lookup.place(&[(LAT, LON)]).unwrap();
+        let (flight, cfg) = (flight(), Config::default());
+        let job = Job { client: Some("Example Realty".into()), library: true, ..Job::default() };
+        let ctx = BuildCtx { dir: &dir, flight: &flight, place: &place, job: &job, cfg: &cfg, lookup: Some(&lookup), checks: None, fingerprint: None, parcel_date: None, videos: 0 };
+        let out = dir.join("Delivery - 100 Example Rd - 2026-04-28");
+
+        // A target with a label: photos that show it are named after it, and
+        // the one looking away is never featured or the cover.
+        Choices { target: Some(Target { lat: LAT, lon: LON, photo: None }), label: Some("house".into()), ..Choices::default() }.save(&dir).unwrap();
+        build(&ctx).unwrap();
+        let sel = select(&ctx).unwrap();
+        let file = |i: usize| file_of(&sel.described[i].path);
+        assert!(!sel.featured.is_empty() && sel.featured.iter().all(|&i| file(i) != names[3]), "{:?}", sel.featured);
+        assert_ne!(sel.hero().map(|p| file_of(&p)), Some(names[3].clone()));
+        let web: Vec<String> = fs::read_dir(out.join("Photos (web)")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(web.len(), 6, "{web:?}");
+        assert!(web.iter().any(|n| n.contains("aerial-of-house-from-southwest")), "{web:?}");
+        assert!(web.iter().any(|n| n.contains("top-down-over-house")), "{web:?}");
+        assert!(web.iter().all(|n| !n.to_uppercase().contains("DJI")), "{web:?}");
+        assert!(out.join("100 Example Rd - Aerial Report.pdf").is_file());
+
+        // Now the client's picks: the off-target photo as cover and a feature,
+        // photo 5 left out. A rebuild honours them; the target stays.
+        let mut ch = Choices::load(&dir).unwrap();
+        ch.cover = Some(names[3].clone());
+        ch.feature = vec![names[3].clone(), names[5].clone()];
+        ch.exclude = vec![names[4].clone()];
+        ch.save(&dir).unwrap();
+        let notes = build(&ctx).unwrap();
+        assert!(notes.iter().any(|n| n.contains("5 photos") && n.contains("1 photo you left out")), "{notes:?}");
+        let sel = select(&ctx).unwrap();
+        let featured: Vec<String> = sel.featured.iter().map(|&i| file_of(&sel.described[i].path)).collect();
+        assert_eq!(featured, vec![names[3].clone(), names[5].clone()]);
+        assert_eq!(sel.hero().map(|p| file_of(&p)), Some(names[3].clone()));
+        assert!(sel.described.iter().all(|d| file_of(&d.path) != names[4]));
+        assert_eq!(fs::read_dir(out.join("Photos (web)")).unwrap().count(), 5);
+        let index = fs::read_to_string(dir.join("delivery-names.csv")).unwrap();
+        assert!(!index.contains(&names[4]) && index.contains(&names[3]), "{index}");
+        assert!(fs::read_dir(dir.join("Library Sample")).unwrap().count() > 0);
+        assert_eq!(Choices::load(&dir).unwrap().label(), "house");
+
+        // A cover that has since been removed falls back, with a note.
+        fs::remove_file(dir.join(&names[3])).unwrap();
+        let notes = build(&ctx).unwrap();
+        assert!(notes.iter().any(|n| n.contains("chosen cover")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("1 chosen featured photo is no longer")), "{notes:?}");
+    }
+
+    #[test]
+    fn parcel_lines_follow_the_delivered_selection() {
+        let (d, lookup, names) = client_flight();
+        let dir = d.path().join("Flight-1_1827");
+        let place = lookup.place(&[(LAT, LON)]).unwrap();
+        let (flight, cfg) = (flight(), Config::default());
+        let job = Job { client: Some("Example Realty".into()), overlay: true, ..Job::default() };
+        let ctx = BuildCtx { dir: &dir, flight: &flight, place: &place, job: &job, cfg: &cfg, lookup: Some(&lookup), checks: None, fingerprint: None, parcel_date: None, videos: 0 };
+        let lines = dir.join("Delivery - 100 Example Rd - 2026-04-28").join(PARCEL_LINES_DIR);
+        // The originals that have a parcel-line copy, via the delivered names.
+        let with_lines = || -> std::collections::BTreeSet<String> {
+            let names = fs::read_to_string(dir.join("delivery-names.csv")).unwrap();
+            let copies: std::collections::BTreeSet<String> =
+                fs::read_dir(&lines).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+            let delivered: Vec<(String, String)> =
+                names.lines().skip(1).filter_map(|l| l.split_once(',')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+            for c in &copies {
+                assert!(delivered.iter().any(|(n, _)| parcel_copy_name(n) == *c), "stray copy {c}");
+            }
+            delivered.into_iter().filter(|(n, _)| copies.contains(&parcel_copy_name(n))).map(|(_, o)| o).collect()
+        };
+
+        let notes = build(&ctx).unwrap();
+        assert!(notes.iter().any(|n| n.starts_with("parcel lines drawn on")), "{notes:?}");
+        let before = with_lines();
+        let gone = names.iter().find(|n| before.contains(*n)).expect("some photo shows the parcel").clone();
+
+        // Leave that photo out: its parcel-line copy goes with it.
+        Choices { exclude: vec![gone.clone()], ..Choices::default() }.save(&dir).unwrap();
+        build(&ctx).unwrap();
+        let after = with_lines();
+        assert!(!after.contains(&gone), "{gone} left out but still has parcel lines");
+        let mut expect = before.clone();
+        expect.remove(&gone);
+        assert_eq!(after, expect);
+    }
+
+    #[test]
+    fn chooser_page_is_offline_and_escapes_names() {
+        let (d, lookup, names) = client_flight();
+        let dir = d.path().join("Flight-1_1827");
+        // A hostile file name must stay data.
+        let odd = "DJI_20260428182709_0009_<b>&x'.JPG";
+        fs::copy(dir.join(&names[0]), dir.join(odd)).unwrap();
+        let place = lookup.place(&[(LAT, LON)]).unwrap();
+        let (flight, cfg) = (flight(), Config::default());
+        let job = Job { client: Some("Example Realty".into()), ..Job::default() };
+        let ctx = BuildCtx { dir: &dir, flight: &flight, place: &place, job: &job, cfg: &cfg, lookup: Some(&lookup), checks: None, fingerprint: None, parcel_date: None, videos: 0 };
+        Choices { exclude: vec![names[1].clone()], ..Choices::default() }.save(&dir).unwrap();
+        let page = write_chooser(&ctx).unwrap();
+        assert_eq!(page, dir.join("choose.html"));
+        let html = fs::read_to_string(&page).unwrap();
+        assert!(!html.contains("<b>") && html.contains("\\u003cb\\u003e\\u0026x"), "name not escaped");
+        assert_eq!(html.matches("</script>").count(), 2);
+        assert!(!html.contains("http://") && !html.contains("https://"), "no remote resources");
+        assert!(!html.contains("innerHTML"));
+        let json = html.split("id=\"data\">").nth(1).unwrap().split("</script>").next().unwrap();
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        let photos = v["photos"].as_array().unwrap();
+        assert_eq!(photos.len(), 7);
+        assert!(photos.iter().any(|p| p["file"] == names[1].as_str() && p["excluded"] == true && p["number"].is_null()));
+        assert_eq!(photos.iter().filter(|p| p["cover"] == true).count(), 1);
+        assert!(dir.join(".dji-offload/thumbs").join(format!("{}.jpg", names[0])).is_file());
+        // Never shipped to the client.
+        assert!(!dir.join("Delivery - 100 Example Rd - 2026-04-28/choose.html").exists());
+    }
+
+    fn video_dir(clips: usize, with_srt: bool) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        for k in 1..=clips {
+            let p = d.path().join(format!("DJI_20260428182{k:03}_{k:04}_D.MP4"));
+            fs::write(&p, mp4(30.0, 3840, 2160, 30)).unwrap();
+            if with_srt {
+                fs::write(p.with_extension("SRT"), srt_flight(&[(31.9100, -110.0100); 10], Some(90.0))).unwrap();
+            }
+        }
+        d
+    }
+
+    #[test]
+    fn video_flight_headline_describes_the_footage() {
+        let d = video_dir(2, true);
+        let lookup = parcel_db(d.path());
+        let place = lookup.place(&[(31.91, -110.01)]).unwrap();
+        let r = field_checks(d.path(), "Flight 1", &place, Some(&lookup), None).unwrap();
+        assert_eq!(r.headline(), "2 clips, 60 s, flew over the parcel");
+        assert!(!r.needs_attention());
+        let txt = fs::read_to_string(d.path().join("field-checks.txt")).unwrap();
+        assert!(txt.contains("Video: 2 clips") && txt.contains("3840x2160 30 fps x2"), "{txt}");
+        assert!(!txt.contains("Oblique") && !txt.contains("Photos: none flagged"), "{txt}");
+    }
+
+    #[test]
+    fn mainly_video_never_warns_about_photos() {
+        let d = video_dir(8, true);
+        let lookup = parcel_db(d.path());
+        let place = lookup.place(&[(31.91, -110.01)]).unwrap();
+        let mut r = field_checks(d.path(), "Flight 1", &place, Some(&lookup), None).unwrap();
+        // Five photos next to eight clips: the photo-only message must not appear.
+        r.photos = (1..=5).map(|k| PathBuf::from(format!("DJI_20260428182706_{k:04}_D.JPG"))).collect();
+        assert!(r.mainly_video());
+        let h = r.headline();
+        assert!(h.starts_with("8 clips, 4 min"), "{h}");
+        assert!(!h.contains("Oblique") && !h.contains("photo"), "{h}");
+    }
+
+    #[test]
+    fn missing_sidecars_are_flagged_and_photo_flights_unchanged() {
+        let d = video_dir(1, false);
+        let r = field_checks(d.path(), "Flight 1", &Place::default(), None, None).unwrap();
+        assert!(r.needs_attention());
+        assert_eq!(r.headline(), "1 clip, 30 s · 1 video note (0001 has no .SRT)");
+
+        // No video: exactly the old photo headline.
+        let e = tempfile::tempdir().unwrap();
+        let r = field_checks(e.path(), "Flight 1", &Place::default(), None, None).unwrap();
+        assert!(r.video.is_none());
+        assert_eq!(r.headline(), "");
     }
 }

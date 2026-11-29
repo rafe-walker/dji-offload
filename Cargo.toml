@@ -1,6 +1,6 @@
 [package]
 name = "dji-offload"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Plug in a DJI drone: verified offload into dated, per-flight, parcel-tagged folders (offline Cochise County APN lookup)"
@@ -14,6 +14,7 @@ ab_glyph = { version = "0.2.32", default-features = false, features = ["std"] }
 anyhow = "1.0.105"
 blake3 = "1.8.7"
 chrono = "0.4.45"
+dji-log-parser = "=0.6.0"
 clap = { version = "4.6.9", features = ["derive"] }
 dirs = "7.0.0"
 fs4 = "1.1.0"
@@ -28,6 +29,12 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 toml = "1.2.2"
 ureq = "3.5.2"
+
+# The menu-bar app, panel and live map. macOS only: Linux never builds these.
+[target.'cfg(target_os = "macos")'.dependencies]
+tao = "0.38.0"
+wry = "0.58.2"
+tray-icon = "0.27.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"

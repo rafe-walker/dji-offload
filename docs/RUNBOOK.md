@@ -10,10 +10,18 @@ something looks wrong.
 2. Within a few seconds a notification says *"Mavic 4 found, copying…"*.
 3. Wait for *"done: N files (X GB) copied and verified"*. The drone is ejected
    automatically.
+   - If the drone had **nothing new**, it is **not ejected**: it stays mounted
+     so you can look at it in Finder ("Nothing new on the drone. It stays
+     connected…").
+   - If clearing the drone is on and it was cleared, a **"Drone cleared"**
+     window ("Deleted N checked files (X GB). Safe to unplug.") stays on screen
+     until you click OK. A notification alone was too easy to miss.
+   - If the drone could not be ejected (another app is using it), a window
+     tells you to eject it in Finder before unplugging.
 4. Unplug, swap batteries, fly again. The next plug-in copies only the new
    footage into the next flight folder.
 
-If the notification says **"problems"**, do **not** format the drone. Read the
+If a notification or window says **"problems"**, do **not** format the drone. Read the
 log (section 6), fix the cause, and plug in again. Files that already verified
 are not copied again.
 
@@ -37,7 +45,7 @@ mount event (launchd StartOnMount)
        ├─ shoot-info.txt per flight folder, per destination
        ├─ low-space warning for any destination under 20 GB
        ├─ wipe (if enabled): delete only files verified on every destination
-       ├─ notify, eject
+       ├─ notify, eject (only if something was copied or cleared)
        ├─ per new flight: ask who it's for (client / library / promo / later)
        ├─ field checks: blur/exposure, parcel coverage, map.kml
        ├─ deliverables: client Delivery folder, library samples
@@ -65,14 +73,24 @@ so they land in the same flight.
 ### Flights
 Files are processed in time order. A file joins an existing flight on the same
 date if it falls within 10 minutes (`flight_gap_minutes`) of that flight's
-start or end; otherwise it starts the next flight number for that day. Flights
-and each file's assignment are stored in the ledger, so:
+start or end; otherwise it starts the next flight number for that day.
+
+A flight also splits when the drone moves between properties: a geotagged file
+joins a flight only if it is within `flight_split_meters` (default 500;
+`set split-distance N`, 0 = off) of that flight's position, so a jump of more
+than that between consecutive geotagged files starts a new flight. A stored
+flight's position is its centre (the mean of its geotagged files). Photos use
+EXIF GPS, clips the first fix of their `.SRT`. Files with no GPS (sidecars,
+photos without a fix) join the flight of the nearest file in time, within the
+gap. Flights and each file's assignment are stored in the ledger, so:
 - downloading after every flight gives Flight-1, Flight-2, … rather than duplicates;
 - footage still being recorded at the previous plug-in extends its flight;
 - a backup drive plugged in later gets the same folder names.
 
 A folder name is fixed when the flight is first seen:
-`Flight-<n>_<HHMM>[_APN-<apn>]`. If a later download changes which parcel has
+`Flight-<n>_<HHMM>[_APN-<apn>]`, or for a flight with no county parcel
+`Flight-<n>_<HHMM>[_<land>][_<T-R-S>]` such as `Flight-1_1536_State-Trust_T16S-R21E-S12`
+or `..._BLM_T16S-R21E-S12`. If a later download changes which parcel has
 most files, `shoot-info.txt` is updated but the folder name is not.
 
 ### Parcel and city tagging
@@ -91,6 +109,38 @@ most files, `shoot-info.txt` is updated but the folder name is not.
 
 The county's `city` field in the parcel layer is the **owner's mailing city**,
 not the parcel's location, so it is deliberately not used.
+
+### Public land and legal location
+The county layer holds taxable parcels only, so State Trust and federal land
+would come out "no parcel". `parcels update` therefore also downloads four
+public layers, only for Cochise County plus a margin, into the same
+`parcels.db` (each with its own R-tree, about 6 MB in total):
+
+| Layer | Service | Used for |
+| --- | --- | --- |
+| State Trust surface parcels | `gisdata.azland.gov` `ASLD/Arizona_State_Trust_Land_Parcels` layer 0 | lease or parcel number |
+| BLM Surface Management Agency (AZ) | `gis.blm.gov/azarcgis` `lands/BLM_AZ_SMA` layer 0 | who manages the land (BLM, USFS, NPS, DoD, BOR, FWS, tribal, state, private) |
+| BLM field offices | `gis.blm.gov/arcgis` `admin_boundaries/BLM_Natl_AdminUnit_Generalized` layer 3 | "BLM (Tucson Field Office)" |
+| BLM PLSS sections (AZ) | `gis.blm.gov/azarcgis` `cadastral/BLM_AZ_PLSS` layer 2 | `T16S R21E Sec 12` |
+
+- **Lookup order**, per GPS fix: county parcel; if none, State Trust; if none,
+  SMA. The flight's land manager is the one most fixes landed on. PLSS is read
+  at the flight centre. A flight that has a county parcel is named as before.
+- **Where it shows:** `shoot-info.txt` ("Land manager", "Legal location"),
+  `flight-log.csv` (`land_manager`, `plss`), the Aerial Report facts and
+  `parcels lookup LAT LON`.
+- **Robust download:** pages are retried; a layer that fails keeps its rows from
+  the previous `parcels.db` and the update still succeeds. A failure of the county
+  or city layers keeps the whole old copy, as before. An older database without
+  these tables still works (no land manager, no PLSS) until the next update.
+- The State Trust layer also carries lessee names and billing addresses; the
+  downloader never requests those fields.
+- Not included yet: USGS PAD-US designations (no simple queryable service).
+
+> **Flying note (reminder, not written to client files):** State Trust land is
+> not open to everyone: recreational use generally needs a permit, and trust
+> land can be leased (grazing, farming). Federal land can carry its own drone
+> rules (national parks, wilderness, military airspace). Check before you fly.
 
 ### Copy safety
 - The file streams through a BLAKE3 hasher into `.<name>.partial`, then `fsync`.
@@ -166,6 +216,16 @@ unplugged:
   any part of the parcel left uncovered is named by compass sector. For
   oblique real-estate shots it counts shots from each side (N/E/S/W) and
   names any side with none.
+- **Video:** clips (`.MP4`/`.MOV`; `.LRF` proxies are ignored) are counted per
+  flight with total length and, when the `moov` box is readable, resolution and
+  frame rate (length falls back to the `.SRT`). The `.SRT` track, thinned to
+  one sample a second, is laid against the main parcel: with camera headings
+  the headline says which sides were filmed ("8 clips, 11 min, filmed N/E/W
+  sides"); with positions only it says the drone flew over or around the
+  parcel. Notes: a clip under 3 s, a clip with no GPS fix, an `.MP4` with no
+  `.SRT`, footage nowhere within 1 km of the parcel. A flight with at least as
+  many clips as photos is judged on its video and never gets a photo-coverage
+  warning; mixed flights report both. Photo-only flights are unchanged.
 - **Map:** `map.kml` holds the parcel outlines, camera positions and the
   flight path, with the coverage summary.
 
@@ -188,6 +248,30 @@ changes it later, and rebuilds that flight's outputs. `--ask` shows the
 dialog; `--clear` starts over. Outputs are only ever added; originals are
 never changed.
 
+### Parcel lines (`overlay on`)
+Optional, off by default. When a client flight has **Parcel lines** switched
+on (the fourth toggle next to Client / Library / Promo in the panel, or
+`tag --overlay`; `set overlay on` makes it the starting choice for every
+flight), the delivery also gets `Parcel lines/<photo name>_parcel.jpg`: the
+same web-size photo with the main parcel's outline drawn in the brand accent
+colour (`brand-accent`, default `#B08D57`) with a thin dark edge, and a small
+`APN 999-12-345A` label just inside the top of the visible outline.
+
+How it is drawn: a pinhole camera from the photo's own position, height above
+take-off, gimbal yaw / pitch / roll and focal length; the ground is a flat
+plane at take-off height. Each outline edge is clipped at the camera's near
+plane, projected, then clipped to the frame.
+
+- Straight-down shots are accurate. Angled shots are close but can drift a
+  few metres on sloping ground and with GPS error (1-3 m).
+- A photo is skipped (no `_parcel` copy) when it has no height, heading or
+  gimbal data, or when the parcel is not in frame. A flight with no parcel
+  outline on file gets none. The overlay never fails or delays the rest of
+  the delivery; the log line says how many photos got lines.
+- Only the client delivery gets them; originals and `Photos (web)/` are never
+  changed. Without `Parcel lines` on the flight nothing is written, and a
+  terminal `run` takes its answer from `overlay`.
+
 ### Client photo names and captions (`rename on`)
 Each delivered photo is described from its own position data, so names
 mean something to the client and never reveal the camera or aircraft:
@@ -202,6 +286,12 @@ mean something to the client and never reveal the camera or aircraft:
   and between −6° and −0.8° *twilight*. Light goes in the names of angled
   shots only; on straight-down mapping frames it adds nothing.
 
+With a target picked (`dji-offload target`, below), photos that show it
+are described from it instead: "Aerial of the house from the southeast"
+(`aerial-of-house-from-southeast`), "Top-down over the house"
+(`top-down-over-house`), "Taken 150 m southeast of the house". The label
+comes from `--label` (default "main building").
+
 Examples: `100-Example-Rd_014_aerial-from-sw_looking-ne_golden-hour.jpg`
 ("Aerial from the southwest, looking northeast") and
 `100-Example-Rd_120_top-down-north-edge.jpg`. Underscores separate the
@@ -213,13 +303,14 @@ prefix.
 
 ### The client report
 `<address> - Aerial Report.pdf`, branded from the `[brand]` settings:
-1. **Cover:** the hero photo (the sharpest angled shot aimed at the
-   property, golden hour preferred), title, APN · acres · jurisdiction,
+1. **Cover:** the hero photo (your `--cover`, else the sharpest of the
+   angled shots that best show the target, golden hour preferred), title, APN · acres · jurisdiction,
    "Prepared for", date, logo, contact links and a QR code to your website.
 2. **Site overview:** a vector map of the parcel and its neighbours with the
    flight path, every photo position (featured photos numbered),
    straight-down footprints, a north arrow and scale bar, plus key facts.
-3. **Photo pages:** up to `report_photos` featured photos. Distinct angled
+3. **Photo pages:** your `--feature` picks, else up to `report_photos`
+   photos that show the target. Distinct angled
    views (20 m up or higher; near-repeats from the same spot and heading
    dropped) each get a full-width page; straight-down frames, spread across
    the flight, share pages three at a time. Each has its number, caption,
@@ -232,6 +323,294 @@ prefix.
    ties the delivery to the archived files.
 
 Nothing in the report or its metadata names the aircraft or camera.
+
+### The target and your picks (`target`, `report`)
+A high orbit sees a long way, so many angled photos are mostly the
+neighbours' land. Picking the flight's **target** (the house, a barn, a
+well site) makes the report about it:
+
+```sh
+dji-offload target ~/Drone/2026-04-28/Flight-1_1827 --at 31.91,-110.01 --label house
+dji-offload target ~/Drone/2026-04-28/Flight-1_1827 --photo 0042   # where 0042 was aimed
+dji-offload target ~/Drone/2026-04-28/Flight-1_1827 --centre       # back to the parcel centre
+dji-offload target ~/Drone/2026-04-28/Flight-1_1827                # show it, and how many photos show it
+```
+
+`--photo` uses the photo's **look-at point**: where the middle of the frame
+meets the ground, from its height above take-off, gimbal pitch and heading
+(flat ground at take-off height assumed; a level shot is capped at 500 m, so
+use `--at` for those).
+
+**Scoring.** Each photo gets 0–100% for how well it shows the target:
+- *In frame:* the direction to the target is compared with the camera's
+  field of view (from the lens and frame size). In frame earns full credit,
+  dead centre most; just outside the edge earns a little (GPS and heading
+  are a few metres / degrees off); behind or well outside earns nothing.
+- *Aim point:* the closer the look-at point is to the target, the better
+  (half credit at about 60 m).
+- *Distance:* the further the camera, the smaller the target (half credit
+  at about 600 m).
+- *Main parcel:* a look-at point outside the main parcel costs up to 60%.
+
+A photo at 25% or more **shows the target**. Featured photos are picked
+from those (best first; of two near-repeats the better view wins; then
+spread over the flight for variety), the cover is the sharpest of the
+dozen best-scoring angled views (golden hour preferred), and library
+samples follow the same rule. If no photo shows it, the old choice is used
+rather than an empty report. With no target picked, the parcel centre is
+the target and any view of the main parcel counts. The report's site map
+marks a picked target with a ringed crosshair.
+
+**Your picks.** `report` rebuilds a flight's client delivery (web photos,
+index, map, PDF, library samples) from the files already copied; the drone
+is never touched:
+
+```sh
+dji-offload report ~/Drone/2026-04-28/Flight-1_1827 --cover 0042
+dji-offload report ~/Drone/2026-04-28/Flight-1_1827 --feature 0042,0047,0051 --exclude 0050,0053
+dji-offload report ~/Drone/2026-04-28/Flight-1_1827 --reset          # back to automatic picks
+```
+
+- `--cover`: the cover photo (`auto` to let it pick).
+- `--feature`: exactly the photos given full pages, in capture order.
+- `--exclude`: left out of the delivery, report and samples altogether.
+- `--client "Name"`: who it is for (needed once if the flight has no client yet).
+- Photos can be named by original file name, delivered name or camera
+  number (`0042` or `42`).
+- Each option replaces what was saved; options left out keep it; `--reset`
+  forgets the cover, featured and left-out photos (the target stays).
+- Choosing a photo the field checks flagged as the cover or a feature
+  delivers it anyway; a photo cannot be both left out and chosen.
+
+Everything is saved in `.dji-offload/choices.json` in the flight folder, so
+later rebuilds (after an offload, `tag`, `report`) keep it. A saved photo
+that has since gone falls back to the automatic pick, with a note.
+
+**choose.html.** Each `report` also writes `choose.html` in the flight
+folder (never in the Delivery folder) with thumbnails in
+`.dji-offload/thumbs/`. Open it in a browser, tick Cover / Feature / Leave
+out (or show only photos that show the target), then copy the command at the
+top and run it. The page is static: no network, no external files.
+
+### Flight logs (`dji-offload logs`)
+The RC 2 records every flight in a `FlightRecord_YYYY-MM-DD_[HH-MM-SS].txt`
+file (older app versions: `DJIFlightRecord_...`). Version 14 logs are
+encrypted; decoding uses the `dji-log-parser` library (pinned in Cargo.toml).
+
+| Step | Command | What it does |
+| --- | --- | --- |
+| pull | `logs pull` | Lists the controller with the libmtp tools and downloads only logs not already archived |
+| import | `logs import [DIR]` | Registers logs by BLAKE3 hash and copies them into the archive and onto marked drives |
+| decode | `logs decode` | Fetches keychains (once per log), writes a 10 Hz CSV and a summary |
+| match | `logs match` | Matches each log to a flight and rebuilds `flights.csv` |
+| all | `logs run` | All of the above; a missing controller is not an error. Prints a hint when logs on the controller are safe to clear |
+| clear | `logs clear-controller [--yes]` | Deletes logs from the controller that are verifiably saved. Without `--yes` it only prints the plan |
+
+**Pulling over USB (read-only).** Needs `brew install libmtp`. Plug in the
+RC 2, unlock it, and pick file transfer (MTP) on its USB prompt. Close OpenMTP
+and Android File Transfer first: only one program can talk to the controller.
+The tool runs `mtp-detect` (is a device there?), `mtp-folders` (find the
+`FlightRecord` folders), `mtp-files` (list files with their folder and size)
+and `mtp-getfile ID PATH` for each new log, then imports them. A download is
+kept only if its size matches the listing. Without libmtp, or without a
+controller, `logs pull` says so and `logs run` carries on. The manual route:
+copy the files off with OpenMTP into `~/Drone/flight-logs/FlightRecord/` and run
+`dji-offload logs import`.
+
+**Controller cache reminder.** The same listing pass (no extra USB work)
+reads the storage size and free space from `mtp-detect` and adds up everything
+under any `MediaCaches` folder (DJI Fly's preview copies, often a couple of GB
+on the RC 2). `logs pull`, `logs run` and `logs status` print
+`Controller storage: X.X of Y.Y GB free; DJI Fly preview cache Z.Z GB.` and, when the
+cache is at or above `rc_cache_warn_gb` (default 1.5), a tip to clear it in DJI
+Fly's settings. Change it with `dji-offload set rc-cache-warn 2` (GB; `0` turns
+the reminder off). The tool never deletes anything for this; clearing is done
+on the controller. If a storage size cannot be read it is left out of the line.
+TODO: logs are not wired to the menubar app yet; when they are, send the tip as a
+`Warning` event (the `events.rs` contract stays as is).
+
+#### Clearing the controller (`logs clear-controller`)
+
+A log on the controller is cleared only if all of these hold: the ledger knows
+it by name and size; the archived file has that size and its BLAKE3 matches the
+recorded hash; every mounted marked drive holds a copy with the same hash (with
+no drive mounted only the Mac copy is checked, and the plan says so); and the log
+was decoded. Everything else is kept and listed with the reason. Only log files
+directly in `FlightRecord` folders are considered; `MCDatFlightRecords` and
+every other folder are never touched.
+
+`dji-offload logs clear-controller` prints the plan (clearable, kept with
+reasons, bytes freed) and deletes nothing. Add `--yes` to delete exactly the
+planned files with `mtp-delfile -n <id>` (one retry each), then it re-lists the
+controller and reports how many are gone. `mtp-delfile` ships with
+`brew install libmtp` and is needed only here. `logs status` also shows
+`On controller: N logs, M clearable` when a controller is attached.
+Because the controller copy is matched by name and size, not re-read, a log
+that was edited on the controller after archiving under the same size would not be noticed.
+
+**Where files go** (under the main destination, `~/Drone` by default):
+
+- `flight-logs/FlightRecord/`: the archived log files (and the same folder under
+  `<drive>/Drone/flight-logs/` on each mounted marked drive; a drive plugged in
+  later catches up on the next import or run).
+- `flight-logs/keychains/<hash>.json`: the cached decryption keychains
+  (mode 600, also mirrored to marked drives). With these, a log decodes offline
+  and a revoked key cannot strand old logs.
+- `flight-logs/decoded/<name>.csv`: per-log telemetry at about 10 Hz
+  (time, position, height, speed, battery, photo/video/warning/RTH flags; no
+  serial numbers).
+- `flights.csv`: one row per flight with the matched log's start/end (local and
+  UTC), minutes, distance, max height, max speed, max distance from home, home
+  point, battery start/end % and serial, app version, aircraft model, warning
+  and RTH counts, photo/video counts from the log, parcel, client and folder.
+  Logs that match no flight get their own row (`match` = `log-only`) with the
+  parcel at the track centre. Rebuilt by `logs run`, `logs match`, `logs export`
+  and after every offload (a silent no-op until a log has been decoded).
+
+**The DJI app key.** Decoding needs a developer key from developer.dji.com
+(CREATE APP, type Open API). Store it once with `dji-offload logs set-key`; the
+key is read from stdin (never an argument) and kept in the macOS Keychain as a
+generic password, service `dji-log-parser-api-key`. `DJI_API_KEY` in the
+environment also works and wins. The key is never printed or written to a log.
+Note that the `security` tool receives it as its `-w` value, so it is briefly
+visible in the process list on a shared machine.
+
+**Matching.** Log times are UTC; flights are local camera time. The offset comes
+from `set log-utc-offset MINUTES` (default -420, Arizona has no daylight
+saving), because DJI logs carry no time zone. A log matches a flight when their
+time ranges overlap, with 2 minutes of slack. If several flights qualify, the one
+whose centre is nearest the log's home point wins, else the larger overlap.
+`logs status` shows counts and whether the key and tools are present.
+
+**Photo and video counts** come from camera state changes in the log (a photo
+is counted each time the photo flag turns on), not from the parser's own photo
+count, which over-counts.
+
+**Privacy.** The only network call is the keychain request in `decode`; it sends
+the log's encrypted key blocks and your app key to DJI, nothing else. Logs,
+keychains, home points and the aircraft serial (kept only in the ledger, never
+in a CSV) stay on your machines and marked drives. Do not commit or share
+`flight-logs/`: logs contain exact take-off locations. Test fixtures in this
+repository are synthetic.
+
+### Stills from video (`dji-offload stills`)
+
+```sh
+brew install ffmpeg exiftool        # once; dji-offload calls them, never bundles them
+dji-offload stills DJI_20261128154132_0001_D.MP4 --at 0:12.4,1:03
+```
+
+Times are seconds (`12.4`), `M:SS` or `H:MM:SS`, comma-separated. Each frame is
+decoded at the clip's full resolution (6K is about 20 MP) and written as a
+quality-2 JPEG to a `Stills/` folder beside the clip (or `--out DIR`), named
+`<clip>_t0012.4.jpg`. The program is found on `PATH`, then `/opt/homebrew/bin`
+and `/usr/local/bin`; without ffmpeg the command stops with the install hint,
+without exiftool the frames are still exported, just without metadata.
+
+- **Colour.** The clip's `color_md` comes from its `.SRT`. D-Log M clips get
+  DJI's official D-Log M to Rec.709 `.cube` (a free download from DJI, not
+  shipped here): `dji-offload set dlogm-lut /path/to/file.cube`, or `--lut`
+  for one run. Without a LUT the frame is exported flat, with a warning. HLG
+  and plain D-Log are exported as-is with a warning.
+- **Metadata (exiftool).** GPS latitude, longitude and altitude, capture time
+  (`DateTimeOriginal`, camera local clock) and `Software` ("frame from video")
+  from the `.SRT` block covering the moment; camera heading and gimbal pitch
+  from the matching controller flight log (below). No camera make or model is
+  written.
+- **A soft-shutter note** appears when the frame was shot slower than 1/100 s.
+
+### Ready-to-edit copies (`edit-copies on`, `dji-offload edit-copies`)
+
+iMovie cannot apply a LUT, so each video clip shot in D-Log M (`color_md` in
+its `.SRT`) gets a colour-corrected copy: `<flight folder>/Ready to edit/<clip>.mov`.
+It needs `ffmpeg` and DJI's official "Mavic 4 Pro D-Log M to Rec.709" `.cube`
+(free from DJI's downloads): `dji-offload set dlogm-lut /path/to/file.cube`.
+Without the LUT one note says where to get it and nothing is made.
+
+- **When.** After an offload has copied, checked, cleared and ejected, so the
+  drone never waits. In Terminal it runs after the summary; in the menu-bar
+  app on a background thread, with a notification ("3 clips ready to edit in
+  Flight 2"). One clip at a time, under `nice`. By hand:
+  `dji-offload edit-copies [FLIGHT FOLDER] [--force]` (no folder = the flights
+  of the last offload). `set edit-copies off` stops the automatic run.
+- **Encoding.** Full resolution, the clip's own frame timing, audio copied,
+  HEVC 10-bit tagged `hvc1` (QuickTime and iMovie open it), tagged Rec.709,
+  `+faststart`. `hevc_videotoolbox` at 150 Mb/s (main10) when ffmpeg has it,
+  otherwise (or if it fails) `libx265` CRF 14, preset fast. The LUT is applied
+  in 32-bit float with tetrahedral interpolation, then converted to 10-bit.
+- **Skipped.** HLG and plain D-Log clips (no tone mapping; a note says so),
+  clips in a normal colour mode (already editable), and copies that are up to
+  date (same source size/time and LUT; `--force` redoes them). The copy is
+  written under a temporary name and renamed when complete; the original is
+  never changed.
+
+#### Gimbal and heading from flight logs
+
+Mavic 4 Pro `.SRT` files have position, height, time and camera settings but
+no gimbal pitch or heading. The decoded controller logs do (10 Hz), so a
+video frame is joined to the log by time: the `.SRT` timestamp is camera local
+time, converted to UTC with `log-utc-offset`, then the log's gimbal pitch,
+gimbal yaw and aircraft heading are interpolated at that instant (nearest
+sample within 0.5 s, nothing if the log has a gap). The same join fills the
+video coverage check, so `field-checks.txt` says "camera heading from the
+controller flight log" instead of "position only". The decoded CSVs gained
+`utc,gimbal_pitch,gimbal_yaw,heading` columns for this; CSVs decoded before
+that have no angles and are ignored, so run `dji-offload logs decode --force`
+once to remake them (from cached keychains, offline).
+
+#### Still Grabber window (menu bar: Grab stills…, ⇧⌘G)
+
+The same engine with a player around it. It opens on this run's flights that
+have video (panel button "Grab stills from N videos"), on the newest day with
+video from the ledger (menu, ⇧⌘G), or on one clip (click a video dot on the
+live map). The rail lists each flight's clips; the window is a normal window
+of the menu-bar app and closing it never stops a still that is saving.
+
+| Key | Does |
+|---|---|
+| G or Return | Grab: snap to the sharpest, steadiest frame within ±¼ s (only if it clearly beats the frame on screen; the toast says "snapped +4 frames") |
+| ⇧G | Grab exactly the frame on screen |
+| Space · J / K / L | Play / pause the preview · shuttle back / pause / forward (L again: 2×, 4×) |
+| ← / → (⇧: 1 s) | Step one frame of the original clip |
+| [ / ] | Previous / next suggested moment (gold diamond) |
+| ↑ / ↓ | Previous / next video |
+| ⌫ · ⌘Z | Remove the selected (or newest) still · undo the last grab or removal |
+| Esc / ⌘W | Close |
+
+How it works:
+- **Preview cache** (`<flight>/.dji-offload/proxy/`, hidden, skipped by the
+  backup sweep): per clip a 1280 px H.264 proxy (`-hwaccel videotoolbox`,
+  `h264_videotoolbox`, falls back to x264), LUT already applied for D-Log M,
+  same frame rate and timestamps, a keyframe every 15 frames; a filmstrip
+  sprite (up to 240 frames); the sharpness of every frame (Laplacian
+  variance at 320 px, the same measure as the photo checks). Made the first
+  time a clip is shown (the clip on screen first, then its neighbours) and
+  remade when the original or the LUT changes. A read-only flight folder
+  caches under the app's folder instead. `.LRF` files are still not copied.
+- **Playback** uses only the proxy, served to the window over a `stills://`
+  scheme with HTTP Range (206, 4 MB slices). 6K HEVC is never played in the
+  window. The frame on screen comes from `requestVideoFrameCallback`'s
+  `mediaTime` × the clip's fps.
+- **Paused frames** are decoded from the original by ffmpeg at window size,
+  LUT applied, so what you see paused is what gets grabbed. Holding an arrow
+  key only decodes the frame you stop on.
+- **Exact frames.** ffmpeg keeps the first frame at or after `-ss`, so frame
+  n is asked for at (n − ¼)/fps. A CI test grabs numbered frames from a
+  synthetic 60p and 59.94p clip and checks each one.
+- **Suggested moments**: score = sharpness (relative to the clip's 90th
+  percentile) × steadiness (SRT speed, climb rate, camera turn rate) × 0.7
+  when the drone is not over the main parcel; the top 5, at least 3 s apart.
+- **Saving** runs two at a time: full-resolution frame of the original, LUT,
+  then exiftool (GPS, height, time, heading/pitch from the SRT or flight
+  log, `ImageDescription` "Frame 4346 of video 0143 at 01:12.43, 6K
+  (6016x3384)"). Stills go to `Stills/` inside the flight's
+  `Delivery - …` (or `Deliveries`) folder, else `<flight>/Stills/`, named
+  `<address-or-APN>_still_<clip>_f<frame>.jpg`. Stills inside a delivery get
+  standard EXIF/GPS only: no maker XMP tags, no software name, no make or
+  model. A grab within 2 frames of one already in the tray is not saved twice.
+- **No ffmpeg**: the window says `brew install ffmpeg`. No exiftool: stills
+  are saved without GPS (the tray says so). No `.SRT` or flight log: grabbing
+  works, without the GPS / heading chips.
 
 ### Spreadsheets
 Rebuilt from the ledger after every offload and tag, so they always match:
@@ -246,11 +625,13 @@ Rebuilt from the ledger after every offload and tag, so they always match:
 | Path | What |
 | --- | --- |
 | `~/Library/Application Support/dji-offload/config.toml` | Settings (below) |
-| `…/dji-offload/ledger.db` | Copied files, flights, file → flight map |
-| `…/dji-offload/parcels.db` | Offline parcels + city limits (≈ 50–100 MB) |
+| `…/dji-offload/ledger.db` | Copied files, flights, file → flight map, flight logs (`flight_logs`, `log_summary`, `log_match`) |
+| `…/dji-offload/parcels.db` | Offline parcels, city limits and public-land layers (≈ 50–100 MB) |
 | `…/dji-offload/bin/dji-offload` | Binary used by the agent |
 | `~/Library/LaunchAgents/io.github.rafe-walker.dji-offload.plist` | Auto-run agent |
 | `~/Library/Logs/dji-offload.log` | Output of every automatic run |
+| `<flight folder>/.dji-offload/choices.json` | The flight's target, label, cover, featured and left-out photos |
+| `<flight folder>/choose.html`, `.dji-offload/thumbs/` | Photo chooser written by `report` (internal, never delivered) |
 
 `config.toml` keys and defaults:
 
@@ -273,7 +654,9 @@ watermark_text = "SAMPLE"
 library_sample_count = 6
 field_checks = true
 rename_delivery = true
+overlay = false                      # parcel lines on client photos (default per flight)
 report_photos = 24
+rc_cache_warn_gb = 1.5               # controller DJI Fly cache reminder, 0 = off
 
 [brand]
 name = "Example Aerials"
@@ -288,7 +671,7 @@ accent = "#B08D57"
 
 Common settings can be changed without editing the file:
 `dji-offload set wipe ask`, `set ask-job never`, `set watermark "SAMPLE · Your Company"`,
-`set checks off`, `set gap 15`, `set low-space 30`, `set eject off`,
+`set checks off`, `set gap 15`, `set low-space 30`, `set rc-cache-warn 2`, `set eject off`,
 `set rename off`, `set report-photos 30`, `set brand-name "Example Aerials"`,
 `set brand-logo ~/Pictures/logo.png`, `set brand-accent "#B08D57"`.
 
@@ -320,12 +703,44 @@ feature-service URL and field names in `src/geo.rs`.
 ./dji-offload uninstall    # remove the agent; footage and settings stay
 ```
 
-To upgrade, download the new release and run `install` again.
+To upgrade, download the new release and run `install` again (or
+`install --menubar` in menu-bar mode).
 
 First-run prompts on macOS:
 - **Removable volume access:** allow it. Otherwise the agent sees an empty drive.
 - **Notifications:** they are posted through AppleScript. If none appear,
   enable notifications for *Script Editor* in System Settings → Notifications.
+
+### Menu-bar app (`install --menubar`)
+
+Two ways to run automatically; exactly one is installed at a time:
+
+| Mode | launchd agent | What runs |
+| --- | --- | --- |
+| `install` | `io.github.rafe-walker.dji-offload` (StartOnMount) | `run --auto` on every mount; notifications and dialogs |
+| `install --menubar` | `io.github.rafe-walker.dji-offload.menubar` (RunAtLoad, restarted after a crash but not after Quit) | `menubar`: panel, menu-bar icon, live map |
+
+Each install removes the other agent; `uninstall` removes both. The
+**Start at login** item in the menu switches between them (off goes back to
+the mount agent).
+
+How it works:
+- A watcher looks under `volumes_root` every 2 s. A new drone mount starts
+  one offload (`run --auto` semantics) on a worker thread; the same mount is
+  not offloaded again until it goes away. A newly plugged-in backup drive
+  (`mark-backup`) starts a backup sweep. If the mount agent is installed the
+  app leaves offloads to it.
+- The engine reports through the same event contract as the Terminal
+  (`src/events.rs`). The panel and map are local web views with no network
+  access; a map opened mid-run is replayed the whole run so far.
+- Closing the panel while it asks means **Keep** (the drone is not cleared)
+  and **decide later** for the flights (`dji-offload tag` any time).
+- Only one copy of the app runs (`menubar.lock` in the state folder).
+- Output goes to `~/Library/Logs/dji-offload.log` under launchd.
+
+`dji-offload menubar --demo` plays a fictional run (parcels `999-…`) through
+the real panel, icon and map, including both questions. It never starts the
+engine or touches the drone; the menu's other items are real.
 
 ## 6. Troubleshooting
 

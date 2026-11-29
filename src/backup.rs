@@ -18,6 +18,27 @@ use crate::media::time_from_name;
 
 const MEDIA: &[&str] = &["JPG", "JPEG", "DNG", "MP4", "MOV", "SRT"];
 
+/// Mark a mounted drive for backup mode (`mark-backup`).
+pub fn mark(drive: &Path) -> Result<()> {
+    if !drive.is_dir() {
+        anyhow::bail!("{} is not a mounted drive", drive.display());
+    }
+    if drive.join(crate::detect::DEST_MARKER).exists() {
+        anyhow::bail!("{} is already an offload destination; unmark it first", drive.display());
+    }
+    fs::write(drive.join(crate::detect::BACKUP_MARKER), "dji-offload backs up drone footage here\n")?;
+    Ok(())
+}
+
+/// Stop using a drive for backup mode (`unmark-backup`).
+pub fn unmark(drive: &Path) -> Result<()> {
+    let m = drive.join(crate::detect::BACKUP_MARKER);
+    if m.exists() {
+        fs::remove_file(m)?;
+    }
+    Ok(())
+}
+
 /// Directories never worth descending into.
 fn skip_dir(name: &str) -> bool {
     name.starts_with('.')

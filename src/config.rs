@@ -57,6 +57,9 @@ pub struct Config {
     pub external_folder: String,
     /// A gap longer than this between files starts a new flight.
     pub flight_gap_minutes: i64,
+    /// Consecutive geotagged files further apart than this (metres) start a
+    /// new flight, so moving between properties splits the folder. 0 = off.
+    pub flight_split_meters: u32,
     /// Eject the drone after a clean offload so it is safe to unplug.
     pub eject_when_done: bool,
     /// Extensions not worth copying. LRF files are DJI's low-res previews.
@@ -89,10 +92,25 @@ pub struct Config {
     pub field_checks: bool,
     /// Rename delivered photos by what they show (no camera file names).
     pub rename_delivery: bool,
+    /// Offer parcel-boundary overlay copies of client photos (the default for
+    /// each flight; the panel's "Parcel lines" toggle can change it per flight).
+    pub overlay: bool,
     /// Most photos featured full-size in the client report (all are in its index).
     pub report_photos: usize,
     /// Your business, for client reports.
     pub brand: Brand,
+    /// Minutes east of UTC used to show controller-log times as local time.
+    /// DJI logs carry UTC only; Arizona has no daylight saving, so -420.
+    pub log_utc_offset_minutes: i32,
+    /// Remind to clear DJI Fly's preview cache on the controller at this many
+    /// GB or more (0 turns the reminder off).
+    pub rc_cache_warn_gb: f64,
+    /// DJI's official D-Log M to Rec.709 `.cube` LUT, applied by `stills` to
+    /// D-Log M clips. Empty = not set.
+    pub dlogm_lut: String,
+    /// After an offload, make a colour-corrected "Ready to edit" copy of each
+    /// D-Log M clip (needs `dlogm_lut` and ffmpeg).
+    pub edit_copies: bool,
 }
 
 impl Default for Config {
@@ -101,6 +119,7 @@ impl Default for Config {
             destination: dirs::home_dir().unwrap_or_default().join("Drone"),
             external_folder: "Drone".into(),
             flight_gap_minutes: 10,
+            flight_split_meters: 500,
             eject_when_done: true,
             skip_extensions: vec!["LRF".into()],
             parcels: true,
@@ -116,8 +135,13 @@ impl Default for Config {
             library_sample_count: 6,
             field_checks: true,
             rename_delivery: true,
+            overlay: false,
             report_photos: 24,
             brand: Brand::default(),
+            log_utc_offset_minutes: -420,
+            rc_cache_warn_gb: 1.5,
+            dlogm_lut: String::new(),
+            edit_copies: true,
         }
     }
 }
@@ -164,6 +188,14 @@ impl Config {
                 self.flight_gap_minutes = value.parse().context("gap is a number of minutes")?;
                 format!("New flight after a gap of {} min", self.flight_gap_minutes)
             }
+            "split-distance" => {
+                self.flight_split_meters = value.parse().context("split-distance is a number of metres (0 turns it off)")?;
+                if self.flight_split_meters == 0 {
+                    "Splitting flights by distance: off".to_string()
+                } else {
+                    format!("New flight when files are more than {} m apart", self.flight_split_meters)
+                }
+            }
             "low-space" => {
                 self.low_space_warn_gb = value.parse().context("low-space is a number of GB")?;
                 format!("Low-space warning under {} GB", self.low_space_warn_gb)
@@ -195,6 +227,10 @@ impl Config {
             "rename" => {
                 self.rename_delivery = yes(value)?;
                 format!("Rename delivered photos by content: {}", if self.rename_delivery { "on" } else { "off" })
+            }
+            "overlay" => {
+                self.overlay = yes(value)?;
+                format!("Parcel lines on client photos: {}", if self.overlay { "on" } else { "off" })
             }
             "report-photos" => {
                 self.report_photos = value.parse().context("report-photos is a number")?;
@@ -232,11 +268,51 @@ impl Config {
                 }
                 format!("Brand {field} set")
             }
+            "log-utc-offset" => {
+                self.log_utc_offset_minutes = value.parse().context("log-utc-offset is minutes east of UTC, e.g. -420")?;
+                if !(-840..=840).contains(&self.log_utc_offset_minutes) {
+                    anyhow::bail!("log-utc-offset must be between -840 and 840 minutes");
+                }
+                format!("Flight-log local time is UTC{:+} min", self.log_utc_offset_minutes)
+            }
+            "rc-cache-warn" => {
+                let gb: f64 = value.parse().context("rc-cache-warn is a number of GB, e.g. 1.5 (0 = off)")?;
+                if !gb.is_finite() || gb < 0.0 {
+                    anyhow::bail!("rc-cache-warn must be 0 or more GB");
+                }
+                self.rc_cache_warn_gb = gb;
+                if gb == 0.0 {
+                    "Controller cache reminder is off".to_string()
+                } else {
+                    format!("Remind to clear the controller's DJI Fly cache at {gb} GB or more")
+                }
+            }
+            "dlogm-lut" => {
+                if value.eq_ignore_ascii_case("off") || value.eq_ignore_ascii_case("none") {
+                    self.dlogm_lut.clear();
+                    "D-Log M LUT cleared".to_string()
+                } else {
+                    let p = PathBuf::from(value);
+                    if !p.is_file() || !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cube")) {
+                        anyhow::bail!("{} is not a .cube file", p.display());
+                    }
+                    self.dlogm_lut = p.display().to_string();
+                    format!("Stills from D-Log M clips use {}", self.dlogm_lut)
+                }
+            }
+            "edit-copies" => {
+                self.edit_copies = yes(value)?;
+                if self.edit_copies {
+                    "Ready-to-edit copies of D-Log M clips are made after each offload".to_string()
+                } else {
+                    "Ready-to-edit copies are off".to_string()
+                }
+            }
             "destination" => {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, low-space, eject, parcels or destination"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, overlay, report-photos, brand-*, gap, split-distance, low-space, eject, parcels, log-utc-offset, rc-cache-warn, dlogm-lut, edit-copies or destination"),
         };
         self.save()?;
         Ok(msg)
@@ -275,15 +351,30 @@ mod tests {
         unsafe { std::env::set_var("DJI_OFFLOAD_HOME", d.path()) };
         fs::write(d.path().join("config.toml"), "destination = \"/tmp/x\"\nflight_gap_minutes = 12\n").unwrap();
         let c = Config::load().unwrap();
-        assert_eq!((c.flight_gap_minutes, c.wipe_after_offload.as_str()), (12, "never"));
+        assert_eq!((c.flight_gap_minutes, c.wipe_after_offload.as_str(), c.flight_split_meters), (12, "never", 500));
         let text = fs::read_to_string(d.path().join("config.toml")).unwrap();
-        assert!(text.contains("wipe_after_offload") && text.contains("flight_gap_minutes = 12"), "{text}");
+        assert!(text.contains("wipe_after_offload") && text.contains("flight_gap_minutes = 12") && text.contains("flight_split_meters = 500"), "{text}");
 
         let mut c = Config::load().unwrap();
         c.set("wipe", "Ask").unwrap();
         assert!(c.set("wipe", "sometimes").is_err());
         c.set("eject", "off").unwrap();
+        c.set("split-distance", "750").unwrap();
+        assert!(c.set("split-distance", "-1").is_err());
         let c = Config::load().unwrap();
         assert_eq!((c.wipe_after_offload.as_str(), c.eject_when_done), ("ask", false));
+        assert_eq!(c.flight_split_meters, 750);
+        assert_eq!(c.rc_cache_warn_gb, 1.5);
+        let mut c = c;
+        assert!(!c.overlay, "parcel lines are off by default");
+        c.set("overlay", "on").unwrap();
+        assert!(c.set("overlay", "maybe").is_err());
+        assert!(Config::load().unwrap().overlay);
+        c.set("overlay", "off").unwrap();
+        assert!(!Config::load().unwrap().overlay);
+        c.set("rc-cache-warn", "0").unwrap();
+        assert!(c.set("rc-cache-warn", "-2").is_err());
+        assert!(c.set("rc-cache-warn", "lots").is_err());
+        assert_eq!(Config::load().unwrap().rc_cache_warn_gb, 0.0);
     }
 }

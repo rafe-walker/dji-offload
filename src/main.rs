@@ -3,37 +3,58 @@
 //! they were shot over.
 
 mod backup;
+mod bundle;
 mod config;
 mod copy;
 mod coverage;
 mod detect;
+mod editcopy;
+mod events;
 mod flights;
 mod geo;
+// The Still Grabber engine; its window is macOS-only, so on other systems
+// only the tests use most of it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod grab;
+#[cfg(target_os = "macos")]
+mod gui;
+mod help;
 mod imaging;
 mod jobs;
 mod kml;
+mod land;
 mod ledger;
+mod logs;
 mod macos;
 mod media;
+mod menu_ids;
 mod naming;
 mod offload;
 mod outputs;
+mod overlay;
 #[allow(dead_code)] // a small general-purpose PDF toolkit; not every primitive is used yet
 mod pdfkit;
+mod pipeline;
+mod pointing;
 mod records;
 mod report;
 mod report_pdf;
 mod space;
+mod stills;
+mod target;
+mod term_ui;
+#[cfg(test)]
+mod testutil;
+mod video;
 mod wipe;
 
-use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 use config::{Config, state_dir};
+use pipeline::{process_flight, rebuild_records, run_backups};
 
 #[derive(Parser)]
 #[command(version, about = "Auto-offload DJI drone media into dated, per-flight, parcel-tagged folders")]
@@ -94,9 +115,20 @@ enum Cmd {
         /// Don't add the Terminal shortcut (~/.local/bin/dji-offload).
         #[arg(long)]
         no_shortcut: bool,
+        /// Start the menu-bar app at login instead; it watches for the drone
+        /// and shows the copy in a panel (replaces the mount agent).
+        #[arg(long)]
+        menubar: bool,
     },
-    /// Remove the launchd agent. Copied footage is never touched.
+    /// Remove the launchd agents. Copied footage is never touched.
     Uninstall,
+    /// The menu-bar app (macOS): watches for the drone and shows each copy
+    /// in a floating panel and a live map.
+    Menubar {
+        /// Replay a made-up run, to see the panel without a drone.
+        #[arg(long)]
+        demo: bool,
+    },
     /// Say who a flight is for, then (re)build its deliverables:
     /// `tag ~/Drone/2026-04-28/Flight-1_1827 --client "Example Realty" --library`.
     Tag {
@@ -110,6 +142,9 @@ enum Cmd {
         /// Mark for your own marketing.
         #[arg(long)]
         promo: bool,
+        /// Also write parcel-boundary copies of the client photos.
+        #[arg(long)]
+        overlay: bool,
         #[arg(long)]
         package: Option<String>,
         /// Remove all tags first.
@@ -119,10 +154,94 @@ enum Cmd {
         #[arg(long)]
         ask: bool,
     },
+    /// Pick a flight's main target (the house, say) so the report features
+    /// photos that show it, not the neighbouring plots:
+    /// `target ~/Drone/2026-04-28/Flight-1_1827 --at 31.91,-110.01 --label house`.
+    /// With no option, shows the current target.
+    Target {
+        /// The flight folder (or just its name, e.g. Flight-1_1827).
+        folder: PathBuf,
+        /// The target's position, LAT,LON.
+        #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["photo", "centre"])]
+        at: Option<String>,
+        /// Aim at where the middle of this photo meets the ground (file name,
+        /// delivered name or camera number such as 0042).
+        #[arg(long, conflicts_with = "centre")]
+        photo: Option<String>,
+        /// Back to the centre of the main parcel (the default).
+        #[arg(long, alias = "center")]
+        centre: bool,
+        /// What the target is, for captions and file names (default "main building").
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// Rebuild a flight's client delivery and report from the copied files
+    /// (never touches the drone), with your picks. Each option replaces
+    /// what was saved; options left out keep it. Also writes choose.html in
+    /// the flight folder to pick photos by eye:
+    /// `report ~/Drone/2026-04-28/Flight-1_1827 --cover 0042 --exclude 0050,0051`.
+    Report {
+        /// The flight folder (or just its name, e.g. Flight-1_1827).
+        folder: PathBuf,
+        /// The cover photo (file name, delivered name or camera number); `auto` to let it pick.
+        #[arg(long)]
+        cover: Option<String>,
+        /// Exactly the photos given full pages, comma-separated.
+        #[arg(long, value_delimiter = ',')]
+        feature: Option<Vec<String>>,
+        /// Photos to leave out of the delivery, report and samples, comma-separated.
+        #[arg(long, value_delimiter = ',')]
+        exclude: Option<Vec<String>>,
+        #[arg(long)]
+        client: Option<String>,
+        /// Forget the saved cover, featured and left-out photos first (the target stays).
+        #[arg(long)]
+        reset: bool,
+        /// Don't write choose.html.
+        #[arg(long)]
+        no_chooser: bool,
+    },
+    /// Controller flight logs: pull, import, decode, match, running flights.csv.
+    Logs {
+        #[command(subcommand)]
+        cmd: logs::LogsCmd,
+    },
+    /// Pull full-resolution frames out of a video clip (needs ffmpeg; exiftool
+    /// adds GPS and heading): `stills DJI_0042_D.MP4 --at 0:12.4,1:03`.
+    Stills {
+        clip: PathBuf,
+        /// Times into the clip: seconds (12.4), M:SS (1:03) or H:MM:SS; comma-separated.
+        #[arg(long, required = true, value_delimiter = ',')]
+        at: Vec<String>,
+        /// Where to write the JPEGs (default: a Stills folder beside the clip).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// D-Log M to Rec.709 .cube LUT (default: the `dlogm-lut` setting).
+        #[arg(long)]
+        lut: Option<PathBuf>,
+    },
+    /// Make "Ready to edit" copies of D-Log M clips (DJI's D-Log M to Rec.709
+    /// LUT applied; for editors that cannot apply a LUT). Needs ffmpeg and
+    /// `set dlogm-lut`. Without a folder: the flights of the last offload.
+    EditCopies {
+        /// A flight folder.
+        flight: Option<PathBuf>,
+        /// Redo copies that are already up to date.
+        #[arg(long)]
+        force: bool,
+    },
     /// Show settings, destinations and parcel database age.
     Status,
+    /// List the built-in help topics (one plain-language page per feature).
+    HelpTopics,
+    /// Print a help page in the terminal: `how offload`, `how clear-drone`.
+    How {
+        /// A topic from `help-topics` (a part of the name is enough).
+        #[arg(required = true, num_args = 1..)]
+        topic: Vec<String>,
+    },
     /// Change a setting, e.g. `set wipe ask` (never | ask | always),
-    /// `set gap 10`, `set low-space 20`, `set eject off`, `set parcels on`,
+    /// `set gap 10`, `set split-distance 500` (metres, 0 = off), `set low-space 20`, `set rc-cache-warn 1.5` (GB, 0 = off), `set eject off`, `set parcels on`, `set overlay on`, `set edit-copies off`,
     /// `set destination /Volumes/T7/Drone`.
     Set { key: String, value: String },
 }
@@ -136,351 +255,82 @@ enum ParcelCmd {
     Lookup { lat: f64, lon: f64 },
 }
 
+/// `'path'` for a shell, so a printed command can be pasted as is.
+fn shell_quote(p: &std::path::Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', "'\\''"))
+}
+
 fn parcel_db() -> Result<PathBuf> {
-    Ok(state_dir()?.join("parcels.db"))
+    Ok(pipeline::parcel_db(&state_dir()?))
 }
 
 fn open_lookup(cfg: &Config) -> Option<geo::Lookup> {
-    if !cfg.parcels {
-        return None;
-    }
-    let p = parcel_db().ok()?;
-    if !p.exists() {
-        return None;
-    }
-    geo::Lookup::open(&p).ok()
+    pipeline::open_lookup(cfg, &state_dir().ok()?)
 }
 
-/// One offload at a time; launchd fires once per mount. An OS file lock is
-/// released automatically if the process dies, so a crash never wedges it.
-struct Lock(#[allow(dead_code)] fs::File);
-impl Lock {
-    fn take() -> Result<Option<Lock>> {
-        let f = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(state_dir()?.join("run.lock"))?;
-        match f.try_lock() {
-            Ok(()) => Ok(Some(Lock(f))),
-            Err(fs::TryLockError::WouldBlock) => Ok(None),
-            Err(fs::TryLockError::Error(e)) => Err(e.into()),
-        }
-    }
-}
-
-fn run(source: Option<PathBuf>, dry_run: bool, no_eject: bool, auto: bool) -> Result<()> {
-    let cfg = Config::load()?;
-    let Some(_lock) = Lock::take()? else {
-        if !auto {
-            println!("Another offload is already running.");
-        }
-        return Ok(());
+/// The ledger's flight for a folder path or name, its place, and the folder.
+fn find_flight(cfg: &Config, ledger: &ledger::Ledger, folder: &std::path::Path) -> Result<(flights::Flight, geo::Place, PathBuf)> {
+    let want = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let date_hint = folder
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_string_lossy().parse::<chrono::NaiveDate>().ok());
+    let matches: Vec<_> = ledger
+        .all_flights()?
+        .into_iter()
+        .filter(|(f, _)| f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date))
+        .collect();
+    let (flight, place) = match matches.len() {
+        0 => bail!("no flight folder named {want} in the ledger"),
+        1 => matches.into_iter().next().unwrap(),
+        _ => bail!("{want} exists on several dates; pass the full path"),
     };
-    if auto {
-        std::thread::sleep(Duration::from_secs(3)); // let the volume settle
-    }
-    let sources = match source {
-        Some(p) => vec![detect::inspect(&p).with_context(|| format!("{} has no DJI DCIM folder", p.display()))?],
-        None => detect::sources(&cfg.volumes_root),
-    };
-    if sources.is_empty() {
-        if !auto {
-            println!("No DJI drone or card found under {}.", cfg.volumes_root.display());
-        }
-        if !dry_run && !detect::marked_backups(&cfg.volumes_root).is_empty() {
-            let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
-            run_backups(&cfg, &ledger, None, false)?;
-        }
-        return Ok(());
-    }
-    let dests = offload::destinations(&cfg);
-    let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
-    let lookup = open_lookup(&cfg);
-    if cfg.parcels && lookup.is_none() {
-        println!("Parcel database missing: run `dji-offload parcels update` once while online.");
-    }
-
-    for src in &sources {
-        if !dry_run {
-            macos::notify("Drone offload", &format!("{} found, copying…", src.model));
-        }
-        let mut log = |s: &str| println!("{s}");
-        let mut off = offload::Offloader {
-            cfg: &cfg,
-            ledger: &ledger,
-            lookup: lookup.as_ref(),
-            dests: dests.clone(),
-            dry_run,
-            log: &mut log,
-        };
-        let sum = off.run(src)?;
-        if dry_run {
-            continue;
-        }
-        for e in &sum.errors {
-            eprintln!("error: {e}");
-        }
-        let where_to = if dests.len() > 1 { format!(" to {} places", dests.len()) } else { String::new() };
-        if !sum.errors.is_empty() {
-            macos::notify(
-                "Drone offload: problems",
-                &format!("{} files failed. Do NOT format the drone. See ~/Library/Logs/dji-offload.log", sum.errors.len()),
-            );
-            continue;
-        }
-        for w in &sum.warnings {
-            macos::notify("Drone offload: storage low", w);
-        }
-        let folders = sum.folders.iter().cloned().collect::<Vec<_>>().join(", ");
-        if sum.copied == 0 {
-            macos::notify("Drone offload", "Nothing new on the drone. Safe to unplug.");
-        } else {
-            macos::notify(
-                "Drone offload: done",
-                &format!(
-                    "{} files ({:.1} GB) copied and verified{where_to}. {folders}",
-                    sum.copied,
-                    sum.copied_bytes as f64 / 1e9
-                ),
-            );
-        }
-        let mode = cfg.wipe_after_offload.to_lowercase();
-        if mode == "ask" || mode == "always" {
-            let plan = wipe::plan(&ledger, &src.mount, &dests, &cfg.skip_extensions)?;
-            if !plan.delete.is_empty() && (mode == "always" || wipe::ask(plan.delete.len(), plan.bytes)) {
-                let (n, errs) = wipe::execute(&plan);
-                for e in &errs {
-                    eprintln!("wipe error: {e}");
-                }
-                macos::notify(
-                    "Drone offload: drone cleared",
-                    &format!("Deleted {n} verified files ({}) from the drone.", space::gb(plan.bytes)),
-                );
-            }
-            if !plan.keep.is_empty() {
-                println!("{} files left on the drone (not verified on every destination).", plan.keep.len());
-            }
-        }
-        if cfg.eject_when_done && !no_eject {
-            match macos::eject(&src.mount) {
-                Ok(()) => println!("Ejected {}. Safe to unplug.", src.mount.display()),
-                Err(e) => {
-                    eprintln!("could not eject: {e:#}");
-                    macos::notify(
-                        "Drone offload: eject failed",
-                        "Another app is using the drone. Eject it in Finder before unplugging.",
-                    );
-                }
-            }
-        }
-        post_process(&cfg, &ledger, lookup.as_ref(), &sum.touched);
-    }
-
-    if !dry_run {
-        run_backups(&cfg, &ledger, None, false)?;
-    }
-
-    // Refresh the parcel copy in the background of a successful run, if stale.
-    if cfg.parcels && !dry_run {
-        let stale = match &lookup {
-            None => false, // first download is an explicit step
-            Some(l) => l
-                .updated()
-                .and_then(|u| chrono::DateTime::parse_from_rfc3339(&u).ok())
-                .map(|t| chrono::Local::now().signed_duration_since(t).num_days() >= cfg.parcel_refresh_days)
-                .unwrap_or(true),
-        };
-        if stale {
-            drop(lookup);
-            println!("Parcel data is over {} days old; refreshing…", cfg.parcel_refresh_days);
-            match geo::update(&parcel_db()?, &mut |_, _| {}) {
-                Ok((p, c)) => println!("Parcel data refreshed: {p} parcels, {c} cities."),
-                Err(e) => println!("Parcel refresh skipped (offline?): {e:#}"),
-            }
-        }
-    }
-    Ok(())
+    let dir = cfg.destination.join(flight.date.to_string()).join(flight.folder.clone().unwrap_or_default());
+    // A full path to a copy elsewhere (a mirror drive) is used as given.
+    let dir = if !dir.is_dir() && folder.is_dir() { folder.to_path_buf() } else { dir };
+    Ok((flight, place, dir))
 }
 
-/// After an offload: ask who each new flight is for, run the field checks,
-/// build deliverables, refresh the spreadsheets. Problems here never undo
-/// or block the offload itself.
-fn post_process(cfg: &Config, ledger: &ledger::Ledger, lookup: Option<&geo::Lookup>, touched: &[(flights::Flight, geo::Place, PathBuf)]) {
-    let mut last = jobs::Job::default();
-    for (flight, place, dir) in touched {
-        let where_ = place.main().map(|p| format!("APN {}", p.apn)).unwrap_or_else(|| "no parcel".into());
-        let label = format!("Flight {} on {} ({where_})", flight.num, flight.date);
-        let result = (|| -> Result<()> {
-            let mut job = ledger.job(flight.date, flight.num)?.unwrap_or_default();
-            if job.is_empty() && cfg.ask_job == "ask"
-                && let Some(j) = jobs::ask(&label, &ledger.recent_clients(8)?, &last) {
-                    ledger.set_job(flight.date, flight.num, &j)?;
-                    last = j.clone();
-                    job = j;
-                }
-            process_flight(cfg, lookup, flight, place, dir, &job, &label, true)
-        })();
-        if let Err(e) = result {
-            eprintln!("after-offload step for {label}: {e:#}");
-            macos::notify("Drone offload: follow-up problem", &format!("{label}: {e}. Your files are safe."));
+/// Resolve comma-separated photo names to original file names (no blanks, no repeats).
+fn photo_names(dir: &std::path::Path, photos: &[PathBuf], wanted: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for w in wanted.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+        let n = target::resolve(dir, photos, w)?;
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&n)) {
+            out.push(n);
         }
     }
-    if let Err(e) = rebuild_records(cfg, ledger) {
-        eprintln!("updating spreadsheets: {e:#}");
-    }
+    Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn process_flight(
-    cfg: &Config,
-    lookup: Option<&geo::Lookup>,
-    flight: &flights::Flight,
-    place: &geo::Place,
-    dir: &std::path::Path,
-    job: &jobs::Job,
-    label: &str,
-    notify: bool,
-) -> Result<()> {
-    let report = if cfg.field_checks { Some(outputs::field_checks(dir, label, place, lookup)?) } else { None };
-    if let Some(r) = &report {
-        println!("{label}: {}", r.headline());
-        if notify {
-            let title = if r.needs_attention() { "Drone offload: check before you leave" } else { "Drone offload: field checks passed" };
-            macos::notify(title, &format!("Flight {}: {}", flight.num, r.headline()));
-        }
-    }
-    let ctx = outputs::BuildCtx {
-        dir,
-        flight,
-        place,
-        job,
-        cfg,
-        lookup,
-        checks: report.as_ref(),
-        fingerprint: fingerprint(cfg, dir),
-        parcel_date: lookup.and_then(|l| l.updated()).map(|u| u.chars().take(10).collect()),
-        videos: count_ext(dir, &["MP4", "MOV"]),
-    };
-    let notes = outputs::build(&ctx)?;
-    if !notes.is_empty() {
-        println!("{label}: {}", notes.join("; "));
-        if notify {
-            macos::notify("Drone offload", &format!("Flight {}: {}", flight.num, notes.join("; ")));
-        }
-    }
-    Ok(())
-}
-
-fn count_ext(dir: &std::path::Path, exts: &[&str]) -> usize {
-    fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| {
-                    let n = e.file_name().to_string_lossy().to_uppercase();
-                    !n.starts_with('.') && exts.iter().any(|x| n.ends_with(&format!(".{x}")))
-                })
-                .count()
-        })
-        .unwrap_or(0)
-}
-
-/// BLAKE3 over the sorted (name, hash) list of a flight's verified originals,
-/// shown on the report so a client copy can be matched to the archive.
-fn fingerprint(cfg: &Config, dir: &std::path::Path) -> Option<String> {
-    let ledger = ledger::Ledger::open(&state_dir().ok()?.join("ledger.db")).ok()?;
-    let dest = cfg.destination.display().to_string();
-    let mut lines = Vec::new();
-    for e in fs::read_dir(dir).ok()?.flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        let Ok(meta) = e.metadata() else { continue };
-        if !meta.is_file() {
-            continue;
-        }
-        if let Ok(Some((_, hash))) = ledger.copy_record(&dest, &format!("{name}:{}", meta.len())) {
-            lines.push(format!("{name} {hash}"));
-        }
-    }
-    if lines.is_empty() {
-        return None;
-    }
-    lines.sort();
-    let h = blake3::hash(lines.join("\n").as_bytes()).to_hex().to_string();
-    Some(format!("{} {} {} {}", &h[0..8], &h[8..16], &h[16..24], &h[24..32]).to_uppercase())
-}
-
-fn rebuild_records(cfg: &Config, ledger: &ledger::Ledger) -> Result<()> {
-    let mut rows = Vec::new();
-    for (flight, place) in ledger.all_flights()? {
-        let dir = cfg.destination.join(flight.date.to_string()).join(flight.folder.clone().unwrap_or_default());
-        let job = ledger.job(flight.date, flight.num)?.unwrap_or_default();
-        rows.push(records::Row { flight, place, job, dir });
-    }
-    records::rebuild(&cfg.destination, &rows)
-}
-
-/// Backup sweep onto every marked backup drive (or just `to`).
-fn run_backups(cfg: &Config, ledger: &ledger::Ledger, to: Option<PathBuf>, dry_run: bool) -> Result<()> {
-    let drives = match to {
-        Some(p) => vec![p],
-        None => detect::marked_backups(&cfg.volumes_root),
-    };
-    if drives.is_empty() {
-        return Ok(());
-    }
-    let mut sorted_roots = vec![cfg.destination.clone()];
-    for d in detect::marked_destinations(&cfg.volumes_root) {
-        sorted_roots.push(d.join(&cfg.external_folder));
-    }
-    let mut roots = cfg.backup_scan_roots.clone();
-    for r in &sorted_roots {
-        if !roots.iter().any(|x| r.starts_with(x)) {
-            roots.push(r.clone());
-        }
-    }
-    for drive in drives {
-        let target = drive.join(&cfg.backup_folder);
-        let mut exclude = vec![drive.clone()];
-        exclude.extend(detect::sources(&cfg.volumes_root).into_iter().map(|s| s.mount));
-        println!("Backup: scanning this Mac for DJI files…");
-        let found = backup::find(&roots, &exclude);
-        let needed = backup::estimate(&found, &target);
-        if !dry_run
-            && let Some(msg) = space::shortfall(&target, needed) {
-                macos::notify("Drone backup: not enough space", &msg);
-                continue;
-            }
-        let mut log = |s: &str| println!("{s}");
-        let r = backup::sweep(ledger, &found, &target, &sorted_roots, dry_run, &mut log)?;
-        for e in &r.errors {
-            eprintln!("backup error: {e}");
-        }
-        let name = drive.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let msg = format!(
-            "Checked {} files{}: {} new ({}) backed up to {name}, {} already there{}{}.",
-            r.found,
-            if r.duplicates > 0 { format!(" ({} duplicate copies on this Mac)", r.duplicates) } else { String::new() },
-            r.copied,
-            space::gb(r.copied_bytes),
-            r.already,
-            if r.conflicts > 0 { format!(", {} name clashes kept side by side", r.conflicts) } else { String::new() },
-            if r.errors.is_empty() { String::new() } else { format!(", {} errors (see log)", r.errors.len()) },
-        );
-        if dry_run {
-            println!("{msg}");
-        } else {
-            macos::notify("Drone backup", &msg);
-            if let Some(w) = space::low(&target, cfg.low_space_warn_gb) {
-                macos::notify("Drone backup: storage low", &w);
-            }
-        }
-    }
-    Ok(())
+fn build_ctx<'a>(
+    cfg: &'a Config,
+    flight: &'a flights::Flight,
+    place: &'a geo::Place,
+    dir: &'a std::path::Path,
+    job: &'a jobs::Job,
+    lookup: Option<&'a geo::Lookup>,
+    checks: Option<&'a outputs::FieldReport>,
+) -> outputs::BuildCtx<'a> {
+    outputs::BuildCtx { dir, flight, place, job, cfg, lookup, checks, fingerprint: None, parcel_date: None, videos: 0 }
 }
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Run { source, dry_run, no_eject, auto } => run(source, dry_run, no_eject, auto),
+        Cmd::Run { source, dry_run, no_eject, auto } => {
+            let ui = term_ui::TermUi::new(auto, dry_run);
+            let started = std::time::SystemTime::now();
+            let r = pipeline::run(&pipeline::RunOpts { source, dry_run, no_eject, auto }, &ui);
+            // The summary is out and the drone is ejected: now the slow part.
+            if r.is_ok()
+                && !dry_run
+                && let Ok(cfg) = Config::load()
+            {
+                let rep = editcopy::after_run(&cfg, started, &|l| println!("{l}"));
+                rep.lines().iter().for_each(|l| println!("{l}"));
+            }
+            r
+        }
         Cmd::Parcels { cmd: ParcelCmd::Update } => {
             let db = parcel_db()?;
             println!("Downloading Cochise County parcels and Arizona city limits…");
@@ -490,6 +340,9 @@ fn main() -> Result<()> {
                 }
             })?;
             println!("Done: {p} parcels, {c} incorporated cities/towns -> {}", db.display());
+            if let Ok(l) = geo::Lookup::open(&db) {
+                println!("Public land: {}", l.land_summary());
+            }
             Ok(())
         }
         Cmd::Parcels { cmd: ParcelCmd::Lookup { lat, lon } } => {
@@ -502,43 +355,34 @@ fn main() -> Result<()> {
                         println!("Acres:   {a:.2}");
                     }
                 }
-                None => println!("No parcel at that point."),
+                None => println!("No county parcel at that point."),
+            }
+            if let Some(land) = l.land_at(lat, lon)? {
+                println!("Land:    {}", land.line());
+            }
+            if let Some(plss) = l.plss_at(lat, lon)? {
+                println!("PLSS:    {plss}");
             }
             println!("City:    {}", l.city(lat, lon)?.unwrap_or_else(|| "Unincorporated Cochise County".into()));
             Ok(())
         }
         Cmd::MarkDrive { path } => {
-            if !path.is_dir() {
-                bail!("{} is not a mounted drive", path.display());
-            }
-            fs::write(path.join(detect::DEST_MARKER), "dji-offload copies drone footage here\n")?;
+            detect::mark_destination(&path)?;
             println!("Marked. Offloads will also go to {}.", path.join(Config::load()?.external_folder).display());
             Ok(())
         }
         Cmd::UnmarkDrive { path } => {
-            let m = path.join(detect::DEST_MARKER);
-            if m.exists() {
-                fs::remove_file(m)?;
-            }
+            detect::unmark_destination(&path)?;
             println!("Unmarked {}.", path.display());
             Ok(())
         }
         Cmd::MarkBackup { path } => {
-            if !path.is_dir() {
-                bail!("{} is not a mounted drive", path.display());
-            }
-            if path.join(detect::DEST_MARKER).exists() {
-                bail!("{} is already an offload destination; unmark it first", path.display());
-            }
-            fs::write(path.join(detect::BACKUP_MARKER), "dji-offload backs up drone footage here\n")?;
+            backup::mark(&path)?;
             println!("Marked as a backup drive. Plugging it in will back up every DJI file on this Mac to {}.", path.join(Config::load()?.backup_folder).display());
             Ok(())
         }
         Cmd::UnmarkBackup { path } => {
-            let m = path.join(detect::BACKUP_MARKER);
-            if m.exists() {
-                fs::remove_file(m)?;
-            }
+            backup::unmark(&path)?;
             println!("Unmarked {}.", path.display());
             Ok(())
         }
@@ -548,7 +392,7 @@ fn main() -> Result<()> {
             if to.is_none() && detect::marked_backups(&cfg.volumes_root).is_empty() {
                 bail!("no backup drive marked; use `mark-backup PATH` or `backup --to PATH`");
             }
-            run_backups(&cfg, &ledger, to, dry_run)
+            run_backups(&cfg, &ledger, &term_ui::TermUi::new(false, dry_run), to, dry_run)
         }
         Cmd::Wipe { source, yes } => {
             let cfg = Config::load()?;
@@ -579,8 +423,8 @@ fn main() -> Result<()> {
             println!("Deleted {n} files from {}.", src.mount.display());
             Ok(())
         }
-        Cmd::Install { no_shortcut } => {
-            let plist = macos::install(&state_dir()?)?;
+        Cmd::Install { no_shortcut, menubar } => {
+            let plist = if menubar { macos::install_menubar(&state_dir()?, true)? } else { macos::install(&state_dir()?)? };
             println!("Installed launchd agent: {}", plist.display());
             if no_shortcut {
                 macos::remove_shortcut()?;
@@ -603,25 +447,18 @@ fn main() -> Result<()> {
             println!("Removed the launchd agent. Your footage and settings were not touched.");
             Ok(())
         }
-        Cmd::Tag { folder, client, library, promo, package, clear, ask } => {
+        #[cfg(target_os = "macos")]
+        Cmd::Menubar { demo } => gui::run(demo),
+        #[cfg(not(target_os = "macos"))]
+        Cmd::Menubar { .. } => {
+            println!("The menu-bar app is macOS-only. Use `dji-offload run` here.");
+            Ok(())
+        }
+        Cmd::Tag { folder, client, library, promo, overlay, package, clear, ask } => {
             let cfg = Config::load()?;
             let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
-            let want = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let date_hint = folder
-                .parent()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_string_lossy().parse::<chrono::NaiveDate>().ok());
-            let matches: Vec<_> = ledger
-                .all_flights()?
-                .into_iter()
-                .filter(|(f, _)| f.folder.as_deref() == Some(want.as_str()) && date_hint.is_none_or(|d| d == f.date))
-                .collect();
-            let (flight, place) = match matches.len() {
-                0 => bail!("no flight folder named {want} in the ledger"),
-                1 => matches.into_iter().next().unwrap(),
-                _ => bail!("{want} exists on several dates; pass the full path"),
-            };
-            let mut job = if clear { jobs::Job::default() } else { ledger.job(flight.date, flight.num)?.unwrap_or_default() };
+            let (flight, place, dir) = find_flight(&cfg, &ledger, &folder)?;
+            let mut job = if clear { jobs::Job::default() } else { ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job { overlay: cfg.overlay, ..jobs::Job::default() }) };
             if ask {
                 let label = format!("Flight {} on {}", flight.num, flight.date);
                 job = jobs::ask(&label, &ledger.recent_clients(8)?, &job).context("cancelled")?;
@@ -631,27 +468,155 @@ fn main() -> Result<()> {
             }
             job.library |= library;
             job.promo |= promo;
+            job.overlay |= overlay;
             if package.is_some() {
                 job.package = package;
             }
             ledger.set_job(flight.date, flight.num, &job)?;
             println!("Flight {} on {}: {}", flight.num, flight.date, job.label());
-            let dir = cfg.destination.join(flight.date.to_string()).join(flight.folder.clone().unwrap_or_default());
             let lookup = open_lookup(&cfg);
             let label = format!("Flight {} on {}", flight.num, flight.date);
-            process_flight(&cfg, lookup.as_ref(), &flight, &place, &dir, &job, &label, false)?;
+            process_flight(&cfg, &ledger, lookup.as_ref(), &flight, &place, &dir, &job, &label, &term_ui::TermUi::new(false, false), false)?;
             rebuild_records(&cfg, &ledger)?;
             println!("Spreadsheets updated in {}", cfg.destination.display());
             Ok(())
         }
+        Cmd::Target { folder, at, photo, centre, label } => {
+            let cfg = Config::load()?;
+            let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
+            let found = find_flight(&cfg, &ledger, &folder);
+            let dir = match &found {
+                Ok((_, _, d)) => d.clone(),
+                Err(_) if folder.is_dir() => folder.clone(),
+                Err(e) => bail!("{e:#}"),
+            };
+            let before = target::Choices::load(&dir)?;
+            let mut ch = before.clone();
+            if let Some(a) = at {
+                let (lat, lon) = target::parse_at(&a)?;
+                ch.target = Some(target::Target { lat, lon, photo: None });
+            } else if let Some(p) = photo {
+                let name = target::resolve(&dir, &outputs::photos_in(&dir), &p)?;
+                let shot = coverage::read_shot(&dir.join(&name)).with_context(|| format!("{name} has no GPS position"))?;
+                let (lon, lat) = target::look_at(&shot)
+                    .with_context(|| format!("{name} has no camera heading, so where it looked is unknown; use --at LAT,LON"))?;
+                if shot.gimbal_pitch.is_none_or(|p| p > -5.0) || shot.rel_alt_m.is_none() {
+                    println!("Note: {name} looks at the horizon or has no height, so its centre point is a rough guess; --at is more exact.");
+                }
+                ch.target = Some(target::Target { lat, lon, photo: Some(name) });
+            } else if centre {
+                ch.target = None;
+            }
+            if let Some(l) = label {
+                let l = l.trim().to_string();
+                ch.label = (!l.is_empty()).then_some(l);
+            }
+            if ch != before {
+                ch.save(&dir)?;
+            }
+            match &ch.target {
+                Some(t) => println!(
+                    "Target ({}): {:.6}, {:.6}{}",
+                    ch.label(),
+                    t.lat,
+                    t.lon,
+                    t.photo.as_deref().map(|p| format!(", where {p} looks")).unwrap_or_default()
+                ),
+                None => println!("Target: the centre of the main parcel (pick one with --at, --photo)"),
+            }
+            if let Ok((flight, place, _)) = &found {
+                let lookup = open_lookup(&cfg);
+                let job = jobs::Job::default();
+                println!("{}", outputs::target_summary(&build_ctx(&cfg, flight, place, &dir, &job, lookup.as_ref(), None))?);
+            }
+            if ch != before {
+                println!("Saved in {}. Rebuild with: dji-offload report {}", target::Choices::path(&dir).display(), shell_quote(&dir));
+            }
+            Ok(())
+        }
+        Cmd::Report { folder, cover, feature, exclude, client, reset, no_chooser } => {
+            let cfg = Config::load()?;
+            let ledger = ledger::Ledger::open(&state_dir()?.join("ledger.db"))?;
+            let (flight, place, dir) = find_flight(&cfg, &ledger, &folder)?;
+            let photos = outputs::photos_in(&dir);
+            if photos.is_empty() {
+                bail!("no photos in {}", dir.display());
+            }
+            let before = target::Choices::load(&dir)?;
+            let mut ch = before.clone();
+            if reset {
+                ch.cover = None;
+                ch.feature.clear();
+                ch.exclude.clear();
+            }
+            if let Some(c) = cover {
+                let c = c.trim();
+                ch.cover = if c.is_empty() || c.eq_ignore_ascii_case("auto") { None } else { Some(target::resolve(&dir, &photos, c)?) };
+            }
+            if let Some(f) = feature {
+                ch.feature = photo_names(&dir, &photos, &f)?;
+            }
+            if let Some(x) = exclude {
+                ch.exclude = photo_names(&dir, &photos, &x)?;
+            }
+            if let Some(n) = ch.exclude.iter().find(|n| ch.is_cover(n) || ch.is_featured(n)) {
+                bail!("{n} is both left out and chosen as the cover or a feature; drop it from one");
+            }
+            let mut job = ledger.job(flight.date, flight.num)?.unwrap_or(jobs::Job { overlay: cfg.overlay, ..jobs::Job::default() });
+            if let Some(c) = client.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
+                job.client = Some(c);
+                ledger.set_job(flight.date, flight.num, &job)?;
+            }
+            if job.client.is_none() {
+                bail!("say who the report is for: add --client \"Name\"");
+            }
+            if ch != before {
+                ch.save(&dir)?;
+            }
+            let lookup = open_lookup(&cfg);
+            let label = format!("Flight {} on {}", flight.num, flight.date);
+            let ui = term_ui::TermUi::new(false, false);
+            let checks = process_flight(&cfg, &ledger, lookup.as_ref(), &flight, &place, &dir, &job, &label, &ui, false)?;
+            rebuild_records(&cfg, &ledger)?;
+            let picked = |v: &[String]| if v.is_empty() { "automatic".to_string() } else { v.len().to_string() };
+            println!(
+                "Cover: {} · featured: {} · left out: {}",
+                ch.cover.as_deref().unwrap_or("automatic"),
+                picked(&ch.feature),
+                ch.exclude.len()
+            );
+            if !no_chooser {
+                let page = outputs::write_chooser(&build_ctx(&cfg, &flight, &place, &dir, &job, lookup.as_ref(), checks.as_ref()))?;
+                println!("To pick photos by eye, open {}", page.display());
+            }
+            Ok(())
+        }
+        Cmd::Logs { cmd } => logs::run_cmd(cmd),
+        Cmd::Stills { clip, at, out, lut } => stills::run(&stills::Opts { clip, at, out, lut }, &Config::load()?),
+        Cmd::EditCopies { flight, force } => editcopy::run_cmd(&Config::load()?, flight, force),
         Cmd::Set { key, value } => {
             println!("{}", Config::load()?.set(&key, &value)?);
+            Ok(())
+        }
+        Cmd::HelpTopics => {
+            print!("{}", help::topics_text());
+            Ok(())
+        }
+        Cmd::How { topic } => {
+            print!("{}", help::how_text(&topic.join(" "))?);
             Ok(())
         }
         Cmd::Status => {
             let cfg = Config::load()?;
             println!("Config:        {}", config::config_path()?.display());
-            println!("Auto-run:      {}", if macos::installed() { "installed" } else { "not installed (dji-offload install)" });
+            let auto = if macos::menubar_installed() {
+                "menu-bar app, starts at login"
+            } else if macos::installed() {
+                "installed"
+            } else {
+                "not installed (dji-offload install)"
+            };
+            println!("Auto-run:      {auto}");
             for d in offload::destinations(&cfg) {
                 println!("Destination:   {}", d.display());
             }
@@ -662,7 +627,11 @@ fn main() -> Result<()> {
                 println!("Free space:    {} at {}", space::gb(free), cfg.destination.display());
             }
             println!("Flight gap:    {} min", cfg.flight_gap_minutes);
+            println!("Flight split:  {}", if cfg.flight_split_meters == 0 { "off".into() } else { format!("{} m", cfg.flight_split_meters) });
             println!("Wipe drone:    {}", cfg.wipe_after_offload);
+            println!("Parcel lines:  {} by default", if cfg.overlay { "on" } else { "off" });
+            let lut = if cfg.dlogm_lut.is_empty() { "no LUT set (dji-offload set dlogm-lut FILE)".to_string() } else { cfg.dlogm_lut.clone() };
+            println!("Edit copies:   {} ({lut})", if cfg.edit_copies { "on" } else { "off" });
             match open_lookup(&cfg) {
                 Some(l) => println!("Parcels:       local copy from {}", l.updated().unwrap_or_default()),
                 None => println!("Parcels:       not downloaded (dji-offload parcels update)"),

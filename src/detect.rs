@@ -78,6 +78,26 @@ pub fn marked_backups(root: &Path) -> Vec<PathBuf> {
     marked(root, BACKUP_MARKER)
 }
 
+/// Mark a mounted drive as an extra offload destination (`mark-drive`):
+/// every offload is also copied onto it, and clearing the drone waits for
+/// its checked copy too.
+pub fn mark_destination(drive: &Path) -> anyhow::Result<()> {
+    if !drive.is_dir() {
+        anyhow::bail!("{} is not a mounted drive", drive.display());
+    }
+    fs::write(drive.join(DEST_MARKER), "dji-offload copies drone footage here\n")?;
+    Ok(())
+}
+
+/// Stop copying onto a drive (`unmark-drive`).
+pub fn unmark_destination(drive: &Path) -> anyhow::Result<()> {
+    let m = drive.join(DEST_MARKER);
+    if m.exists() {
+        fs::remove_file(m)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Drone offload</title>
+<style>
+/*CSS*/
+/*BRAND*/
+html, body { background: transparent; overflow: hidden; }
+.panel {
+  position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px;
+  padding: 18px 20px 18px; background: var(--bg); border: 1px solid #2b2f2c; border-radius: 16px;
+}
+#head { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+#head .t { font-weight: 600; font-size: 15px; }
+#head .s { font-size: 12px; color: var(--muted); }
+#body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+#body::-webkit-scrollbar { width: 0; }
+#jobs:empty { display: none; }
+#jobs { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; min-height: 0; }
+/* While the flights question is up, it gets the room; the summary above shrinks. */
+body[data-jobs="1"] #body { flex: 0 1 auto; }
+body[data-jobs="1"] #jobs { flex: 1 1 auto; min-height: 160px; }
+.fl .job-pick { font-size: 11.5px; color: var(--accent); margin-top: 2px; }
+#jobs::-webkit-scrollbar { width: 0; }
+#foot { display: flex; flex-direction: column; gap: 10px; }
+#foot .btns { display: flex; gap: 10px; }
+#foot .btns > button { flex: 1; }
+#foot .note { font-size: 11.5px; color: var(--muted); text-align: center; }
+#foot .grabst { width: 100%; color: var(--accent); border-color: var(--accent-line); }
+
+.prog { display: flex; align-items: center; gap: 20px; padding: 16px; }
+.ringbox { position: relative; width: 112px; height: 112px; flex: none; }
+.ringbox .mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.ringbox .pct { font: 600 26px var(--mono); }
+.ringbox .lbl { font-size: 10px; color: var(--muted); letter-spacing: .06em; }
+.stats { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.stats .big { font: 600 18px var(--mono); }
+.stats .l { color: var(--text2); }
+.now { display: flex; gap: 12px; align-items: center; font-size: 12px; line-height: 1.5; }
+.flights { display: flex; flex-direction: column; gap: 8px; }
+.fl { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+.fl[data-s=now] { background: var(--card2); border-color: var(--accent-line); }
+.fl[data-s=wait] { background: var(--card3); border-color: #1e221c; color: var(--muted); }
+.fl svg { margin-top: 1px; flex: none; }
+.fl .grow { font-size: 12.5px; line-height: 1.45; }
+.fl .n { font-weight: 600; }
+.fl[data-s=wait] .n { color: var(--text2); }
+.fl .bar { height: 4px; margin-top: 6px; }
+.fl .st { font-size: 11px; white-space: nowrap; }
+
+.ask { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.ask p { font-size: 13.5px; line-height: 1.5; color: var(--text2); max-width: 330px; }
+.table { overflow: hidden; font-size: 12.5px; }
+.table .r { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #1f231c; }
+.table .r:last-child { border-bottom: 0; }
+.kept { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+label.chk { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text2); min-height: 44px; cursor: pointer; }
+label.chk input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+.doneh { display: flex; align-items: center; gap: 14px; }
+.seal { width: 52px; height: 52px; border-radius: 99px; background: #16291d; border: 2px solid var(--green); display: flex; align-items: center; justify-content: center; flex: none; }
+.seal.amber { background: #2a2112; border-color: var(--amber); }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tile { padding: 10px; border-radius: 10px; }
+.tile b { display: block; font: 600 17px var(--mono); }
+.tile span { font-size: 11px; color: var(--muted); }
+.job { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border-radius: 10px; }
+.job .q { font-size: 12.5px; line-height: 1.4; }
+.job .opts { display: flex; gap: 6px; }
+.job .opts button { flex: 1; font-size: 12.5px; border-radius: 8px; }
+.job .opts button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+.job input {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--card3); border: 1px solid var(--line2);
+  border-radius: 8px; min-height: 44px; padding: 0 12px; width: 100%;
+}
+.job input[hidden] { display: none; }
+.empty { display: flex; flex-direction: column; gap: 8px; padding: 18px 4px; color: var(--text2); font-size: 13.5px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<main class="panel" aria-live="polite">
+  <header id="head"></header>
+  <div id="body"></div>
+  <section id="jobs" aria-label="What were these flights for?"></section>
+  <footer id="foot"></footer>
+</main>
+<script>
+/*UIJS*/
+</script>
+<script>
+'use strict';
+(() => {
+  const { h, svg, mark } = dj;
+  const $ = (id) => document.getElementById(id);
+
+  // Which of the panel's states to show (A1 copying, A2 clear?, A3 done).
+  function view(S) {
+    if (!S.started) return 'idle';
+    if (S.wipeQ) return 'wipe';
+    if (S.nothingNew && !S.copyDone) return 'nothing';
+    if (S.jobsQ || S.jobsAnswered || S.finished || S.end) return 'done';
+    return 'copy';
+  }
+
+  const close = () => h('button', { class: 'icon', 'aria-label': 'Close', title: 'Close', onclick: () => dj.post({ t: 'close' }) }, '×');
+
+  // Drag the borderless window by its header.
+  $('head').addEventListener('mousedown', (e) => {
+    if (e.button === 0 && !e.target.closest('button')) dj.post({ t: 'drag' });
+  });
+
+  function ring(size, r, w, parts, label) {
+    const c = size / 2;
+    return h('div', { class: 'ringbox', style: `width:${size}px;height:${size}px` },
+      svg('svg', { width: size, height: size, viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': label.aria },
+        parts.map((p) => svg('circle', {
+          cx: c, cy: c, r: p.r || r, fill: 'none', stroke: p.color, 'stroke-width': p.w || w, 'stroke-linecap': p.round ? 'round' : null,
+          'stroke-dasharray': p.frac == null ? null : `${(p.frac * 2 * Math.PI * (p.r || r)).toFixed(1)} ${(2 * Math.PI * (p.r || r)).toFixed(1)}`,
+          transform: `rotate(-90 ${c} ${c})`,
+        }))),
+      h('div', { class: 'mid' }, h('div', { class: 'pct' }, label.big), h('div', { class: 'lbl' }, label.small)));
+  }
+
+  // ---- header ----
+  function head(S, v) {
+    const S0 = S.started;
+    if (v === 'idle') return [mark('app', 22), h('div', { class: 'grow' }, h('div', { class: 't' }, 'Drone offload'), h('div', { class: 's' }, 'Watching for the drone')), close()];
+    if (v === 'nothing') return [mark('app', 22), h('div', { class: 'grow' }, h('div', { class: 't' }, 'Nothing new on the drone'), h('div', { class: 's' }, `Checked at ${dj.clock(S0)}`)), close()];
+    if (v === 'wipe') {
+      const q = S.wipeQ, clean = !q.kept.length && !S.failed.length;
+      const took = S.copyDone ? ` in ${dj.dur(S.copyDone.seconds)}` : '';
+      return [mark('app', 22),
+        h('div', { class: 'grow' }, h('div', { class: 't' }, 'Copy finished'), h('div', { class: 's' }, `${dj.num(q.files)} files${took}`)),
+        h('span', { class: `badge ${clean ? 'green' : 'amber'}` }, clean ? 'ALL CHECKED' : 'CHECK'), close()];
+    }
+    if (v === 'done') return doneHead(S);
+    const clearing = S.wipe && !S.wipeDone;
+    const t = clearing ? 'Clearing the drone' : S.copyDone ? 'Copy finished' : 'Offloading drone';
+    const badge = clearing ? 'CLEARING' : S.copyDone ? 'FINISHING' : S.dests.length ? 'COPYING' : 'READING';
+    return [mark('app', 22),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, t), h('div', { class: 's' }, `Started ${dj.clock(S0)} · ${dj.day(S0)}`)),
+      h('span', { class: 'badge' }, badge), close()];
+  }
+
+  function doneState(S) {
+    const failed = S.errors.length || (S.end && S.end.error) || S.failed.length;
+    const empty = S.wipeDone && S.wipeDone.deleted > 0 && S.wipeDone.kept === 0;
+    const title = failed ? 'Stopped with a problem' : empty ? 'Drone is empty' : S.finished || S.end ? 'Copy complete' : 'Finishing up';
+    let sub = '';
+    if (S.ejected && S.ejected.ok) sub = 'Safe to unplug · already ejected';
+    else if (S.finished && S.finished.safe_to_unplug) sub = 'Safe to unplug';
+    else if (S.ejected && !S.ejected.ok) sub = 'Eject the drone in Finder before unplugging';
+    else if (!S.finished && !S.end) sub = 'Building the flight folders';
+    return { failed, title, sub };
+  }
+
+  function doneHead(S) {
+    const d = doneState(S);
+    return [h('div', { class: 'doneh grow' },
+      h('div', { class: `seal${d.failed ? ' amber' : ''}` }, d.failed ? mark('alert', 26) : mark('check', 26, '#7FBF95')),
+      h('div', { class: 'grow' }, h('h1', null, d.title), d.sub ? h('div', { class: d.failed ? 'warn' : 'ok', style: 'font-size:13px;font-weight:500' }, d.sub) : null)),
+    close()];
+  }
+
+  // ---- body ----
+  function notices(S) {
+    const out = [];
+    for (const w of S.warnings.slice(-3)) out.push(h('div', { class: 'notice warn' }, w));
+    if (S.failed.length) out.push(h('div', { class: 'notice bad' }, `${S.failed.length} file${S.failed.length === 1 ? '' : 's'} failed to copy. They stay on the drone.`));
+    for (const e of S.errors.slice(-3)) out.push(h('div', { class: 'notice bad' }, e.keep_drone ? `${e.message} Do not clear the drone.` : e.message));
+    if (S.end && S.end.error && !S.errors.length) out.push(h('div', { class: 'notice bad' }, `The offload stopped: ${S.end.error}`));
+    return out;
+  }
+
+  function flightCard(S, f, i) {
+    const st = dj.flightState(i), fr = dj.flightFrac(i);
+    const icon = st === 'done' ? mark('check', 18) : st === 'wait' ? mark('wait', 18) : mark('clock', 18);
+    const where = [];
+    if (dj.place(f)) where.push(dj.place(f));
+    else if (f.apn) where.push('No address', f.county || 'parcel');
+    else where.push(f.centre ? 'No parcel match' : 'No position');
+    const sub = h('div', { class: 'muted' }, where.join(' · '),
+      f.apn ? [' · ', h('span', { class: 'mono gold apn' }, f.apn)] : null,
+      f.acres != null ? ` · ${f.acres.toFixed(1)} ac` : null);
+    const picked = S.chosen && f.num in S.chosen ? h('div', { class: 'job-pick' }, `For: ${dj.jobWords(S.chosen[f.num])}`) : null;
+    const status = st === 'done' ? h('span', { class: 'st ok' }, 'checked')
+      : st === 'wait' ? h('span', { class: 'st muted' }, 'waiting')
+      : h('span', { class: 'st gold' }, `${Math.floor(fr * 100)}%`);
+    return h('div', { class: 'fl', 'data-s': st === 'part' ? 'now' : st }, icon,
+      h('div', { class: 'grow' },
+        h('div', { class: 'n' }, `Flight ${f.num} · ${dj.hm12(f.start)} · ${dj.counts(f)}`), sub, picked,
+        st === 'now' || st === 'part' ? h('div', { class: 'bar' }, h('i', { style: `width:${(fr * 100).toFixed(1)}%` })) : null),
+      status);
+  }
+
+  function copyBody(S) {
+    const clearing = S.wipe && !S.wipeDone;
+    const fr = clearing ? (S.wipe.total ? S.wipe.deleted / S.wipe.total : 0) : dj.frac();
+    const filesFr = S.totalFiles ? S.doneFiles / S.totalFiles : 0;
+    const pct = `${Math.floor(fr * 100)}%`;
+    const multi = S.dests.length > 1;
+    let stats;
+    if (clearing) {
+      stats = [h('div', null, h('span', { class: 'big' }, dj.num(S.wipe.deleted)), h('span', { class: 'muted' }, ` of ${dj.num(S.wipe.total)} files cleared`)),
+        h('div', { class: 'l' }, 'Only files checked everywhere are deleted.')];
+    } else if (!S.dests.length) {
+      stats = [h('div', { class: 'l' }, 'Reading the drone…'),
+        S.found ? h('div', { class: 'l' }, `${dj.num(S.found.new_files)} new files · ${dj.gb(S.found.new_bytes)} GB`) : null];
+    } else {
+      const left = dj.left(), v = dj.speed();
+      const problems = S.failed.length;
+      stats = [
+        h('div', null, h('span', { class: 'big' }, dj.num(S.filesChecked)), h('span', { class: 'muted' }, ` of ${dj.num(dj.uniqTotal())} files`)),
+        multi ? h('div', { class: 'l' }, `each saved on ${S.dests.length} drives`) : null,
+        h('div', { class: 'l' }, `${dj.gb(S.doneBytes / dj.ndest())} of ${dj.gb(S.totalBytes / dj.ndest())} GB`),
+        S.copyDone ? null : h('div', { class: 'l' }, v ? `${Math.round(v / 1e6)} MB/s` : '– MB/s',
+          left != null ? [' · ', h('span', { class: 'gold' }, `about ${dj.dur(left)} left`)] : null),
+        h('div', { class: 'row', style: `gap:6px;font-size:12px;color:var(${problems ? '--red' : '--green2'})` },
+          h('span', { class: 'dotmark', style: `background:var(${problems ? '--red' : '--green'})` }),
+          `${dj.num(S.filesChecked)} checked${multi ? ' everywhere' : ''}, ${problems} problem${problems === 1 ? '' : 's'}`),
+      ];
+    }
+    const parts = [{ color: 'var(--track)', w: 9 }, { color: clearing ? 'var(--amber)' : 'var(--accent)', w: 9, frac: fr, round: fr > 0 && fr < 1 }];
+    if (!clearing) parts.push({ color: '#3d6b4f', r: 34, w: 3, frac: filesFr });
+    const out = [h('div', { class: 'card prog' },
+      ring(112, 46, 9, parts, { big: pct, small: clearing ? 'CLEARED' : 'COPIED', aria: `${pct} ${clearing ? 'cleared' : 'copied'}` }),
+      h('div', { class: 'stats' }, stats))];
+
+    const L = S.last;
+    if (L && !S.copyDone) {
+      const f = S.flights[L.flight];
+      const nth = (S.perFlightDest[L.flight] || [])[L.dest] || 0;
+      const bits = [];
+      if (L.alt_m != null) bits.push(`${Math.round(L.alt_m)} m up`);
+      if (L.yaw != null) bits.push(`facing ${dj.compass(L.yaw)}`);
+      if (multi) bits.push(`to ${dj.destLabel(L.dest)}`);
+      out.push(h('div', { class: 'now' }, dj.thumb(L.name),
+        h('div', { class: 'grow' },
+          h('div', { class: 'muted' }, 'Now copying'),
+          h('div', { style: 'font-weight:500' }, f ? `Flight ${f.num} · ${dj.kindWord(L.kind)} ${nth} of ${dj.files(f)}` : `${dj.kindWord(L.kind)} ${dj.fileNo(L.name)}`),
+          bits.length ? h('div', { class: 'muted' }, bits.join(' · ')) : null)));
+    }
+    if (S.flights.length) {
+      out.push(h('div', { class: 'flights' }, h('div', { class: 'cap' }, 'FLIGHTS ON THE DRONE'), S.flights.map((f, i) => flightCard(S, f, i))));
+    }
+    return out.concat(notices(S));
+  }
+
+  function wipeBody(S) {
+    const q = S.wipeQ;
+    const date = S.flights[0] ? S.flights[0].folder.split('/')[0] : '';
+    const rows = q.checked.map(([label, ok, planned]) => {
+      const d = S.dests.find((x) => x.label === label);
+      const name = d && !d.is_backup ? `On the Mac · ${d.path.replace(/^\/Users\/[^/]+/, '~')}${date ? `/${date}` : ''}` : `Backup drive · ${label}`;
+      const all = ok >= planned;
+      return h('div', { class: 'r' }, all ? mark('check', 16) : mark('alert', 16), h('span', { class: 'grow' }, name),
+        h('span', { class: all ? 'ok' : 'warn' }, `${dj.num(ok)} / ${dj.num(planned)}`));
+    });
+    rows.push(h('div', { class: 'r' }, mark('box', 16),
+      h('span', { class: 'grow', style: 'color:var(--text2)' }, `${q.flights} flight${q.flights === 1 ? '' : 's'} · ${dj.num(q.photos)} photos · ${dj.num(q.videos)} videos`),
+      h('span', { class: 'muted' }, `${dj.num(q.kept.length)} kept back`)));
+    const always = h('input', { type: 'checkbox', id: 'always' });
+    const answer = (clear) => () => {
+      for (const b of document.querySelectorAll('.ans')) b.disabled = true;
+      dj.post({ t: 'wipe', clear, always: clear && always.checked });
+    };
+    return [
+      h('div', { class: 'ask' },
+        ring(120, 51, 9, [{ color: '#3d3420' }, { color: 'var(--amber)', frac: 1 }], { big: dj.gb(q.bytes), small: 'GB ON DRONE', aria: `${dj.gb(q.bytes)} GB on the drone` }),
+        h('h1', { style: 'font-size:22px' }, 'Clear the drone?'),
+        h('p', null, q.kept.length
+          ? `${dj.num(q.files)} files are safely copied and checked. ${dj.num(q.kept.length)} are not checked everywhere yet and stay on the drone.`
+          : 'Every file below is safely on the Mac and has been checked. Clearing frees the drone for your next flight.')),
+      h('div', { class: 'card table' }, rows),
+      q.kept.length ? h('div', { class: 'kept' }, q.kept.slice(0, 3).map(([n, why]) => h('div', null, `${dj.fileNo(n)}: ${why}`)),
+        q.kept.length > 3 ? h('div', null, `and ${q.kept.length - 3} more`) : null) : null,
+      h('label', { class: 'chk' }, always, 'Always clear after a fully checked copy'),
+      h('div', { style: 'margin-top:auto;display:flex;flex-direction:column;gap:10px' },
+        h('button', { class: 'danger ans', onclick: answer(true) }, `Clear drone · ${dj.num(q.files)} files`),
+        h('button', { class: 'ans', onclick: answer(false) }, 'Keep files on the drone')),
+    ];
+  }
+
+  function doneBody(S) {
+    const cd = S.copyDone;
+    const endAt = (S.finished && S.finished.at) || (S.end && S.end.at) || Date.now();
+    const tile = (b, s) => h('div', { class: 'card tile' }, h('b', null, b), h('span', null, s));
+    const out = [h('div', { class: 'tiles' },
+      tile(dj.num(cd ? cd.copied : 0), 'files saved'), tile(dj.gb(cd ? cd.bytes : 0), 'GB'),
+      tile(String(S.flights.length), S.flights.length === 1 ? 'flight' : 'flights'), tile(dj.mmss((endAt - S.started) / 1000), 'total time'))];
+    if (!S.jobsQ && S.flights.length) {
+      out.push(h('div', { class: 'flights' }, h('div', { class: 'cap' }, S.jobsAnswered ? 'SAVED · BUILDING DELIVERIES' : 'FLIGHTS'),
+        S.flights.map((f, i) => flightCard(S, f, i))));
+    }
+    if (S.end && S.end.error && !S.wipeDone) out.push(h('div', { class: 'notice warn' }, 'Nothing was deleted from the drone.'));
+    return out.concat(notices(S));
+  }
+
+  function body(S, v) {
+    if (v === 'idle') return h('div', { class: 'empty' }, h('div', null, 'No drone connected.'), h('div', { class: 'muted' }, 'Plug in the drone. The copy starts by itself and shows here.'));
+    if (v === 'nothing') {
+      const n = S.nothingNew.files_on_drone;
+      return h('div', { class: 'empty' }, h('div', null, `All ${dj.num(n)} files on the drone were already copied and checked.`), h('div', { class: 'ok' }, 'Safe to unplug.'));
+    }
+    if (v === 'wipe') return wipeBody(S);
+    if (v === 'done') return doneBody(S);
+    return copyBody(S);
+  }
+
+  // ---- what were these flights for? (built once per question) ----
+  let picks = [];
+  function jobsSection(S) {
+    const qs = S.jobsQ;
+    picks = qs.map((q) => ({ client: q.preset.client || '', useClient: !!q.preset.client, library: q.preset.library, promo: q.preset.promo, overlay: !!q.preset.overlay }));
+    const list = h('datalist', { id: 'recent' }, (qs[0] ? qs[0].recent_clients : []).map((c) => h('option', { value: c })));
+    return [h('div', { class: 'cap', style: 'margin-top:2px' }, 'WHAT WERE THESE FLIGHTS FOR?'), list, qs.map((q, i) => {
+      const f = q.flight, p = picks[i];
+      const input = h('input', { type: 'text', list: 'recent', placeholder: 'Client name', 'aria-label': `Client for flight ${f.num}`, value: p.client, hidden: !p.useClient, oninput: (e) => { p.client = e.target.value; } });
+      const toggle = (key, label) => {
+        const b = h('button', { 'aria-pressed': String(key === 'client' ? p.useClient : p[key]) }, label);
+        b.addEventListener('click', () => {
+          if (key === 'client') { p.useClient = !p.useClient; input.hidden = !p.useClient; if (p.useClient) input.focus(); b.setAttribute('aria-pressed', String(p.useClient)); } else { p[key] = !p[key]; b.setAttribute('aria-pressed', String(p[key])); }
+        });
+        return b;
+      };
+      const facts = [`Flight ${f.num}`, dj.counts(f)];
+      return h('div', { class: 'card job' },
+        h('div', { class: 'q' }, h('span', { style: 'font-weight:600' }, dj.title(f)), h('span', { class: 'muted' }, ` · ${facts.join(' · ')}`)),
+        h('div', { class: 'opts' }, toggle('client', 'Client'), toggle('library', 'Library'), toggle('promo', 'Promo'), toggle('overlay', 'Parcel lines')), input);
+    })];
+  }
+
+  function submitJobs() {
+    const choices = picks.map((p) => {
+      const client = p.useClient && p.client.trim() ? p.client.trim() : null;
+      return client || p.library || p.promo ? { client, library: p.library, promo: p.promo, overlay: p.overlay } : null;
+    });
+    for (const b of document.querySelectorAll('#foot button')) b.disabled = true;
+    dj.post({ t: 'jobs', choices });
+  }
+
+  // ---- footer ----
+  function foot(S, v) {
+    const open = h('button', { onclick: () => dj.post({ t: 'open_folder' }) }, 'Open folder');
+    const map = h('button', { onclick: () => dj.post({ t: 'show_map' }) }, 'Show live map');
+    const done = h('button', { class: 'primary', onclick: () => dj.post({ t: 'close' }) }, 'Close');
+    if (v === 'idle') return h('div', { class: 'btns' }, map, done);
+    if (v === 'wipe') return null;
+    const clearing = S.wipe && !S.wipeDone;
+    if (v === 'copy') return h('div', { class: 'row' }, h('div', { class: 'grow', style: 'font-size:11.5px;color:var(--muted);line-height:1.4' },
+      clearing ? 'Clearing only files checked on every drive. Keep the drone plugged in.' : 'Every file is checked after copying. The drone stays untouched until you say so.'), map);
+    if (v === 'done' && S.jobsQ) {
+      return [h('div', { class: 'btns' }, open, h('button', { class: 'primary', onclick: submitJobs }, 'Build deliveries')),
+        h('div', { class: 'note' }, 'Skip any flight to decide later. This panel stays until you close it.')];
+    }
+    // Videos in this run: offer the Still Grabber.
+    const vids = S.flights.reduce((a, f) => a + (f.videos || 0), 0);
+    const grab = v === 'done' && vids && !S.jobsQ
+      ? h('button', { class: 'grabst', onclick: () => dj.post({ t: 'grab_stills' }) }, `Grab stills from ${vids} video${vids === 1 ? '' : 's'}`) : null;
+    return [grab, h('div', { class: 'btns' }, open, done), v === 'done' ? h('div', { class: 'note' }, 'This panel stays until you close it.') : null];
+  }
+
+  dj.render = () => {
+    const S = dj.S, v = view(S);
+    document.body.dataset.view = v;
+    document.body.dataset.jobs = v === 'done' && S.jobsQ ? '1' : '';
+    // Header and footer hold buttons: rebuild them only when their text changes.
+    const hk = v === 'done' ? JSON.stringify(doneState(S)) : v === 'wipe' ? `${S.wipeQ.files}` : v === 'copy' ? `${!!(S.wipe && !S.wipeDone)}${!!S.copyDone}${!!S.dests.length}` : '';
+    dj.section($('head'), `${v}|${S.started}|${hk}`, () => head(S, v));
+    // The clear-the-drone question has buttons too; the copy view has none.
+    if (v === 'wipe') dj.section($('body'), `wipe|${JSON.stringify(S.wipeQ)}`, () => body(S, v));
+    else { $('body')._key = null; $('body').replaceChildren(...[body(S, v)].flat(Infinity).filter(Boolean)); }
+    dj.section($('jobs'), v === 'done' && S.jobsQ ? `jobs|${JSON.stringify(S.jobsQ)}` : 'none', () => (v === 'done' && S.jobsQ ? jobsSection(S) : null));
+    dj.section($('foot'), `${v}|${!!S.jobsQ}|${!!(S.wipe && !S.wipeDone)}|${S.flights.reduce((a, f) => a + (f.videos || 0), 0)}`, () => foot(S, v));
+  };
+  dj.onReset = () => { for (const id of ['head', 'body', 'jobs', 'foot']) $(id)._key = null; };
+  dj.render();
+})();
+</script>
+</body>
+</html>

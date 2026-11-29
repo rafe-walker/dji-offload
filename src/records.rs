@@ -51,7 +51,7 @@ fn counts(dir: &Path) -> Counts {
     c
 }
 
-fn csv(fields: &[String]) -> String {
+pub(crate) fn csv(fields: &[String]) -> String {
     fields
         .iter()
         .map(|f| {
@@ -88,7 +88,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
 pub fn rebuild(root: &Path, rows: &[Row]) -> Result<()> {
     let mut log = csv(&[
         "date", "flight", "start", "end", "minutes", "apn", "address", "acres", "jurisdiction", "photos", "videos", "gb",
-        "client", "library", "promo", "package", "folder",
+        "client", "library", "promo", "package", "folder", "land_manager", "plss",
     ]
     .map(String::from));
     let mut cat = csv(&[
@@ -121,6 +121,8 @@ pub fn rebuild(root: &Path, rows: &[Row]) -> Result<()> {
             if r.job.promo { "yes" } else { "" }.into(),
             r.job.package.clone().unwrap_or_default(),
             folder.clone(),
+            r.place.land.as_ref().map(|l| l.line()).unwrap_or_default(),
+            r.place.plss.clone().unwrap_or_default(),
         ]));
         if r.job.library {
             let samples = r.dir.join("Library Sample");
@@ -179,8 +181,9 @@ mod tests {
                 city: None,
                 centre: Some((31.9, -110.0)),
                 geotagged: 3,
+                ..Place::default()
             },
-            job: Job { client: Some("Example Realty, LLC".into()), library: true, promo: false, package: None },
+            job: Job { client: Some("Example Realty, LLC".into()), library: true, promo: false, overlay: false, package: None },
             dir: dir.clone(),
         };
         rebuild(d.path(), &[row]).unwrap();

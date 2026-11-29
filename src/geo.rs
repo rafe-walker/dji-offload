@@ -18,7 +18,7 @@ pub const PARCELS_URL: &str = "https://services6.arcgis.com/Yxem0VOcqSy8T6TE/arc
 /// Arizona incorporated city/town boundaries (AZ Dept. of Revenue via ADEQ).
 pub const CITIES_URL: &str = "https://services.arcgis.com/SzoH1oFM2apCSkx3/ArcGIS/rest/services/CITIES_AGOL/FeatureServer/0";
 
-const PAGE: usize = 2000;
+pub(crate) const PAGE: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Parcel {
@@ -37,6 +37,13 @@ pub struct Place {
     /// Mean position of all geotagged files.
     pub centre: Option<(f64, f64)>,
     pub geotagged: usize,
+    /// Land manager for points that had no county parcel (State Trust, BLM, ...).
+    /// Absent in places stored before this field existed.
+    #[serde(default)]
+    pub land: Option<crate::land::LandInfo>,
+    /// Legal location of the flight centre, e.g. `T16S R21E Sec 12`.
+    #[serde(default)]
+    pub plss: Option<String>,
 }
 
 impl Place {
@@ -84,7 +91,7 @@ fn clean(s: &str) -> Option<String> {
 
 pub type Ring = Vec<(f64, f64)>; // (lon, lat)
 
-fn rings_of(geom: &Value) -> Vec<Ring> {
+pub(crate) fn rings_of(geom: &Value) -> Vec<Ring> {
     let ring = |r: &Value| -> Ring {
         r.as_array()
             .map(|pts| {
@@ -105,7 +112,7 @@ fn rings_of(geom: &Value) -> Vec<Ring> {
     }
 }
 
-fn encode(rings: &[Ring]) -> Vec<u8> {
+pub(crate) fn encode(rings: &[Ring]) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend((rings.len() as u32).to_le_bytes());
     for r in rings {
@@ -118,7 +125,7 @@ fn encode(rings: &[Ring]) -> Vec<u8> {
     b
 }
 
-fn decode(b: &[u8]) -> Vec<Ring> {
+pub(crate) fn decode(b: &[u8]) -> Vec<Ring> {
     let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
     let f64_at = |i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
     let mut out = Vec::new();
@@ -140,7 +147,7 @@ fn decode(b: &[u8]) -> Vec<Ring> {
     out
 }
 
-fn bbox(rings: &[Ring]) -> Option<(f64, f64, f64, f64)> {
+pub(crate) fn bbox(rings: &[Ring]) -> Option<(f64, f64, f64, f64)> {
     let mut it = rings.iter().flatten();
     let &(x0, y0) = it.next()?;
     Some(it.fold((x0, x0, y0, y0), |(a, b, c, d), &(x, y)| (a.min(x), b.max(x), c.min(y), d.max(y))))
@@ -177,7 +184,13 @@ fn schema(db: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS cities(id INTEGER PRIMARY KEY, name TEXT NOT NULL, geom BLOB NOT NULL);
          CREATE VIRTUAL TABLE IF NOT EXISTS cities_rt USING rtree(id, minx, maxx, miny, maxy);",
     )?;
+    crate::land::schema(db)?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn schema_for_tests(db: &Connection) {
+    schema(db).unwrap();
 }
 
 /// Insert one page of GeoJSON features. Returns how many were stored.
@@ -217,7 +230,7 @@ pub fn insert_cities(db: &Connection, page: &Value) -> Result<usize> {
     Ok(n)
 }
 
-fn get_json(agent: &ureq::Agent, url: &str) -> Result<Value> {
+pub(crate) fn get_json(agent: &ureq::Agent, url: &str) -> Result<Value> {
     let mut tries = 0;
     loop {
         tries += 1;
@@ -241,15 +254,17 @@ fn get_json(agent: &ureq::Agent, url: &str) -> Result<Value> {
 
 /// Download every feature of a layer, `WORKERS` pages at a time, handing
 /// each page to `store` on this thread (SQLite stays single-threaded).
-fn fetch_all(
+pub(crate) fn fetch_all(
     agent: &ureq::Agent,
     base: &str,
     fields: &str,
+    extra: &str,
+    fmt: &str,
     mut store: impl FnMut(&Value) -> Result<usize>,
     progress: &mut dyn FnMut(usize),
 ) -> Result<usize> {
     const WORKERS: usize = 4;
-    let count = get_json(agent, &format!("{base}/query?where=1%3D1&returnCountOnly=true&f=json"))?["count"]
+    let count = get_json(agent, &format!("{base}/query?where=1%3D1{extra}&returnCountOnly=true&f=json"))?["count"]
         .as_u64()
         .context("no feature count")? as usize;
     let pages: Vec<usize> = (0..count).step_by(PAGE).collect();
@@ -264,8 +279,8 @@ fn fetch_all(
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let Some(&offset) = pages.get(i) else { break };
                     let url = format!(
-                        "{base}/query?where=1%3D1&outFields={fields}&outSR=4326&orderByFields=OBJECTID\
-                         &resultOffset={offset}&resultRecordCount={PAGE}&f=geojson"
+                        "{base}/query?where=1%3D1{extra}&outFields={fields}&outSR=4326&orderByFields=OBJECTID\
+                         &resultOffset={offset}&resultRecordCount={PAGE}&f={fmt}"
                     );
                     let page = get_json(agent, &url).with_context(|| format!("page at offset {offset}"));
                     let failed = page.is_err();
@@ -298,13 +313,17 @@ pub fn update(db_path: &Path, progress: &mut dyn FnMut(&str, usize)) -> Result<(
         .timeout_global(Some(Duration::from_secs(180)))
         .build()
         .into();
-    let parcels = fetch_all(&agent, PARCELS_URL, "apn,situs_address,acres", |p| insert_parcels(&db, p), &mut |n| {
+    let parcels = fetch_all(&agent, PARCELS_URL, "apn,situs_address,acres", "", "geojson", |p| insert_parcels(&db, p), &mut |n| {
         progress("parcels", n)
     })?;
-    let cities = fetch_all(&agent, CITIES_URL, "NAME", |p| insert_cities(&db, p), &mut |n| progress("cities", n))?;
+    let cities = fetch_all(&agent, CITIES_URL, "NAME", "", "geojson", |p| insert_cities(&db, p), &mut |n| progress("cities", n))?;
     if parcels < 1000 {
         bail!("only {parcels} parcels downloaded; keeping the previous copy");
     }
+    // Land manager / PLSS layers are best effort: a layer that fails keeps its
+    // rows from the previous copy (if any) and never fails the whole update.
+    let old = db_path.exists().then_some(db_path);
+    crate::land::download(&agent, &db, old, &mut |what, n| progress(what, n));
     let now = chrono::Local::now().to_rfc3339();
     db.execute("INSERT OR REPLACE INTO meta VALUES ('updated', ?1)", [&now])?;
     db.execute("INSERT OR REPLACE INTO meta VALUES ('parcels', ?1)", [parcels.to_string()])?;
@@ -316,13 +335,15 @@ pub fn update(db_path: &Path, progress: &mut dyn FnMut(&str, usize)) -> Result<(
 
 /// Read-only handle on the local parcel database.
 pub struct Lookup {
-    db: Connection,
+    pub(crate) db: Connection,
+    pub(crate) land: crate::land::Tables,
 }
 
 impl Lookup {
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        Ok(Self { db })
+        let land = crate::land::Tables::detect(&db);
+        Ok(Self { db, land })
     }
 
     /// When the local copy was last refreshed (RFC 3339).
@@ -385,9 +406,12 @@ impl Lookup {
     /// Summarise where a set of GPS fixes landed.
     pub fn place(&self, fixes: &[(f64, f64)]) -> Result<Place> {
         let mut counts: BTreeMap<String, (Parcel, usize)> = BTreeMap::new();
+        let mut land: Vec<crate::land::LandInfo> = Vec::new();
         for &(lat, lon) in fixes {
             if let Some(p) = self.parcel(lat, lon)? {
                 counts.entry(p.apn.clone()).or_insert((p, 0)).1 += 1;
+            } else if let Some(l) = self.land_at(lat, lon)? {
+                land.push(l);
             }
         }
         let mut parcels: Vec<(Parcel, usize)> = counts.into_values().collect();
@@ -397,7 +421,11 @@ impl Lookup {
             Some((lat, lon)) => self.city(lat, lon)?,
             None => None,
         };
-        Ok(Place { parcels, city, centre, geotagged: fixes.len() })
+        let plss = match centre {
+            Some((lat, lon)) => self.plss_at(lat, lon)?,
+            None => None,
+        };
+        Ok(Place { parcels, city, centre, geotagged: fixes.len(), land: crate::land::dominant(land), plss })
     }
 }
 
@@ -418,7 +446,14 @@ impl Place {
             }
             (x, y) => x.or(y),
         };
-        Place { parcels, city: self.city.clone().or(newer.city.clone()), centre, geotagged: total }
+        Place {
+            parcels,
+            city: self.city.clone().or(newer.city.clone()),
+            centre,
+            geotagged: total,
+            land: crate::land::merge(self.land.as_ref(), newer.land.as_ref()),
+            plss: self.plss.clone().or(newer.plss.clone()),
+        }
     }
 }
 

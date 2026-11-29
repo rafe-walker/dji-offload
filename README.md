@@ -32,8 +32,11 @@ for any DJI drone anywhere.
 - **Never copies twice.** A small ledger remembers every verified file, so you
   can plug in after every flight and only the new footage moves.
 - **Splits the day into flights.** A gap of more than 10 minutes between files
-  (landing, battery swap) starts a new flight folder. Folder names stay stable
-  across downloads.
+  (landing, battery swap) starts a new flight folder. So does a jump of more
+  than 500 m between consecutive geotagged files (moving to another property
+  without a long pause; `set split-distance N`, 0 turns it off). Files without
+  GPS, such as `.SRT` sidecars, follow the nearest file in time. Folder names
+  and assignments stay stable across downloads.
 - **Tags each flight with its parcel.** It reads GPS from photo EXIF and from
   video `.SRT` telemetry, then looks up the parcel and city limits in a local
   copy of the public data. Flights that cross several parcels list them all.
@@ -56,7 +59,9 @@ for any DJI drone anywhere.
   soft or badly exposed photos, and checks coverage of the parcel. For
   mapping grids that means photo footprints over the parcel ("NE corner not
   covered"); for real-estate obliques, which sides of the property were shot
-  from. Each flight also gets a `map.kml` (photo positions, path, parcel
+  from. Video flights get their own check: clips, minutes, which sides were
+  filmed (from the `.SRT` track), and clips that are too short, have no GPS or
+  no `.SRT`; they are never told they are short of photos. Each flight also gets a `map.kml` (photo positions, path, parcel
   outlines) that opens in Google Earth.
 - **Knows who a flight is for.** A dialog asks whether a flight is for a
   **client**, the **library** (already-flown catalog), **promo** (your own
@@ -68,17 +73,56 @@ for any DJI drone anywhere.
     - web-sized photos **renamed by what they show**, e.g.
       `100-Example-Rd_014_aerial-from-sw_looking-ne_golden-hour.jpg`, with
       camera file names and device/location metadata removed;
-    - `Photo index.csv` and a Google Earth map.
+    - `Photo index.csv` and a Google Earth map;
+    - optionally (**Parcel lines** toggle, `set overlay on`), `Parcel lines/`
+      copies with the parcel boundary and APN drawn on each photo that shows
+      it.
   - *Library* → `Library Sample/` watermarked previews for prospective buyers,
     plus a row in `Library/catalog.csv` (APN, address, acres, jurisdiction,
     date, counts).
   - *Promo* → a row in `Promo/promo.csv`.
   Choose *Later* and tag any time with `dji-offload tag`.
+- **Features the photos that show the property.** Pick the flight's main
+  target (the house, say) with `dji-offload target FLIGHT --at LAT,LON`
+  (or `--photo FILE` to use where a photo was aimed, `--label house`). Every
+  photo is scored on whether the target is in its frame, how close to the
+  middle, how near the camera's aim point falls and whether it was looking at
+  the main parcel, so the cover and featured pages stop showing neighbouring
+  plots. Photos that show it are named after it, e.g.
+  `100-Example-Rd_007_aerial-of-house-from-southeast.jpg`. Without a target
+  the centre of the parcel is used.
+- **Lets you pick the report's photos.** `dji-offload report FLIGHT --cover
+  0042 --feature 0042,0047,0051 --exclude 0050` rebuilds the delivery and
+  PDF from the copied files (the drone is not needed), and writes
+  `choose.html` in the flight folder: thumbnails with Cover / Feature /
+  Leave out ticks that spell out the exact command to run. Picks are saved
+  in the flight folder (`.dji-offload/choices.json`), so every later rebuild
+  keeps them.
 - **Keeps a flight log.** `flight-log.csv` lists every flight: date, times,
   minutes, parcel, address, counts, GB, client and uses. It's handy for Part
   107 records and invoicing.
 - **Tells you when it's done.** A notification shows how many files and GB were
   verified, then the drone is ejected so it's safe to unplug.
+
+## Flight logs
+
+The controller (DJI RC 2) keeps a flight record for every flight. `dji-offload logs`
+archives them, decodes them and adds the numbers footage does not have
+(true flight time, distance, max height and speed, battery, warnings) to a
+running `~/Drone/flights.csv`, one row per flight.
+
+```sh
+brew install libmtp          # once, for pulling over USB
+dji-offload logs set-key     # once: paste your DJI app key (stored in the macOS Keychain)
+dji-offload logs run         # pull, import, decode, match, export
+```
+
+Logs are copied (verified) into `~/Drone/flight-logs/FlightRecord/` and onto
+every mounted marked drive under `<drive>/Drone/flight-logs/`. Nothing on the
+controller or in the source folder is ever changed or deleted. Decoding fetches
+each log's keychains from DJI once and caches them in
+`~/Drone/flight-logs/keychains/`, so later decodes are offline. Details,
+privacy notes and troubleshooting: [docs/RUNBOOK.md](docs/RUNBOOK.md#flight-logs-dji-offload-logs).
 
 ## Install (macOS 11+, Apple Silicon or Intel)
 
@@ -94,25 +138,78 @@ access files on a removable volume: choose **Allow**.
 Optional: `dji-offload mark-drive /Volumes/YourBackupDrive` to copy every
 offload there as well.
 
+## Menu-bar app
+
+```sh
+./dji-offload install --menubar   # start the menu-bar app at login instead of the mount agent
+dji-offload menubar --demo        # see it with a made-up run, no drone needed
+```
+
+The menu-bar app watches for the drone itself. When one is plugged in, a
+floating panel at the top right of the screen shows the copy as it happens
+(progress, speed, time left, each flight with its address and APN), then asks
+before clearing the drone, then asks what the flights were for. It stays
+until you close it. The menu-bar icon turns into a progress ring while
+copying, amber when it is waiting for you, and a green check when the drone
+is safe to unplug. **Show live map** draws each photo position as it lands,
+over the parcel outlines.
+
+**Grab stills…** (⇧⌘G, also a button on the panel when a run had video, and
+a click on any video on the live map) opens the Still Grabber: watch a clip,
+press **G**, and a full-resolution still with GPS, height and heading lands
+in the flight's delivery folder. G snaps to the sharpest, steadiest frame
+within a quarter second; ⇧G takes the exact frame. Gold diamonds on the
+timeline mark suggested moments (`[` / `]`), ← / → step one real frame,
+Space plays a small preview copy (made once with ffmpeg and kept in a hidden
+`.dji-offload` folder beside the flight), ⌫ removes a still and ⌘Z undoes.
+Originals are never changed; removed stills go to `Stills/.removed`, never
+deleted. Needs `brew install ffmpeg` (and `exiftool` for GPS in the files).
+
+The menu also covers the everyday commands: open the Drone folder, back up
+now, clear-the-drone and eject settings, which external drive gets a copy
+(`mark-drive`) or the backup sweep (`mark-backup`), update parcel data, open
+the settings file, and start at login. The app and the mount agent never
+both run: `install --menubar` replaces the agent, plain `install` brings it
+back, `uninstall` removes both.
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `dji-offload run` | Offload any connected drone now (`--dry-run` to preview) |
-| `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
-| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `low-space`, `eject`, `parcels`, `destination` |
+| `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--overlay] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
+| `dji-offload target FLIGHT [--at LAT,LON \| --photo FILE \| --centre] [--label NAME]` | Pick the flight's main target; shows how many photos show it (no option: show the current one) |
+| `dji-offload report FLIGHT [--cover FILE] [--feature F,...] [--exclude F,...] [--client NAME] [--reset] [--no-chooser]` | Rebuild the client delivery and report from the copied files with your picks, and write `choose.html` |
+| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `overlay` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `rc-cache-warn` (GB, 0 = off), `eject`, `parcels`, `dlogm-lut` (path to a .cube, `off` to clear), `edit-copies` (on/off, default on), `destination` |
 | `dji-offload status` | Settings, destinations, parcel data age, connected drones |
-| `dji-offload parcels update` | Refresh the offline parcel and city-limits data |
-| `dji-offload parcels lookup LAT LON` | Look up the parcel at a point |
+| `dji-offload parcels update` | Refresh the offline parcel, city-limits and public-land (State Trust, BLM, PLSS) data |
+| `dji-offload parcels lookup LAT LON` | Look up the parcel, land manager and legal location at a point |
 | `dji-offload mark-drive PATH` / `unmark-drive PATH` | Mirror every offload onto an external drive |
 | `dji-offload mark-backup PATH` / `unmark-backup PATH` | Backup mode: sweep the Mac onto this drive whenever it is plugged in |
 | `dji-offload backup [--to PATH] [--dry-run]` | Run a backup sweep now |
 | `dji-offload wipe [--yes]` | Delete files from the drone that are verified on every destination |
+| `dji-offload logs run` | Pull from the controller if attached, import, decode, match to flights, rebuild `flights.csv`; reminds you to clear DJI Fly's preview cache on the controller when it gets big |
+| `dji-offload logs pull` / `import [DIR]` / `decode` / `match` / `export` / `status` | The same steps one at a time |
+| `dji-offload logs clear-controller [--yes]` | Free space on the controller: deletes only logs that are archived, hash-verified, mirrored to every mounted marked drive and decoded (plan only without `--yes`) |
+| `dji-offload logs set-key` | Store the DJI app key in the Keychain (reads stdin) |
+| `dji-offload edit-copies [FLIGHT] [--force]` | Make `Ready to edit/<clip>.mov` copies of D-Log M clips with DJI's LUT (for iMovie, which cannot apply a LUT). Needs ffmpeg and `set dlogm-lut`; runs by itself after each offload, in the background |
+| `dji-offload stills CLIP --at 0:12.4,1:03 [--out DIR] [--lut FILE]` | Pull full-resolution JPEG frames out of a video clip (needs `brew install ffmpeg`; `exiftool` adds GPS, time and heading). D-Log M clips get DJI's official LUT (`set dlogm-lut FILE`) |
 | `dji-offload install` / `uninstall` | Turn the automatic run on or off |
+| `dji-offload install --menubar` | Start the menu-bar app at login instead (macOS) |
+| `dji-offload menubar [--demo]` | Run the menu-bar app now (`--demo`: replay a made-up run) |
 
 Settings live in `~/Library/Application Support/dji-offload/config.toml`;
 `dji-offload set` changes the common ones without editing the file.
 How it works, operations and troubleshooting: [docs/RUNBOOK.md](docs/RUNBOOK.md).
+
+## Help
+
+Every feature has a short, plain-language how-to page in [docs/help](docs/help):
+what it is (with an everyday comparison), how to do it, what you will see, and
+what to try if something goes wrong. The same pages are built into the program:
+`dji-offload help-topics` lists them, `dji-offload how offload` prints one, and
+the menu-bar app's **Help...** opens a searchable window. **About Drone
+Offload** in the same menu shows the version and licences.
 
 ## Data sources
 
@@ -120,6 +217,11 @@ How it works, operations and troubleshooting: [docs/RUNBOOK.md](docs/RUNBOOK.md)
   service. Fields used: APN, situs address, acres.
 - City limits: Arizona incorporated city boundaries, published by the Arizona
   Department of Revenue (via ADEQ).
+
+- Land manager: Arizona State Land Department State Trust surface parcels;
+  BLM Surface Management Agency and BLM field-office boundaries (for flights
+  over State Trust or federal land that have no county parcel).
+- Legal location: BLM Arizona PLSS sections (township / range / section).
 
 Parcel data is for reference only and is not a survey.
 

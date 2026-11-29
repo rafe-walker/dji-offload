@@ -1,0 +1,67 @@
+/* Shared by the panel and the live map. Brand colours are set in a second
+   :root rule written from the settings (brand.dark, brand.accent). */
+:root {
+  --bg: #0C0F0A; --card: #141814; --card2: #1a1d16; --card3: #111410;
+  --line: #23271f; --line2: #3a3e38; --track: #262a24;
+  --accent: #C9A84C; --accent-line: #4a4128;
+  --text: #ECE8DE; --text2: #cfcab9; --muted: #A29E93; --faint: #6f6b62;
+  --green: #5FA578; --green2: #8FC2A0; --amber: #E0A33A; --red: #E2735F;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  color: var(--text); cursor: default;
+  -webkit-user-select: none; user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+input { -webkit-user-select: text; user-select: text; }
+h1 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
+p { margin: 0; }
+.mono { font-family: var(--mono); }
+.gold { color: var(--accent); }
+.muted { color: var(--muted); }
+.ok { color: var(--green2); }
+.warn { color: var(--amber); }
+.bad { color: var(--red); }
+.cap { font-size: 11px; font-weight: 600; letter-spacing: .1em; color: var(--muted); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.grow { flex: 1; min-width: 0; }
+.row { display: flex; align-items: center; gap: 10px; }
+.badge {
+  font-size: 11px; font-weight: 600; letter-spacing: .08em; white-space: nowrap;
+  color: var(--bg); background: var(--accent); border-radius: 99px; padding: 4px 9px;
+}
+.badge.green { background: #7FBF95; }
+.badge.amber { background: var(--amber); }
+.badge.red { background: var(--red); }
+.dotmark { width: 8px; height: 8px; border-radius: 99px; display: inline-block; flex: none; }
+.bar { height: 6px; background: var(--track); border-radius: 99px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+
+button {
+  font: inherit; font-size: 13.5px; font-weight: 500; color: var(--text);
+  background: transparent; border: 1px solid var(--line2); border-radius: 11px;
+  min-height: 44px; padding: 0 14px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: #55594f; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+button.danger { background: var(--amber); border: 0; color: #0C0F0A; font-weight: 600; font-size: 15px; min-height: 48px; }
+button.icon { width: 44px; padding: 0; border-color: transparent; color: var(--muted); font-size: 20px; line-height: 1; }
+button.icon:hover { color: var(--text); border-color: var(--line2); }
+
+.notice { border-radius: 10px; padding: 9px 12px; font-size: 12.5px; line-height: 1.45; border: 1px solid; }
+.notice.warn { background: #221d10; border-color: #5a4c26; color: #E8C887; }
+.notice.bad { background: #2a1713; border-color: #6b3328; color: #F0B4A6; }
+.notice.ok { background: #13201a; border-color: #2f4a37; color: var(--green2); }
+
+.thumb {
+  width: 92px; height: 62px; border-radius: 8px; background: #1d2a20; border: 1px solid #2f3a30;
+  position: relative; overflow: hidden; flex: none;
+}
+.thumb svg { position: absolute; inset: 0; }
+.thumb span { position: absolute; left: 5px; bottom: 3px; font: 9px var(--mono); color: #cfcab9; }
+.apn { white-space: nowrap; }
