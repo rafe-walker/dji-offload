@@ -340,10 +340,31 @@ fn clean_caption(s: &str, max: usize, what: &str, warn: &mut Vec<String>) -> Str
     t.to_string()
 }
 
+/// Models sometimes send a nested object or list as a JSON string, e.g.
+/// `"captions": "{\"gbp_post\": ...}"` (seen from claude-opus-5-5 on
+/// 2026-11-29). Decode such top-level strings so a good answer isn't thrown
+/// away; anything that doesn't parse is left as is.
+pub(crate) fn unstringify(v: &Value) -> Value {
+    let mut v = v.clone();
+    if let Some(map) = v.as_object_mut() {
+        for val in map.values_mut() {
+            if let Some(s) = val.as_str() {
+                let t = s.trim();
+                if (t.starts_with('{') || t.starts_with('['))
+                    && let Ok(inner @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str::<Value>(t)
+                {
+                    *val = inner;
+                }
+            }
+        }
+    }
+    v
+}
+
 /// Check the model's JSON against the real shot index: unknown shots are
 /// dropped, times are clamped into their shot, captions are policed.
 pub fn validate(v: &Value, idx: &ShotIndex, flight: &str, source: &str) -> Result<(PicksFile, Vec<String>)> {
-    let out: AiOut = serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("the answer did not match the expected shape: {e}"))?;
+    let out: AiOut = serde_json::from_value(unstringify(v)).map_err(|e| anyhow::anyhow!("the answer did not match the expected shape: {e}"))?;
     let mut warn = Vec::new();
     let mut picks = Vec::new();
     let mut seen = HashSet::new();
