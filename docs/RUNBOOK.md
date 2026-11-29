@@ -73,8 +73,16 @@ so they land in the same flight.
 ### Flights
 Files are processed in time order. A file joins an existing flight on the same
 date if it falls within 10 minutes (`flight_gap_minutes`) of that flight's
-start or end; otherwise it starts the next flight number for that day. Flights
-and each file's assignment are stored in the ledger, so:
+start or end; otherwise it starts the next flight number for that day.
+
+A flight also splits when the drone moves between properties: a geotagged file
+joins a flight only if it is within `flight_split_meters` (default 500;
+`set split-distance N`, 0 = off) of that flight's position, so a jump of more
+than that between consecutive geotagged files starts a new flight. A stored
+flight's position is its centre (the mean of its geotagged files). Photos use
+EXIF GPS, clips the first fix of their `.SRT`. Files with no GPS (sidecars,
+photos without a fix) join the flight of the nearest file in time, within the
+gap. Flights and each file's assignment are stored in the ledger, so:
 - downloading after every flight gives Flight-1, Flight-2, … rather than duplicates;
 - footage still being recorded at the previous plug-in extends its flight;
 - a backup drive plugged in later gets the same folder names.
@@ -174,6 +182,16 @@ unplugged:
   any part of the parcel left uncovered is named by compass sector. For
   oblique real-estate shots it counts shots from each side (N/E/S/W) and
   names any side with none.
+- **Video:** clips (`.MP4`/`.MOV`; `.LRF` proxies are ignored) are counted per
+  flight with total length and, when the `moov` box is readable, resolution and
+  frame rate (length falls back to the `.SRT`). The `.SRT` track, thinned to
+  one sample a second, is laid against the main parcel: with camera headings
+  the headline says which sides were filmed ("8 clips, 11 min, filmed N/E/W
+  sides"); with positions only it says the drone flew over or around the
+  parcel. Notes: a clip under 3 s, a clip with no GPS fix, an `.MP4` with no
+  `.SRT`, footage nowhere within 1 km of the parcel. A flight with at least as
+  many clips as photos is judged on its video and never gets a photo-coverage
+  warning; mixed flights report both. Photo-only flights are unchanged.
 - **Map:** `map.kml` holds the parcel outlines, camera positions and the
   flight path, with the coverage summary.
 

@@ -57,6 +57,9 @@ pub struct Config {
     pub external_folder: String,
     /// A gap longer than this between files starts a new flight.
     pub flight_gap_minutes: i64,
+    /// Consecutive geotagged files further apart than this (metres) start a
+    /// new flight, so moving between properties splits the folder. 0 = off.
+    pub flight_split_meters: u32,
     /// Eject the drone after a clean offload so it is safe to unplug.
     pub eject_when_done: bool,
     /// Extensions not worth copying. LRF files are DJI's low-res previews.
@@ -101,6 +104,7 @@ impl Default for Config {
             destination: dirs::home_dir().unwrap_or_default().join("Drone"),
             external_folder: "Drone".into(),
             flight_gap_minutes: 10,
+            flight_split_meters: 500,
             eject_when_done: true,
             skip_extensions: vec!["LRF".into()],
             parcels: true,
@@ -163,6 +167,14 @@ impl Config {
             "gap" => {
                 self.flight_gap_minutes = value.parse().context("gap is a number of minutes")?;
                 format!("New flight after a gap of {} min", self.flight_gap_minutes)
+            }
+            "split-distance" => {
+                self.flight_split_meters = value.parse().context("split-distance is a number of metres (0 turns it off)")?;
+                if self.flight_split_meters == 0 {
+                    "Splitting flights by distance: off".to_string()
+                } else {
+                    format!("New flight when files are more than {} m apart", self.flight_split_meters)
+                }
             }
             "low-space" => {
                 self.low_space_warn_gb = value.parse().context("low-space is a number of GB")?;
@@ -236,7 +248,7 @@ impl Config {
                 self.destination = PathBuf::from(value);
                 format!("Main copy goes to {}", self.destination.display())
             }
-            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, low-space, eject, parcels or destination"),
+            _ => anyhow::bail!("unknown setting `{key}`; try wipe, ask-job, watermark, checks, rename, report-photos, brand-*, gap, split-distance, low-space, eject, parcels or destination"),
         };
         self.save()?;
         Ok(msg)
@@ -275,15 +287,18 @@ mod tests {
         unsafe { std::env::set_var("DJI_OFFLOAD_HOME", d.path()) };
         fs::write(d.path().join("config.toml"), "destination = \"/tmp/x\"\nflight_gap_minutes = 12\n").unwrap();
         let c = Config::load().unwrap();
-        assert_eq!((c.flight_gap_minutes, c.wipe_after_offload.as_str()), (12, "never"));
+        assert_eq!((c.flight_gap_minutes, c.wipe_after_offload.as_str(), c.flight_split_meters), (12, "never", 500));
         let text = fs::read_to_string(d.path().join("config.toml")).unwrap();
-        assert!(text.contains("wipe_after_offload") && text.contains("flight_gap_minutes = 12"), "{text}");
+        assert!(text.contains("wipe_after_offload") && text.contains("flight_gap_minutes = 12") && text.contains("flight_split_meters = 500"), "{text}");
 
         let mut c = Config::load().unwrap();
         c.set("wipe", "Ask").unwrap();
         assert!(c.set("wipe", "sometimes").is_err());
         c.set("eject", "off").unwrap();
+        c.set("split-distance", "750").unwrap();
+        assert!(c.set("split-distance", "-1").is_err());
         let c = Config::load().unwrap();
         assert_eq!((c.wipe_after_offload.as_str(), c.eject_when_done), ("ask", false));
+        assert_eq!(c.flight_split_meters, 750);
     }
 }

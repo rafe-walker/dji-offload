@@ -22,23 +22,38 @@ use crate::geo::{Lookup, Place, title_case};
 use crate::imaging::{self, Flagged};
 use crate::naming::{self, Described};
 use crate::report_pdf;
+use crate::video::{self, VideoReport};
 use crate::jobs::Job;
 
 pub struct FieldReport {
+    /// Photo coverage. Not computed for a flight that is mainly video.
     pub coverage: Option<Coverage>,
     pub flagged: Vec<Flagged>,
     pub photos: Vec<PathBuf>,
+    /// Clips, length, sides filmed and clip problems; `None` with no video.
+    pub video: Option<VideoReport>,
 }
 
 impl FieldReport {
-    /// One line for a notification, e.g. "coverage OK · 2 soft photos (0042, 0043)".
+    /// A flight with at least as many clips as photos: judged on its video.
+    pub fn mainly_video(&self) -> bool {
+        self.video.as_ref().is_some_and(|v| !v.clips.is_empty() && v.clips.len() >= self.photos.len())
+    }
+
+    /// One line for a notification, e.g. "coverage OK · 2 soft photos (0042, 0043)",
+    /// or "8 clips, 11 min, filmed N/E/W sides" for a video flight.
     pub fn headline(&self) -> String {
         let mut parts = Vec::new();
+        let video = self.video.as_ref();
+        if self.mainly_video() {
+            parts.extend(video.map(VideoReport::headline));
+        }
         if let Some(c) = &self.coverage {
             parts.push(if c.has_gaps() { c.summary() } else { "coverage OK".into() });
         }
         if self.flagged.is_empty() {
-            if !self.photos.is_empty() {
+            // Nothing is said about photos on a video flight.
+            if !self.photos.is_empty() && !self.mainly_video() {
                 parts.push("all photos look sharp and well exposed".into());
             }
         } else {
@@ -46,11 +61,17 @@ impl FieldReport {
             let more = if self.flagged.len() > 4 { ", …" } else { "" };
             parts.push(format!("{} to check ({}{more})", plural(self.flagged.len(), "photo", "photos"), names.join(", ")));
         }
+        if !self.mainly_video() {
+            parts.extend(video.map(VideoReport::headline));
+        }
+        parts.extend(video.and_then(VideoReport::flag_line));
         parts.join(" · ")
     }
 
     pub fn needs_attention(&self) -> bool {
-        !self.flagged.is_empty() || self.coverage.as_ref().is_some_and(Coverage::has_gaps)
+        !self.flagged.is_empty()
+            || self.coverage.as_ref().is_some_and(Coverage::has_gaps)
+            || self.video.as_ref().is_some_and(VideoReport::needs_attention)
     }
 }
 
@@ -84,7 +105,7 @@ fn par_each<T: Sync>(items: &[T], f: impl Fn(&T) -> Result<()> + Sync) -> Result
 }
 
 /// `DJI_20260428182706_0042_D.JPG` -> `0042`.
-fn short_name(p: &Path) -> String {
+pub(crate) fn short_name(p: &Path) -> String {
     let n = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
     n.split('_').nth(2).map(str::to_string).unwrap_or(n)
 }
@@ -108,8 +129,11 @@ fn media_in(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
 /// Blur/exposure, coverage and the KML map for one flight folder.
 pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Lookup>) -> Result<FieldReport> {
     let photos = media_in(dir, &[".JPG", ".JPEG"]);
-    let mut shots: Vec<Shot> = photos.iter().filter_map(|p| coverage::read_shot(p)).collect();
-    shots.extend(media_in(dir, &[".MP4", ".MOV"]).iter().filter_map(|p| coverage::read_shot(p)));
+    let videos = media_in(dir, &[".MP4", ".MOV"]);
+    let photo_shots: Vec<Shot> = photos.iter().filter_map(|p| coverage::read_shot(p)).collect();
+    // The map shows every geotagged file; coverage is judged per kind of media.
+    let mut shots = photo_shots.clone();
+    shots.extend(videos.iter().filter_map(|p| coverage::read_shot(p)));
 
     let mut parcels = Vec::new();
     if let Some(l) = lookup {
@@ -120,27 +144,39 @@ pub fn field_checks(dir: &Path, title: &str, place: &Place, lookup: Option<&Look
             }
         }
     }
-    let cov = parcels.first().filter(|_| !shots.is_empty()).map(|(_, _, rings)| coverage::coverage(&shots, rings));
+    let main_rings = parcels.first().map(|(_, _, rings)| rings.as_slice());
+    let video = (!videos.is_empty()).then(|| video::analyze(&videos, main_rings));
+    let mainly_video = video.as_ref().is_some_and(|v| v.clips.len() >= photos.len());
+    // Photo coverage ignores clips, and is not asked of a flight that is mostly video.
+    let cov = main_rings
+        .filter(|_| !photo_shots.is_empty() && !mainly_video)
+        .map(|rings| coverage::coverage(&photo_shots, rings));
     let flagged = imaging::assess(&photos);
     if !shots.is_empty() {
         crate::kml::write_kml(&dir.join("map.kml"), title, &shots, &parcels, cov.as_ref())?;
     }
 
     let mut txt = format!("Field checks for {title}\n\n");
-    match &cov {
-        Some(c) => txt += &format!("Coverage: {}\n", c.summary()),
-        None => txt += "Coverage: not checked (needs GPS, altitude and the parcel database)\n",
+    if let Some(v) = &video {
+        txt += &v.text();
     }
-    if flagged.is_empty() {
-        txt += "Photos: none flagged\n";
-    } else {
-        txt += &format!("Photos to check ({}):\n", flagged.len());
-        for f in &flagged {
-            txt += &format!("  {}  {}\n", f.path.file_name().unwrap_or_default().to_string_lossy(), f.reasons.join(", "));
+    if !photos.is_empty() || video.is_none() {
+        match &cov {
+            Some(c) => txt += &format!("Coverage: {}\n", c.summary()),
+            None if mainly_video => txt += "Photo coverage: not checked on a video flight\n",
+            None => txt += "Coverage: not checked (needs GPS, altitude and the parcel database)\n",
+        }
+        if flagged.is_empty() {
+            txt += "Photos: none flagged\n";
+        } else {
+            txt += &format!("Photos to check ({}):\n", flagged.len());
+            for f in &flagged {
+                txt += &format!("  {}  {}\n", f.path.file_name().unwrap_or_default().to_string_lossy(), f.reasons.join(", "));
+            }
         }
     }
     fs::write(dir.join("field-checks.txt"), txt)?;
-    Ok(FieldReport { coverage: cov, flagged, photos })
+    Ok(FieldReport { coverage: cov, flagged, photos, video })
 }
 
 /// Library samples must be at least this high above take-off.
@@ -586,5 +622,64 @@ fn capitalise(s: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{mp4, parcel_db, srt_flight};
+
+    fn video_dir(clips: usize, with_srt: bool) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        for k in 1..=clips {
+            let p = d.path().join(format!("DJI_20260428182{k:03}_{k:04}_D.MP4"));
+            fs::write(&p, mp4(30.0, 3840, 2160, 30)).unwrap();
+            if with_srt {
+                fs::write(p.with_extension("SRT"), srt_flight(&[(31.9100, -110.0100); 10], Some(90.0))).unwrap();
+            }
+        }
+        d
+    }
+
+    #[test]
+    fn video_flight_headline_describes_the_footage() {
+        let d = video_dir(2, true);
+        let lookup = parcel_db(d.path());
+        let place = lookup.place(&[(31.91, -110.01)]).unwrap();
+        let r = field_checks(d.path(), "Flight 1", &place, Some(&lookup)).unwrap();
+        assert_eq!(r.headline(), "2 clips, 60 s, flew over the parcel");
+        assert!(!r.needs_attention());
+        let txt = fs::read_to_string(d.path().join("field-checks.txt")).unwrap();
+        assert!(txt.contains("Video: 2 clips") && txt.contains("3840x2160 30 fps x2"), "{txt}");
+        assert!(!txt.contains("Oblique") && !txt.contains("Photos: none flagged"), "{txt}");
+    }
+
+    #[test]
+    fn mainly_video_never_warns_about_photos() {
+        let d = video_dir(8, true);
+        let lookup = parcel_db(d.path());
+        let place = lookup.place(&[(31.91, -110.01)]).unwrap();
+        let mut r = field_checks(d.path(), "Flight 1", &place, Some(&lookup)).unwrap();
+        // Five photos next to eight clips: the photo-only message must not appear.
+        r.photos = (1..=5).map(|k| PathBuf::from(format!("DJI_20260428182706_{k:04}_D.JPG"))).collect();
+        assert!(r.mainly_video());
+        let h = r.headline();
+        assert!(h.starts_with("8 clips, 4 min"), "{h}");
+        assert!(!h.contains("Oblique") && !h.contains("photo"), "{h}");
+    }
+
+    #[test]
+    fn missing_sidecars_are_flagged_and_photo_flights_unchanged() {
+        let d = video_dir(1, false);
+        let r = field_checks(d.path(), "Flight 1", &Place::default(), None).unwrap();
+        assert!(r.needs_attention());
+        assert_eq!(r.headline(), "1 clip, 30 s · 1 video note (0001 has no .SRT)");
+
+        // No video: exactly the old photo headline.
+        let e = tempfile::tempdir().unwrap();
+        let r = field_checks(e.path(), "Flight 1", &Place::default(), None).unwrap();
+        assert!(r.video.is_none());
+        assert_eq!(r.headline(), "");
     }
 }

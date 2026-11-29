@@ -32,8 +32,11 @@ for any DJI drone anywhere.
 - **Never copies twice.** A small ledger remembers every verified file, so you
   can plug in after every flight and only the new footage moves.
 - **Splits the day into flights.** A gap of more than 10 minutes between files
-  (landing, battery swap) starts a new flight folder. Folder names stay stable
-  across downloads.
+  (landing, battery swap) starts a new flight folder. So does a jump of more
+  than 500 m between consecutive geotagged files (moving to another property
+  without a long pause; `set split-distance N`, 0 turns it off). Files without
+  GPS, such as `.SRT` sidecars, follow the nearest file in time. Folder names
+  and assignments stay stable across downloads.
 - **Tags each flight with its parcel.** It reads GPS from photo EXIF and from
   video `.SRT` telemetry, then looks up the parcel and city limits in a local
   copy of the public data. Flights that cross several parcels list them all.
@@ -56,7 +59,9 @@ for any DJI drone anywhere.
   soft or badly exposed photos, and checks coverage of the parcel. For
   mapping grids that means photo footprints over the parcel ("NE corner not
   covered"); for real-estate obliques, which sides of the property were shot
-  from. Each flight also gets a `map.kml` (photo positions, path, parcel
+  from. Video flights get their own check: clips, minutes, which sides were
+  filmed (from the `.SRT` track), and clips that are too short, have no GPS or
+  no `.SRT`; they are never told they are short of photos. Each flight also gets a `map.kml` (photo positions, path, parcel
   outlines) that opens in Google Earth.
 - **Knows who a flight is for.** A dialog asks whether a flight is for a
   **client**, the **library** (already-flown catalog), **promo** (your own
@@ -100,7 +105,7 @@ offload there as well.
 | --- | --- |
 | `dji-offload run` | Offload any connected drone now (`--dry-run` to preview) |
 | `dji-offload tag FLIGHT [--client NAME] [--library] [--promo] [--package P] [--ask] [--clear]` | Say who a flight is for and (re)build its deliverables |
-| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `low-space`, `eject`, `parcels`, `destination` |
+| `dji-offload set wipe ask` | Change a setting: `wipe` (never/ask/always), `ask-job` (ask/never), `watermark TEXT`, `checks` (on/off), `rename` (on/off), `report-photos N`, `brand-name/tagline/url/phone/email/logo/dark/accent`, `gap`, `split-distance` (metres), `low-space`, `eject`, `parcels`, `destination` |
 | `dji-offload status` | Settings, destinations, parcel data age, connected drones |
 | `dji-offload parcels update` | Refresh the offline parcel and city-limits data |
 | `dji-offload parcels lookup LAT LON` | Look up the parcel at a point |

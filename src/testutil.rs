@@ -99,3 +99,56 @@ pub fn write_parcel_db(path: &Path) {
     crate::geo::insert_parcels(&db, &page).unwrap();
     db.execute("INSERT INTO meta VALUES ('updated', '2026-11-24T00:00:00-07:00')", []).unwrap();
 }
+
+/// A video telemetry sidecar with one block per second along `points`. With a
+/// `yaw`, each block also carries altitude and gimbal angles.
+pub fn srt_flight(points: &[(f64, f64)], yaw: Option<f64>) -> Vec<u8> {
+    let mut out = String::new();
+    for (k, (lat, lon)) in points.iter().enumerate() {
+        out += &format!("{}\n00:00:{:02},000 --> 00:00:{:02},000\n[latitude: {lat}] [longitude: {lon}]", k + 1, k % 60, (k + 1) % 60);
+        if let Some(y) = yaw {
+            out += &format!(" [rel_alt: 40.0 abs_alt: 1440.0] [gb_yaw: {y} gb_pitch: -20.0]");
+        }
+        out += "\n\n";
+    }
+    out.into_bytes()
+}
+
+fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+    v.extend_from_slice(kind);
+    v.extend_from_slice(body);
+    v
+}
+
+/// A minimal MP4: `ftyp`, a small `mdat`, then a `moov` with one video track of
+/// the given length, size and frame rate (no actual picture data).
+pub fn mp4(secs: f64, width: u32, height: u32, fps: u32) -> Vec<u8> {
+    let ts = fps * 1000;
+    let dur = (secs * ts as f64).round() as u32;
+    let mut mvhd = vec![0u8; 4 + 4 + 4];
+    mvhd.extend(ts.to_be_bytes());
+    mvhd.extend(dur.to_be_bytes());
+    mvhd.extend(vec![0u8; 80]);
+    let mut hdlr = vec![0u8; 8];
+    hdlr.extend(b"vide");
+    hdlr.extend(vec![0u8; 13]);
+    let mut tkhd = vec![0u8; 76];
+    tkhd.extend((width << 16).to_be_bytes());
+    tkhd.extend((height << 16).to_be_bytes());
+    let mut mdhd = vec![0u8; 12];
+    mdhd.extend(ts.to_be_bytes());
+    mdhd.extend(dur.to_be_bytes());
+    mdhd.extend(vec![0u8; 4]);
+    let frames = (secs * fps as f64).round() as u32;
+    let mut stts = vec![0u8; 4];
+    stts.extend(1u32.to_be_bytes());
+    stts.extend(frames.to_be_bytes());
+    stts.extend(1000u32.to_be_bytes());
+    let stbl = mp4_box(b"stbl", &mp4_box(b"stts", &stts));
+    let minf = mp4_box(b"minf", &stbl);
+    let mdia = mp4_box(b"mdia", &[mp4_box(b"mdhd", &mdhd), mp4_box(b"hdlr", &hdlr), minf].concat());
+    let trak = mp4_box(b"trak", &[mp4_box(b"tkhd", &tkhd), mdia].concat());
+    let moov = mp4_box(b"moov", &[mp4_box(b"mvhd", &mvhd), trak].concat());
+    [mp4_box(b"ftyp", b"isom\0\0\0\0isom"), mp4_box(b"mdat", &[7u8; 64]), moov].concat()
+}
