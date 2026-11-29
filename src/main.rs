@@ -22,6 +22,8 @@ mod offload;
 mod outputs;
 #[allow(dead_code)] // a small general-purpose PDF toolkit; not every primitive is used yet
 mod pdfkit;
+#[allow(dead_code)]
+mod pipeline;
 mod records;
 mod report;
 mod report_pdf;
